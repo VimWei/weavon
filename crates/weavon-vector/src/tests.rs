@@ -238,6 +238,51 @@ fn parses_and_renders_all_svg_shapes_path_commands_and_arcs() {
 }
 
 #[test]
+fn a_basic_shape_with_d_draws_its_path_data() {
+    // SVG 2 gives `d` precedence over the geometry attributes of a basic shape.
+    let svg =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">
+  <rect d="M 0 0 L 40 0 L 40 20 L 0 20 Z" fill="black"/>
+</svg>"##;
+    let limits = SvgLimits::default();
+    let (scene, unsupported) = parse_svg(svg, &limits).unwrap();
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert_eq!(
+        scene.items,
+        vec![Item::Path {
+            segs: vec![
+                PathSeg::MoveTo(0.0, 0.0),
+                PathSeg::LineTo(40.0, 0.0),
+                PathSeg::LineTo(40.0, 20.0),
+                PathSeg::LineTo(0.0, 20.0),
+                PathSeg::Close,
+            ],
+            fill: Some(Fill {
+                paint: Paint::Solid(Color::BLACK),
+                rule: FillRule::NonZero,
+                opacity: 1.0,
+            }),
+            stroke: None,
+            transform: Transform::identity(),
+            clip: None,
+            opacity: 1.0,
+        }]
+    );
+    let img = render(&scene, 1.0, &limits, None).unwrap();
+    assert_eq!(img.pixel(20, 10), Some([0, 0, 0, 255]), "filled path");
+
+    // A `<path>` without `d`, and a `<rect>` that has neither `d` nor a size,
+    // draw nothing.
+    for empty in [
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><path fill="black"/></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect fill="black"/></svg>"#,
+    ] {
+        let (scene, _) = parse_svg(empty.as_bytes(), &limits).unwrap();
+        assert!(scene.items.is_empty(), "{empty}");
+    }
+}
+
+#[test]
 fn nested_svg_percentages_use_the_local_viewport() {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">
   <svg width="40%" height="25%">

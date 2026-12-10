@@ -626,6 +626,38 @@ fn embedded_pdf_code_block_number_lines_wrapping_and_page_split_stay_compliant()
 }
 
 #[test]
+fn svg_basic_shape_with_d_attribute_draws_a_filled_path() {
+    // The roadmap repro: a 40x20 SVG whose shape is a `<rect>` that takes its
+    // outline from `d`. The PDF must show the rectangle, not only the alt text.
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\" viewBox=\"0 0 40 20\">\
+<path d=\"M 0 0 L 40 0 L 40 20 L 0 20 Z\" fill=\"black\"/>\
+<rect d=\"M 0 0 L 40 0 L 40 20 L 0 20 Z\" fill=\"black\"/></svg>";
+    let mut ctx = Context::pure();
+    ctx.media.insert(
+        "path.svg",
+        MediaItem {
+            mime_type: "image/svg+xml".into(),
+            contents: svg.as_bytes().to_vec(),
+        },
+    );
+    let document = doc(
+        &[],
+        vec![Block::Para(vec![Inline::image(
+            Attr::default(),
+            words("p"),
+            Target::new("path.svg", ""),
+        )])],
+    );
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(codes(&ctx).is_empty(), "{:?}", ctx.diagnostics());
+    let body = text(&pdf);
+    let fill = "0 0 0 rg\n0 0 m\n40 0 l\n40 20 l\n0 20 l\nh\nf\n";
+    assert_eq!(body.matches(fill).count(), 2, "path and rect fill: {body}");
+    assert!(body.contains(" /Im1 Do"));
+}
+
+#[test]
 fn embedded_pdf_svg_text_tspan_anchors_styles_entities_and_unicode_round_trip() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120" viewBox="0 0 320 120">
   <style>

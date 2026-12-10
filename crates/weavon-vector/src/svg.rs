@@ -979,8 +979,15 @@ impl<'a> SvgParser<'a> {
                 .and_then(|v| parse_length(v, ref_len, font_size))
         };
 
-        let segs = match tag.to_ascii_lowercase().as_str() {
-            "rect" => {
+        // SVG 2 lets a basic shape take its outline from `d`. A shape that
+        // carries `d` drops its own geometry attributes, so a `<rect d="...">`
+        // is a path and a `<rect>` without its size draws nothing.
+        let d = node.attr("d");
+        let segs = match (d, tag.to_ascii_lowercase().as_str()) {
+            (Some(d), "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "path") => {
+                parse_path_data(d, self.limits, &mut self.total_segments)?
+            }
+            (None, "rect") => {
                 let x = get_len("x", vw).unwrap_or(0.0);
                 let y = get_len("y", vh).unwrap_or(0.0);
                 let w = get_len("width", vw).unwrap_or(0.0);
@@ -1001,7 +1008,7 @@ impl<'a> SvgParser<'a> {
                     Vec::new()
                 }
             }
-            "circle" => {
+            (None, "circle") => {
                 let cx = get_len("cx", vw).unwrap_or(0.0);
                 let cy = get_len("cy", vh).unwrap_or(0.0);
                 let r = get_len("r", diag).unwrap_or(0.0);
@@ -1012,7 +1019,7 @@ impl<'a> SvgParser<'a> {
                     Vec::new()
                 }
             }
-            "ellipse" => {
+            (None, "ellipse") => {
                 let cx = get_len("cx", vw).unwrap_or(0.0);
                 let cy = get_len("cy", vh).unwrap_or(0.0);
                 let rx = get_len("rx", vw).unwrap_or(0.0);
@@ -1024,7 +1031,7 @@ impl<'a> SvgParser<'a> {
                     Vec::new()
                 }
             }
-            "line" => {
+            (None, "line") => {
                 let x1 = get_len("x1", vw).unwrap_or(0.0);
                 let y1 = get_len("y1", vh).unwrap_or(0.0);
                 let x2 = get_len("x2", vw).unwrap_or(0.0);
@@ -1032,17 +1039,13 @@ impl<'a> SvgParser<'a> {
                 self.charge_segments(2)?;
                 vec![PathSeg::MoveTo(x1, y1), PathSeg::LineTo(x2, y2)]
             }
-            "polyline" => {
+            (None, "polyline") => {
                 let pts = node.attr("points").unwrap_or("").to_owned();
                 parse_points(&pts, false, self.limits, &mut self.total_segments)?
             }
-            "polygon" => {
+            (None, "polygon") => {
                 let pts = node.attr("points").unwrap_or("").to_owned();
                 parse_points(&pts, true, self.limits, &mut self.total_segments)?
-            }
-            "path" => {
-                let d = node.attr("d").unwrap_or("").to_owned();
-                parse_path_data(&d, self.limits, &mut self.total_segments)?
             }
             _ => Vec::new(),
         };
