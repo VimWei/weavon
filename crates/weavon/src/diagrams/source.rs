@@ -1,5 +1,19 @@
 //! The shared preprocessing of a Mermaid source.
 
+/// The accessible title and description of a Mermaid source.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Accessibility {
+    pub(crate) title: Option<String>,
+    pub(crate) description: Option<String>,
+}
+
+impl Accessibility {
+    /// Whether it holds neither a title nor a description.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.title.is_none() && self.description.is_none()
+    }
+}
+
 /// The header and the body of a Mermaid source, with the front matter and the
 /// comment lines removed.
 pub(crate) struct MermaidSource<'a> {
@@ -9,6 +23,8 @@ pub(crate) struct MermaidSource<'a> {
     pub(crate) header: &'a str,
     /// The trimmed lines after the header.
     pub(crate) body: Vec<(usize, &'a str)>,
+    /// The accessible title and description.
+    pub(crate) accessibility: Accessibility,
 }
 
 impl<'a> MermaidSource<'a> {
@@ -16,9 +32,20 @@ impl<'a> MermaidSource<'a> {
     /// starts with `%%` is a comment or a directive.
     pub(crate) fn parse(source: &'a str) -> crate::StrResult<MermaidSource<'a>> {
         let mut lines: Vec<(usize, &str)> = Vec::new();
+        let mut accessibility = Accessibility::default();
         let mut in_front_matter = false;
+        let mut in_descr = false;
         for (index, line) in source.lines().enumerate() {
             let trimmed = line.trim();
+            if in_descr {
+                if let Some(before) = trimmed.strip_suffix('}') {
+                    append_description(&mut accessibility, before);
+                    in_descr = false;
+                } else {
+                    append_description(&mut accessibility, trimmed);
+                }
+                continue;
+            }
             if index == 0 && trimmed == "---" {
                 in_front_matter = true;
                 continue;
@@ -30,6 +57,19 @@ impl<'a> MermaidSource<'a> {
             if trimmed.is_empty() || trimmed.starts_with("%%") {
                 continue;
             }
+            if let Some(text) = trimmed.strip_prefix("accTitle:") {
+                accessibility.title = Some(text.trim().to_owned());
+                continue;
+            }
+            if let Some(text) = trimmed.strip_prefix("accDescr:") {
+                accessibility.description = Some(text.trim().to_owned());
+                continue;
+            }
+            if let Some(text) = trimmed.strip_prefix("accDescr {") {
+                in_descr = !text.contains('}');
+                append_description(&mut accessibility, text.trim_end_matches('}'));
+                continue;
+            }
             lines.push((index + 1, trimmed));
         }
         let Some((&(header_line, header), body)) = lines.split_first() else {
@@ -39,8 +79,22 @@ impl<'a> MermaidSource<'a> {
             header_line,
             header,
             body: body.to_vec(),
+            accessibility,
         })
     }
+}
+
+/// Adds one line of the block form of `accDescr` to the description.
+fn append_description(accessibility: &mut Accessibility, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    let description = accessibility.description.get_or_insert_with(String::new);
+    if !description.is_empty() {
+        description.push(' ');
+    }
+    description.push_str(line);
 }
 
 /// The part of `line` before its first `%%`.
@@ -64,6 +118,29 @@ mod tests {
     #[test]
     fn parse_rejects_an_empty_source() {
         assert!(MermaidSource::parse("%% only a comment\n").is_err());
+    }
+
+    #[test]
+    fn parse_collects_the_accessibility_text() {
+        let source = "flowchart LR\n  accTitle: A title\n  a --> b\n  accDescr: One line\n";
+        let parsed = MermaidSource::parse(source).unwrap();
+        assert_eq!(parsed.accessibility.title.as_deref(), Some("A title"));
+        assert_eq!(
+            parsed.accessibility.description.as_deref(),
+            Some("One line")
+        );
+        assert_eq!(parsed.body, vec![(3, "a --> b")]);
+    }
+
+    #[test]
+    fn parse_collects_a_block_description() {
+        let source = "flowchart LR\naccDescr {\n  first line\n  second line\n}\na --> b\n";
+        let parsed = MermaidSource::parse(source).unwrap();
+        assert_eq!(
+            parsed.accessibility.description.as_deref(),
+            Some("first line second line")
+        );
+        assert_eq!(parsed.body, vec![(6, "a --> b")]);
     }
 
     #[test]

@@ -1432,6 +1432,44 @@ fn style_statements_color_the_nodes_and_edges() {
 }
 
 #[test]
+fn an_accessible_title_and_description_reach_the_svg() {
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n  accTitle: Login flow\n  accDescr: A user signs in\n  a --> b\n",
+    );
+    assert_svg(&svg);
+    assert!(svg.contains("<title id=\"rd-"), "{svg}");
+    assert!(svg.contains(">Login flow</title>"), "{svg}");
+    assert!(svg.contains("<desc id=\"rd-"), "{svg}");
+    assert!(svg.contains(">A user signs in</desc>"), "{svg}");
+    assert!(svg.contains("aria-describedby=\"rd-"), "{svg}");
+    // The title is the accessible name, so the root has no aria-label.
+    assert!(!svg.contains("aria-label="), "{svg}");
+
+    // The preprocessing is shared by each Mermaid type.
+    let svg = render(
+        "mermaid",
+        "sequenceDiagram\n  accTitle: Handshake\n  A->>B: hi\n",
+    );
+    assert!(svg.contains(">Handshake</title>"), "{svg}");
+
+    // A diagram without them keeps the aria-label.
+    let svg = render("mermaid", "flowchart LR\n a --> b\n");
+    assert!(svg.contains("aria-label=\""), "{svg}");
+}
+
+#[test]
+fn an_accessible_text_is_escaped() {
+    let source = "flowchart LR\n  accTitle: <script>alert(1)</script>\n  a --> b\n";
+    let svg = render("mermaid", source);
+    assert_svg(&svg);
+    assert!(!svg.contains("<script>"), "{svg}");
+    assert!(svg.contains("&lt;script&gt;"), "{svg}");
+    let key = cache_key("mermaid", source, &DiagramOptions::default());
+    assert!(is_safe_svg(&svg, &key[..8]), "{svg}");
+}
+
+#[test]
 fn edge_labels_do_not_overlap() {
     // Three edges fan out from one node with the same long label.
     let fan = "Local[.git] ===|git worktree add| MainWT\n\
