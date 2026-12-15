@@ -167,7 +167,10 @@ pub fn render_diagram_svg(
     let limits = graph::Limits::new(options.max_nodes, options.max_edges);
     let key = cache_key(kind, source, options);
     let ids = key.get(..8).unwrap_or(&key);
-    let theme = theme::Theme::mermaid_default();
+    let theme = match kind {
+        "mermaid" => theme::Theme::mermaid_default(),
+        _ => theme::Theme::weavon_default(),
+    };
     match kind {
         "mermaid" => Ok(render_mermaid(source, limits, ids, &theme)?),
         "dot" | "graphviz" => {

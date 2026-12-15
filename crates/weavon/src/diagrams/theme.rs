@@ -98,6 +98,22 @@ impl Theme {
             milestone_stroke: "#92400e",
         }
     }
+
+    /// The colors of a diagram language that has no oracle theme yet. A
+    /// language takes its own values from its own reference renderer, not
+    /// from the Mermaid theme.
+    pub(crate) const fn weavon_default() -> Theme {
+        Theme {
+            ink: "#333333",
+            node_fill: "#eef2ff",
+            node_stroke: "#333333",
+            group_fill: "#f8f8f8",
+            group_stroke: "#333333",
+            note_fill: "#fff8c4",
+            note_stroke: "#333333",
+            ..Theme::mermaid_default()
+        }
+    }
 }
 
 #[cfg(test)]

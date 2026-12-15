@@ -1385,6 +1385,20 @@ fn assert_labels_apart(svg: &str) {
 }
 
 #[test]
+fn each_diagram_language_uses_its_own_theme() {
+    let mermaid = render("mermaid", "flowchart LR\n  a --> b\n");
+    assert!(mermaid.contains("#28253D"), "{mermaid}");
+    assert!(!mermaid.contains("#eef2ff"), "{mermaid}");
+
+    let dot = render("dot", "digraph { a -> b }");
+    assert!(dot.contains("#eef2ff"), "{dot}");
+    assert!(dot.contains("#333333"), "{dot}");
+
+    let d2 = render("d2", "a -> b\n");
+    assert!(d2.contains("#eef2ff"), "{d2}");
+}
+
+#[test]
 fn edge_labels_do_not_overlap() {
     // Three edges fan out from one node with the same long label.
     let fan = "Local[.git] ===|git worktree add| MainWT\n\
