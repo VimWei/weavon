@@ -338,6 +338,20 @@ impl Svg {
     /// Adds an ellipse with center `(cx, cy)`.
     #[inline(never)]
     pub(crate) fn ellipse(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, fill: &str) {
+        self.ellipse_styled(cx, cy, rx, ry, fill, self.theme.ink);
+    }
+
+    /// Adds an ellipse with a custom stroke color.
+    #[inline(never)]
+    pub(crate) fn ellipse_styled(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        rx: f64,
+        ry: f64,
+        fill: &str,
+        stroke: &str,
+    ) {
         self.include_box(cx - rx, cy - ry, 2.0 * rx, 2.0 * ry);
         self.body.push_str("<ellipse");
         push_attr_num(&mut self.body, "cx", cx);
@@ -345,7 +359,7 @@ impl Svg {
         push_attr_num(&mut self.body, "rx", rx);
         push_attr_num(&mut self.body, "ry", ry);
         push_attr_str(&mut self.body, "fill", fill);
-        push_attr_str(&mut self.body, "stroke", self.theme.ink);
+        push_attr_str(&mut self.body, "stroke", stroke);
         self.body.push_str("/>\n");
     }
 
@@ -370,7 +384,13 @@ impl Svg {
 
     /// Adds a path with SVG path data. `bounds` gives the box that the
     /// path covers.
-    pub(crate) fn raw_path(&mut self, data: &str, fill: &str, bounds: (f64, f64, f64, f64)) {
+    pub(crate) fn raw_path(
+        &mut self,
+        data: &str,
+        fill: &str,
+        stroke: &str,
+        bounds: (f64, f64, f64, f64),
+    ) {
         self.include_box(bounds.0, bounds.1, bounds.2, bounds.3);
         push_parts(
             &mut self.body,
@@ -380,7 +400,7 @@ impl Svg {
                 "\" fill=\"",
                 fill,
                 "\" stroke=\"",
-                self.theme.ink,
+                stroke,
                 "\"/>\n",
             ],
         );
@@ -390,6 +410,18 @@ impl Svg {
     pub(crate) fn polyline(
         &mut self,
         points: &[(f64, f64)],
+        stroke: Stroke,
+        start: Option<Marker>,
+        end: Option<Marker>,
+    ) {
+        self.polyline_styled(points, self.theme.ink, stroke, start, end);
+    }
+
+    /// Adds an open polyline of the color `color`.
+    pub(crate) fn polyline_styled(
+        &mut self,
+        points: &[(f64, f64)],
+        color: &str,
         stroke: Stroke,
         start: Option<Marker>,
         end: Option<Marker>,
@@ -410,10 +442,7 @@ impl Svg {
             self.body.push(' ');
             push_num(&mut self.body, y);
         }
-        push_parts(
-            &mut self.body,
-            &["\" fill=\"none\" stroke=\"", self.theme.ink, "\""],
-        );
+        push_parts(&mut self.body, &["\" fill=\"none\" stroke=\"", color, "\""]);
         match stroke {
             Stroke::Solid => self.body.push_str(" stroke-width=\"1.5\""),
             Stroke::Dashed => self
@@ -462,6 +491,31 @@ impl Svg {
     /// Adds text. The lines are centered vertically on `y`. `anchor` tells
     /// whether `x` is the left edge or the middle of each line.
     pub(crate) fn text(&mut self, x: f64, y: f64, lines: &[String], anchor: Anchor, bold: bool) {
+        self.text_with_fill(x, y, lines, anchor, bold, None);
+    }
+
+    /// Adds text of the color `fill`.
+    pub(crate) fn text_colored(
+        &mut self,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: Anchor,
+        bold: bool,
+        fill: &str,
+    ) {
+        self.text_with_fill(x, y, lines, anchor, bold, Some(fill));
+    }
+
+    fn text_with_fill(
+        &mut self,
+        x: f64,
+        y: f64,
+        lines: &[String],
+        anchor: Anchor,
+        bold: bool,
+        fill: Option<&str>,
+    ) {
         let (width, height) = label_size(lines);
         let left = match anchor {
             Anchor::Start => x,
@@ -480,6 +534,9 @@ impl Svg {
         push_attr_num(&mut self.body, "y", first);
         push_attr_str(&mut self.body, "text-anchor", anchor);
         self.body.push_str(" dominant-baseline=\"central\"");
+        if let Some(fill) = fill {
+            push_attr_str(&mut self.body, "fill", fill);
+        }
         if bold {
             self.body.push_str(" font-weight=\"bold\"");
         }

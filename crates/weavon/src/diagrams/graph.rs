@@ -18,6 +18,7 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
 
+use super::style::{Style, StyleMap};
 use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
 use super::theme::Theme;
 use layout::node_size;
@@ -157,6 +158,8 @@ pub(crate) struct Graph {
     limits: Limits,
     /// The default shape of a new node.
     pub(crate) default_shape: Shape,
+    /// The user-written styles of the nodes and the edges.
+    pub(crate) styles: StyleMap,
 }
 
 impl Graph {
@@ -169,7 +172,13 @@ impl Graph {
             groups: Vec::new(),
             limits,
             default_shape: Shape::Box,
+            styles: StyleMap::default(),
         }
+    }
+
+    /// Resolves the node names of the style statements to node indices.
+    pub(crate) fn resolve_styles(&mut self) {
+        self.styles.resolve(&self.ids, self.nodes.len());
     }
 
     /// Returns the node with the identifier, and makes it when it is new.
@@ -329,7 +338,7 @@ pub(crate) fn render(
     }
     // Edges.
     let mut labels = Vec::new();
-    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
+    for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
         let Some((from_node, &from_center, &from_size)) = graph
             .nodes
             .get(edge.from)
@@ -363,16 +372,30 @@ pub(crate) fn render(
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
         let head = edge.head.then_some(Marker::Arrow);
         let tail = edge.tail.then_some(Marker::Arrow);
-        svg.polyline(&points, edge.stroke, tail, head);
+        let style = graph.styles.edge(index);
+        let color = style.stroke.as_deref().unwrap_or(svg.theme().ink);
+        svg.polyline_styled(&points, color, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }
     }
     // Nodes.
-    for ((node, &(x, y)), &(width, height)) in
-        graph.nodes.iter().zip(&layout.node_center).zip(&sizes)
+    for (index, ((node, &(x, y)), &(width, height))) in graph
+        .nodes
+        .iter()
+        .zip(&layout.node_center)
+        .zip(&sizes)
+        .enumerate()
     {
-        draw_node(&mut svg, node, x, y, width, height);
+        draw_node(
+            &mut svg,
+            node,
+            graph.styles.node(index),
+            x,
+            y,
+            width,
+            height,
+        );
     }
     // Edge labels go last, so a line does not cross them.
     let boxes = node_boxes(&layout.node_center, &sizes);
@@ -639,20 +662,26 @@ impl<'a> EdgePath<'a> {
     }
 }
 
-fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64) {
+fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
     let theme = svg.theme();
-    let fill = theme.node_fill;
+    let fill = style.fill.as_deref().unwrap_or(theme.node_fill);
+    let stroke = style.stroke.as_deref().unwrap_or(theme.node_stroke);
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
-        Shape::Box => svg.rect(left, top, width, height, 0.0, fill, false),
-        Shape::Rounded => svg.rect(left, top, width, height, 8.0, fill, false),
-        Shape::Stadium => svg.rect(left, top, width, height, height / 2.0, fill, false),
+        Shape::Box => svg.rect_styled(left, top, width, height, 0.0, fill, stroke, false),
+        Shape::Rounded => svg.rect_styled(left, top, width, height, 8.0, fill, stroke, false),
+        Shape::Stadium => {
+            svg.rect_styled(left, top, width, height, height / 2.0, fill, stroke, false);
+        }
         Shape::Plain => {}
-        Shape::Diamond => svg.polygon(
+        Shape::Diamond => svg.polygon_styled(
             &[(x, top), (left + width, y), (x, top + height), (left, y)],
             fill,
+            stroke,
         ),
-        Shape::Circle | Shape::Ellipse => svg.ellipse(x, y, width / 2.0, height / 2.0, fill),
+        Shape::Circle | Shape::Ellipse => {
+            svg.ellipse_styled(x, y, width / 2.0, height / 2.0, fill, stroke);
+        }
         Shape::Database => {
             let ry = 6.0;
             let right = left + width;
@@ -676,7 +705,7 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
             push_pt(" Z M", left, t1);
             push_pt(" A", rx, ry);
             push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, (left, top, width, height));
+            svg.raw_path(&data, fill, stroke, (left, top, width, height));
         }
     }
     let lines = label_lines(&node.label);
@@ -685,5 +714,8 @@ fn draw_node(svg: &mut Svg, node: &Node, x: f64, y: f64, width: f64, height: f64
     } else {
         0.0
     };
-    svg.text(x, y + offset, &lines, Anchor::Middle, false);
+    match style.color.as_deref() {
+        Some(color) => svg.text_colored(x, y + offset, &lines, Anchor::Middle, false, color),
+        None => svg.text(x, y + offset, &lines, Anchor::Middle, false),
+    }
 }

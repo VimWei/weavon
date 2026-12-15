@@ -1,0 +1,272 @@
+//! The style map of a diagram: the user-written `classDef`, `class`,
+//! `style` and `linkStyle` statements.
+//!
+//! A style value is written into an XML attribute, so each value is
+//! checked against an allow list first. An unknown property or a value of
+//! another form is ignored, as Mermaid ignores it.
+
+use std::collections::HashMap;
+
+/// The largest length of one style value, in bytes.
+const MAX_VALUE_LEN: usize = 64;
+
+/// The standard CSS color names, in one string.
+const COLOR_NAMES: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black \
+blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral \
+cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen \
+darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon \
+darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink \
+deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro \
+ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo \
+ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan \
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen \
+lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen \
+magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen \
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream \
+mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid \
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum \
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown \
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen \
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow \
+yellowgreen";
+
+/// One checked style.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Style {
+    pub(crate) fill: Option<String>,
+    pub(crate) stroke: Option<String>,
+    pub(crate) color: Option<String>,
+}
+
+impl Style {
+    /// An empty style, which changes nothing.
+    pub(crate) const EMPTY: Style = Style {
+        fill: None,
+        stroke: None,
+        color: None,
+    };
+
+    /// Reads a property list such as `fill:#f96,stroke:#333`. Each part
+    /// that is not allowed is left out.
+    pub(crate) fn parse(properties: &str) -> Style {
+        let mut style = Style::EMPTY;
+        for part in properties.split(',') {
+            let Some((name, value)) = part.split_once(':') else {
+                continue;
+            };
+            let (name, value) = (name.trim(), value.trim());
+            match name {
+                "fill" => style.fill = color(value),
+                "stroke" => style.stroke = color(value),
+                "color" => style.color = color(value),
+                _ => {}
+            }
+        }
+        style
+    }
+
+    /// Returns this style with the set fields of `higher` in place of its own.
+    pub(crate) fn over(&self, higher: &Style) -> Style {
+        Style {
+            fill: higher.fill.clone().or_else(|| self.fill.clone()),
+            stroke: higher.stroke.clone().or_else(|| self.stroke.clone()),
+            color: higher.color.clone().or_else(|| self.color.clone()),
+        }
+    }
+}
+
+/// Checks one color value: `none`, a hex value or a CSS color name.
+fn color(value: &str) -> Option<String> {
+    if value.len() > MAX_VALUE_LEN {
+        return None;
+    }
+    let allowed = value == "none"
+        || hex_color(value)
+        || COLOR_NAMES.split_whitespace().any(|name| name == value);
+    allowed.then(|| value.to_owned())
+}
+
+/// Whether `value` is `#rgb`, `#rrggbb` or `#rrggbbaa`, in either case.
+fn hex_color(value: &str) -> bool {
+    let Some(digits) = value.strip_prefix('#') else {
+        return false;
+    };
+    matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The styles of one diagram, by node name and edge index.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StyleMap {
+    classes: HashMap<String, Style>,
+    node_direct: HashMap<String, Style>,
+    node_classes: HashMap<String, Vec<String>>,
+    edge_direct: HashMap<usize, Style>,
+    edge_default: Option<Style>,
+    /// The style of each node, after `resolve`.
+    resolved_nodes: Vec<Style>,
+}
+
+impl StyleMap {
+    /// Defines a class from `classDef NAME PROPERTIES`.
+    pub(crate) fn class_def(&mut self, rest: &str) {
+        let rest = rest.trim();
+        let Some((name, properties)) = rest.split_once(char::is_whitespace) else {
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        self.classes
+            .insert(name.to_owned(), Style::parse(properties));
+    }
+
+    /// Assigns a class from `class ID,ID NAME`.
+    pub(crate) fn assign_class(&mut self, rest: &str) {
+        let rest = rest.trim();
+        let Some((ids, name)) = rest.rsplit_once(char::is_whitespace) else {
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        for id in ids.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+            self.inline_class(id, name);
+        }
+    }
+
+    /// Assigns one class to one node, from `ID:::NAME` or `class ID NAME`.
+    pub(crate) fn inline_class(&mut self, id: &str, class: &str) {
+        self.node_classes
+            .entry(id.to_owned())
+            .or_default()
+            .push(class.to_owned());
+    }
+
+    /// Sets a direct style from `style ID PROPERTIES`.
+    pub(crate) fn direct(&mut self, rest: &str) {
+        let rest = rest.trim();
+        let Some((id, properties)) = rest.split_once(char::is_whitespace) else {
+            return;
+        };
+        let id = id.trim();
+        if id.is_empty() {
+            return;
+        }
+        let style = Style::parse(properties);
+        let entry = self.node_direct.entry(id.to_owned()).or_default();
+        *entry = entry.over(&style);
+    }
+
+    /// Sets an edge style from `linkStyle INDEX PROPERTIES`, where `INDEX`
+    /// is a number or `default`.
+    pub(crate) fn link(&mut self, rest: &str) {
+        let rest = rest.trim();
+        let Some((index, properties)) = rest.split_once(char::is_whitespace) else {
+            return;
+        };
+        let style = Style::parse(properties);
+        if index.trim() == "default" {
+            let base = self.edge_default.clone().unwrap_or_default();
+            self.edge_default = Some(base.over(&style));
+        } else if let Ok(index) = index.trim().parse::<usize>() {
+            let entry = self.edge_direct.entry(index).or_default();
+            *entry = entry.over(&style);
+        }
+    }
+
+    /// Resolves the node names to indices. A name that no node uses is
+    /// dropped, so a style statement adds no node.
+    pub(crate) fn resolve(&mut self, ids: &HashMap<String, usize>, node_count: usize) {
+        self.resolved_nodes = vec![Style::EMPTY; node_count];
+        for (name, &index) in ids {
+            let mut style = Style::EMPTY;
+            if let Some(classes) = self.node_classes.get(name) {
+                for class in classes {
+                    if let Some(class_style) = self.classes.get(class) {
+                        style = style.over(class_style);
+                    }
+                }
+            }
+            if let Some(direct) = self.node_direct.get(name) {
+                style = style.over(direct);
+            }
+            if let Some(slot) = self.resolved_nodes.get_mut(index) {
+                *slot = style;
+            }
+        }
+    }
+
+    /// The style of a node, after `resolve`.
+    pub(crate) fn node(&self, index: usize) -> &Style {
+        self.resolved_nodes.get(index).unwrap_or(&Style::EMPTY)
+    }
+
+    /// The style of an edge, with the default style as its base.
+    pub(crate) fn edge(&self, index: usize) -> Style {
+        let base = self.edge_default.clone().unwrap_or_default();
+        match self.edge_direct.get(&index) {
+            Some(direct) => base.over(direct),
+            None => base,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_color_is_a_hex_value_or_a_name() {
+        assert_eq!(color("#f96").as_deref(), Some("#f96"));
+        assert_eq!(color("#FF9966").as_deref(), Some("#FF9966"));
+        assert_eq!(color("#ff9966cc").as_deref(), Some("#ff9966cc"));
+        assert_eq!(color("steelblue").as_deref(), Some("steelblue"));
+        assert_eq!(color("none").as_deref(), Some("none"));
+        assert_eq!(color("#ff"), None);
+        assert_eq!(color("notacolor"), None);
+        assert_eq!(color("url(#x)"), None);
+        assert_eq!(color("javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn only_allowed_properties_pass() {
+        let style = Style::parse(
+            "fill:#f96, stroke:#333, color:white, stroke-width:2px, opacity:0.5, width:4",
+        );
+        assert_eq!(style.fill.as_deref(), Some("#f96"));
+        assert_eq!(style.stroke.as_deref(), Some("#333"));
+        assert_eq!(style.color.as_deref(), Some("white"));
+    }
+
+    #[test]
+    fn a_later_class_and_a_direct_style_win() {
+        let mut map = StyleMap::default();
+        map.class_def("base fill:#111");
+        map.class_def("hot fill:#222");
+        map.assign_class("a hot");
+        map.direct("a fill:#333");
+        let mut ids = HashMap::new();
+        ids.insert("a".to_owned(), 0);
+        map.resolve(&ids, 1);
+        assert_eq!(map.node(0).fill.as_deref(), Some("#333"));
+    }
+
+    #[test]
+    fn an_unknown_name_adds_no_node() {
+        let mut map = StyleMap::default();
+        map.direct("missing fill:#333");
+        map.resolve(&HashMap::new(), 0);
+        assert_eq!(map.node(0), &Style::EMPTY);
+    }
+
+    #[test]
+    fn a_link_style_uses_the_default_as_its_base() {
+        let mut map = StyleMap::default();
+        map.link("default stroke:#111");
+        map.link("1 stroke:#222");
+        assert_eq!(map.edge(0).stroke.as_deref(), Some("#111"));
+        assert_eq!(map.edge(1).stroke.as_deref(), Some("#222"));
+    }
+}

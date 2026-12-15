@@ -1399,6 +1399,32 @@ fn each_diagram_language_uses_its_own_theme() {
 }
 
 #[test]
+fn style_statements_color_the_nodes_and_edges() {
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n  a --> b\n  classDef hot fill:#ff0000,stroke:blue\n  class a hot\n  style b fill:green,color:white\n  linkStyle 0 stroke:orange\n",
+    );
+    assert_svg(&svg);
+    for expected in [
+        "fill=\"#ff0000\"",
+        "stroke=\"blue\"",
+        "fill=\"green\"",
+        "fill=\"white\"",
+        "stroke=\"orange\"",
+    ] {
+        assert!(svg.contains(expected), "{expected}: {svg}");
+    }
+
+    // A value outside the allow list is not written.
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n  a --> b\n  style a fill:url(javascript:alert(1))\n",
+    );
+    assert_svg(&svg);
+    assert!(!svg.contains("javascript"), "{svg}");
+}
+
+#[test]
 fn edge_labels_do_not_overlap() {
     // Three edges fan out from one node with the same long label.
     let fan = "Local[.git] ===|git worktree add| MainWT\n\
