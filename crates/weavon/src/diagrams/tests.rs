@@ -1402,15 +1402,22 @@ fn each_diagram_language_uses_its_own_theme() {
 fn style_statements_color_the_nodes_and_edges() {
     let svg = render(
         "mermaid",
-        "flowchart LR\n  a --> b\n  classDef hot fill:#ff0000,stroke:blue\n  class a hot\n  style b fill:green,color:white\n  linkStyle 0 stroke:orange\n",
+        "flowchart LR\n  a --> b\n  classDef hot fill:#ff0000,stroke:blue,stroke-width:3,stroke-dasharray:4 2,color:white,font-weight:bold,font-style:italic,font-size:16,opacity:0.5\n  class a hot\n  linkStyle 0 stroke:orange,stroke-width:2,opacity:0.4\n",
     );
     assert_svg(&svg);
     for expected in [
         "fill=\"#ff0000\"",
         "stroke=\"blue\"",
-        "fill=\"green\"",
+        "stroke-width=\"3\"",
+        "stroke-dasharray=\"4 2\"",
         "fill=\"white\"",
+        "font-weight=\"bold\"",
+        "font-style=\"italic\"",
+        "font-size=\"16\"",
+        "opacity=\"0.5\"",
         "stroke=\"orange\"",
+        "stroke-width=\"2\"",
+        "opacity=\"0.4\"",
     ] {
         assert!(svg.contains(expected), "{expected}: {svg}");
     }

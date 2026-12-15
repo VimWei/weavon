@@ -36,6 +36,12 @@ pub(crate) struct Style {
     pub(crate) fill: Option<String>,
     pub(crate) stroke: Option<String>,
     pub(crate) color: Option<String>,
+    pub(crate) stroke_width: Option<String>,
+    pub(crate) dasharray: Option<String>,
+    pub(crate) font_weight: Option<String>,
+    pub(crate) font_style: Option<String>,
+    pub(crate) font_size: Option<String>,
+    pub(crate) opacity: Option<String>,
 }
 
 impl Style {
@@ -44,6 +50,12 @@ impl Style {
         fill: None,
         stroke: None,
         color: None,
+        stroke_width: None,
+        dasharray: None,
+        font_weight: None,
+        font_style: None,
+        font_size: None,
+        opacity: None,
     };
 
     /// Reads a property list such as `fill:#f96,stroke:#333`. Each part
@@ -59,6 +71,12 @@ impl Style {
                 "fill" => style.fill = color(value),
                 "stroke" => style.stroke = color(value),
                 "color" => style.color = color(value),
+                "stroke-width" => style.stroke_width = number(value, 20.0),
+                "stroke-dasharray" => style.dasharray = dasharray(value),
+                "font-weight" => style.font_weight = font_weight(value),
+                "font-style" => style.font_style = font_style(value),
+                "font-size" => style.font_size = number(value, 32.0),
+                "opacity" => style.opacity = number(value, 1.0),
                 _ => {}
             }
         }
@@ -71,6 +89,21 @@ impl Style {
             fill: higher.fill.clone().or_else(|| self.fill.clone()),
             stroke: higher.stroke.clone().or_else(|| self.stroke.clone()),
             color: higher.color.clone().or_else(|| self.color.clone()),
+            stroke_width: higher
+                .stroke_width
+                .clone()
+                .or_else(|| self.stroke_width.clone()),
+            dasharray: higher.dasharray.clone().or_else(|| self.dasharray.clone()),
+            font_weight: higher
+                .font_weight
+                .clone()
+                .or_else(|| self.font_weight.clone()),
+            font_style: higher
+                .font_style
+                .clone()
+                .or_else(|| self.font_style.clone()),
+            font_size: higher.font_size.clone().or_else(|| self.font_size.clone()),
+            opacity: higher.opacity.clone().or_else(|| self.opacity.clone()),
         }
     }
 }
@@ -92,6 +125,52 @@ fn hex_color(value: &str) -> bool {
         return false;
     };
     matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Checks one number from 0 to `max`, with an optional `px` suffix.
+fn number(value: &str, max: f64) -> Option<String> {
+    if value.len() > MAX_VALUE_LEN {
+        return None;
+    }
+    let text = value.strip_suffix("px").unwrap_or(value).trim();
+    let parsed: f64 = text.parse().ok()?;
+    (parsed.is_finite() && (0.0..=max).contains(&parsed)).then(|| text.to_owned())
+}
+
+/// Checks a dash array: up to 8 numbers from 0 to 100.
+fn dasharray(value: &str) -> Option<String> {
+    if value.len() > MAX_VALUE_LEN {
+        return None;
+    }
+    let parts: Vec<&str> = value
+        .split([' ', ','])
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() || parts.len() > 8 {
+        return None;
+    }
+    for part in &parts {
+        let parsed: f64 = part.parse().ok()?;
+        if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
+            return None;
+        }
+    }
+    Some(parts.join(" "))
+}
+
+/// Checks the weight: `normal`, `bold` or a hundred from 100 to 900.
+fn font_weight(value: &str) -> Option<String> {
+    let ok = matches!(value, "normal" | "bold")
+        || matches!(
+            value,
+            "100" | "200" | "300" | "400" | "500" | "600" | "700" | "800" | "900"
+        );
+    ok.then(|| value.to_owned())
+}
+
+/// Checks the style: `normal` or `italic`.
+fn font_style(value: &str) -> Option<String> {
+    matches!(value, "normal" | "italic").then(|| value.to_owned())
 }
 
 /// The styles of one diagram, by node name and edge index.
@@ -233,11 +312,27 @@ mod tests {
     #[test]
     fn only_allowed_properties_pass() {
         let style = Style::parse(
-            "fill:#f96, stroke:#333, color:white, stroke-width:2px, opacity:0.5, width:4",
+            "fill:#f96, stroke:#333, color:white, stroke-width:2px, stroke-dasharray:4 2, \
+             font-weight:bold, font-style:italic, font-size:12px, opacity:0.5, width:4",
         );
         assert_eq!(style.fill.as_deref(), Some("#f96"));
         assert_eq!(style.stroke.as_deref(), Some("#333"));
         assert_eq!(style.color.as_deref(), Some("white"));
+        assert_eq!(style.stroke_width.as_deref(), Some("2"));
+        assert_eq!(style.dasharray.as_deref(), Some("4 2"));
+        assert_eq!(style.font_weight.as_deref(), Some("bold"));
+        assert_eq!(style.font_style.as_deref(), Some("italic"));
+        assert_eq!(style.font_size.as_deref(), Some("12"));
+        assert_eq!(style.opacity.as_deref(), Some("0.5"));
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_form_is_left_out() {
+        let style = Style::parse(
+            "stroke-width:-1, stroke-dasharray:1 2 3 4 5 6 7 8 9, font-weight:heavy, \
+             font-style:oblique, font-size:100, opacity:2",
+        );
+        assert_eq!(style, Style::EMPTY);
     }
 
     #[test]

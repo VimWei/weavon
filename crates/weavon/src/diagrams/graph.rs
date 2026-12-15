@@ -19,7 +19,9 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 use std::collections::HashMap;
 
 use super::style::{Style, StyleMap};
-use super::svg::{Anchor, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size};
+use super::svg::{
+    Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
+};
 use super::theme::Theme;
 use layout::node_size;
 
@@ -373,8 +375,13 @@ pub(crate) fn render(
         let head = edge.head.then_some(Marker::Arrow);
         let tail = edge.tail.then_some(Marker::Arrow);
         let style = graph.styles.edge(index);
-        let color = style.stroke.as_deref().unwrap_or(svg.theme().ink);
-        svg.polyline_styled(&points, color, edge.stroke, tail, head);
+        let paint = Paint {
+            stroke: style.stroke.as_deref(),
+            stroke_width: style.stroke_width.as_deref(),
+            dasharray: style.dasharray.as_deref(),
+            opacity: style.opacity.as_deref(),
+        };
+        svg.polyline_painted(&points, paint, edge.stroke, tail, head);
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }
@@ -665,22 +672,27 @@ impl<'a> EdgePath<'a> {
 fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f64, height: f64) {
     let theme = svg.theme();
     let fill = style.fill.as_deref().unwrap_or(theme.node_fill);
-    let stroke = style.stroke.as_deref().unwrap_or(theme.node_stroke);
+    let paint = Paint {
+        stroke: style.stroke.as_deref(),
+        stroke_width: style.stroke_width.as_deref(),
+        dasharray: style.dasharray.as_deref(),
+        opacity: style.opacity.as_deref(),
+    };
     let (left, top) = (x - width / 2.0, y - height / 2.0);
     match node.shape {
-        Shape::Box => svg.rect_styled(left, top, width, height, 0.0, fill, stroke, false),
-        Shape::Rounded => svg.rect_styled(left, top, width, height, 8.0, fill, stroke, false),
+        Shape::Box => svg.rect_painted(left, top, width, height, 0.0, fill, paint, false),
+        Shape::Rounded => svg.rect_painted(left, top, width, height, 8.0, fill, paint, false),
         Shape::Stadium => {
-            svg.rect_styled(left, top, width, height, height / 2.0, fill, stroke, false);
+            svg.rect_painted(left, top, width, height, height / 2.0, fill, paint, false);
         }
         Shape::Plain => {}
-        Shape::Diamond => svg.polygon_styled(
+        Shape::Diamond => svg.polygon_painted(
             &[(x, top), (left + width, y), (x, top + height), (left, y)],
             fill,
-            stroke,
+            paint,
         ),
         Shape::Circle | Shape::Ellipse => {
-            svg.ellipse_styled(x, y, width / 2.0, height / 2.0, fill, stroke);
+            svg.ellipse_painted(x, y, width / 2.0, height / 2.0, fill, paint);
         }
         Shape::Database => {
             let ry = 6.0;
@@ -705,7 +717,7 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f
             push_pt(" Z M", left, t1);
             push_pt(" A", rx, ry);
             push_pt(" 0 0 0 ", right, t1);
-            svg.raw_path(&data, fill, stroke, (left, top, width, height));
+            svg.raw_path(&data, fill, paint, (left, top, width, height));
         }
     }
     let lines = label_lines(&node.label);
@@ -714,8 +726,20 @@ fn draw_node(svg: &mut Svg, node: &Node, style: &Style, x: f64, y: f64, width: f
     } else {
         0.0
     };
-    match style.color.as_deref() {
-        Some(color) => svg.text_colored(x, y + offset, &lines, Anchor::Middle, false, color),
-        None => svg.text(x, y + offset, &lines, Anchor::Middle, false),
-    }
+    let bold = match style.font_weight.as_deref() {
+        Some("bold") => true,
+        Some(weight) => weight.parse::<u32>().is_ok_and(|weight| weight >= 600),
+        None => false,
+    };
+    let text = TextPaint {
+        fill: style.color.as_deref(),
+        font_size: style
+            .font_size
+            .as_deref()
+            .and_then(|size| size.parse().ok()),
+        bold,
+        italic: style.font_style.as_deref() == Some("italic"),
+        opacity: style.opacity.as_deref(),
+    };
+    svg.text_painted(x, y + offset, &lines, Anchor::Middle, text);
 }
