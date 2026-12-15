@@ -1,44 +1,44 @@
 {
   "entries": [
     {
-      "bytes": 2517,
+      "bytes": 2505,
       "file": "flowchart-basic.mmd",
-      "sha256": "44170a88e93b4cc7c0a4ed0002dc4fb66691d645afb1c3bc7038420fa0ca6193"
+      "sha256": "a37679283ddbc21c381f772f16ed912f8f05d5f360dfa5ff8bcd00eb3cfd621b"
     },
     {
       "bytes": 1637,
       "file": "flowchart-cycle.mmd",
-      "sha256": "94f4063cab22a8b79945c04a126682ed4895e46dba1ac105e081938fb2442382"
+      "sha256": "c20203b1ba6fd66fd8601881bf26ebc7c8beb7f98df9b568513e67e187663f18"
     },
     {
-      "bytes": 1142,
+      "bytes": 1138,
       "file": "flowchart-unicode.mmd",
-      "sha256": "48fb5bef2fca97e02c5d0f0c1caa18c735424aeead4bc558558f33a9ff4fbc34"
+      "sha256": "e2c079731ad056cd36e4213a2a3f280c77125b147880001f38e6bc56cff57f25"
     },
     {
       "bytes": 2222,
       "file": "flowchart-long-edge.mmd",
-      "sha256": "beb1566ce928268312e5fc70e95d08bcbddc850c674d40cb31b9832c4dcc3e32"
+      "sha256": "17b7ff1b865a5ed0e9f4e3b9ebf8b16f0ae61cfafd399e833c08e0c31525afbd"
     },
     {
       "bytes": 3402,
       "file": "sequence-basic.mmd",
-      "sha256": "8bb290f363cb3f127aabf677683ef87ae260ccef28cd7196a5e0b1b43babd215"
+      "sha256": "6e1422dd1361819c276a464aaa40627cce4b3c69859791dbd3d14fd5dd411347"
     },
     {
-      "bytes": 3985,
+      "bytes": 3999,
       "file": "er-basic.mmd",
-      "sha256": "4c6d33981e9a510c78fc53fd213c5896fd09a4f718c53214f328272a85842b21"
+      "sha256": "e9c93f834af218e8d65bb8ec1da394355e00bb2db9456d8010137e7a0ca081a2"
     },
     {
-      "bytes": 2781,
+      "bytes": 2773,
       "file": "class-basic.mmd",
-      "sha256": "170b8305d701dcb8bc918685a9b7629abdc20870a4ba49447a213972da35899f"
+      "sha256": "ac43c6509a75aafd37a6f4138b2011921e5384b16cbfb8cf044ad46fd9d5e52b"
     },
     {
-      "bytes": 3489,
+      "bytes": 3485,
       "file": "state-basic.mmd",
-      "sha256": "24c31c26efd461c633d4cd47cb6c927955e232b919cd33835ea160c797edadb0"
+      "sha256": "f93b56789a184f6ec10653f606a653e80c67ec29518b0acf853ba625527ab37b"
     },
     {
       "bytes": 3955,
@@ -46,9 +46,9 @@
       "sha256": "9d66681258c08c78f52aa0910f6364fd06441f056676bbb6225779c95a470737"
     },
     {
-      "bytes": 2780,
+      "bytes": 2782,
       "file": "flowchart-tighten.mmd",
-      "sha256": "4dbfdd47082b783144c69ad34227ecb4a38b2d0fbeea3bdb6ade8c36af885550"
+      "sha256": "ebd94c2dcc7130cb9547b07f7a391c5eeecc564078366e8f243a7d7ba663ec94"
     },
     {
       "bytes": 0,
@@ -66,19 +66,19 @@
       "sha256": "error"
     },
     {
-      "bytes": 6036,
+      "bytes": 6038,
       "file": "flowchart-crossing.mmd",
-      "sha256": "2ba2d86582b07428b881a9d3a0acabc76d8b76a85247e28c13a48df5e1062ac2"
+      "sha256": "fcca290a8e29b7f57ee30fc13aec593d616726fee9d706929f1ef81461adcf7c"
     },
     {
       "bytes": 3013,
       "file": "flowchart-multi-cycle.mmd",
-      "sha256": "ba712c54beb3a3b1c76d0860022feca5c9643165331f2aba33738cadad9d5c84"
+      "sha256": "5129d297e0adca1c7d4bb266b128e37a819be580b7473239314478d206a618a5"
     },
     {
-      "bytes": 3159,
+      "bytes": 3153,
       "file": "flowchart-fanout.mmd",
-      "sha256": "6a4f0e29b9772284c16c32f30262ee99318eabe1b12099a6a85ff0cc37e31f10"
+      "sha256": "35050f64cd2c6b317155d0d045dbe2eeb68b8bd78d517e821db18278a86b80d3"
     }
   ]
 }
