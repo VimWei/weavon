@@ -77,7 +77,11 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
                 if first.1.is_empty() {
                     continue;
                 }
-                if first.1.iter().all(|cell| cell.is_header) {
+                if first
+                    .1
+                    .iter()
+                    .all(|cell| cell.is_header && !cell.spans_to_group_end)
+                {
                     head.1.push(first);
                 } else {
                     pending = Some(first);
@@ -358,6 +362,7 @@ fn row(parser: &mut Parser<'_>, col_hint: usize) -> Parse<ReadRow> {
                         if let Some(content) = parser.try_plain_cell_content()? {
                             cells.push(ReadCell {
                                 is_header,
+                                spans_to_group_end: false,
                                 cell: Cell {
                                     attr: Attr::default(),
                                     align,
@@ -371,6 +376,7 @@ fn row(parser: &mut Parser<'_>, col_hint: usize) -> Parse<ReadRow> {
                         let content = parser.blocks_in(name)?;
                         cells.push(ReadCell {
                             is_header,
+                            spans_to_group_end: false,
                             cell: Cell {
                                 attr: Attr::default(),
                                 align,
@@ -384,9 +390,11 @@ fn row(parser: &mut Parser<'_>, col_hint: usize) -> Parse<ReadRow> {
                     let clean = parser.clean_attrs(attr_range);
                     let content = parser.blocks_in(name)?;
                     let attr = to_attr_excluding(&clean, &["align", "rowspan", "colspan"]);
+                    let cell = build_cell(&clean, attr, content);
                     cells.push(ReadCell {
                         is_header,
-                        cell: build_cell(&clean, attr, content),
+                        spans_to_group_end: parser.native && cell.row_span == 0,
+                        cell,
                     });
                 }
                 _ => {
