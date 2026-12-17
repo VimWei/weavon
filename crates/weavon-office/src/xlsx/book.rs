@@ -85,7 +85,9 @@ impl<'a> Book<'a> {
                 strings = xml
                     .root
                     .children_ns(ns, "si")
-                    .map(|element| SharedText::from(shared_text(element, ns)))
+                    .map(|element| {
+                        SharedText::new(shared_text(element, ns), context.compat_mode().is_native())
+                    })
                     .collect();
             } else if rel_kind(rel, "styles") {
                 let path = target(&package, &workbook, rel)?;
@@ -141,9 +143,13 @@ impl<'a> Book<'a> {
             .map(XmlElement::text)
             .unwrap_or_default();
         Ok(match cell.attr_unqualified("t") {
-            Some("inlineStr") => {
-                inline_string(&self.package, cell, &self.ns, &mut self.remaining_text)?
-            }
+            Some("inlineStr") => inline_string(
+                &self.package,
+                cell,
+                &self.ns,
+                &mut self.remaining_text,
+                self.native,
+            )?,
             Some("b") => bool_inlines(&value),
             None | Some("n") => {
                 let num_fmt = self.font(cell).map_or(NumFmtKind::General, |s| s.num_fmt);
@@ -168,6 +174,7 @@ impl<'a> Book<'a> {
                 &self.strings,
                 &mut self.remaining_text,
                 true,
+                self.native,
             )?,
         })
     }
