@@ -18,7 +18,7 @@ mod worksheet;
 pub use book::sheet_cells;
 
 use book::{Book, SheetRef};
-use format::{Font, NumFmtKind, font_styles, format_excel_date_time, format_excel_general};
+use format::{Font, NumFmtKind, font_styles, format_excel_general, format_excel_styled_number};
 use worksheet::{
     extract_sheet_rows_inner, extract_sheet_values_inner, finalize_occupied, lookup_shared_string,
     parse_excel_bool,

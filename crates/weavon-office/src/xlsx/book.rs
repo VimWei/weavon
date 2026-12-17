@@ -148,10 +148,10 @@ impl<'a> Book<'a> {
             None | Some("n") => {
                 let num_fmt = self.font(cell).map_or(NumFmtKind::General, |s| s.num_fmt);
                 if let Some(number) = read_double(&value) {
-                    if let Some(dt) =
-                        format_excel_date_time(number, num_fmt, self.date1904, self.native)
+                    if let Some(formatted) =
+                        format_excel_styled_number(number, num_fmt, self.date1904, self.native)
                     {
-                        text_inlines(&dt)
+                        text_inlines(&formatted)
                     } else {
                         vec![Inline::Str(weavon_core::shared::text_owned(
                             format_excel_general(number),
