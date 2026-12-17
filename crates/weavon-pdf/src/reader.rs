@@ -19,16 +19,25 @@
 //! tokens, the lexed content bytes, the form XObject runs, the kept text
 //! and the font work. These limits apply also when the caller sets no
 //! deadline. The reader also checks the conversion deadline in its loops.
-//! Encrypted files are not supported.
+//!
+//! An encrypted file with the standard security handler opens with
+//! [`ReaderOptions::password`], as the user password or as the owner
+//! password. The default password is empty, so a file with only an owner
+//! password opens with the default options. The reader supports revisions
+//! 2 to 4, with RC4 and AES-128 encryption. It refuses the AES-256
+//! encryption of revisions 5 and 6.
 
 pub(crate) mod budget;
 pub(crate) mod cmap;
 pub(crate) mod content;
+mod decrypt;
 pub(crate) mod document;
 mod encoding;
 mod filters;
 mod footnotes;
 mod layout;
+mod page_copy;
+mod pages;
 pub(crate) mod parser;
 mod tables;
 mod tags;
@@ -43,6 +52,9 @@ use budget::Budget;
 use content::{PageContent, ResourceCache};
 use document::Document;
 use parser::{Dict, Object};
+
+pub use page_copy::copy_pdf_page;
+pub use pages::{PdfPages, extract_pdf_pages, stream_pdf_pages};
 
 /// The diagnostic code of a page that has images and no extractable
 /// text: the `ScannedPageNeedsOcr` warning.
@@ -97,18 +109,18 @@ pub fn read_pdf(bytes: &[u8], options: &ReaderOptions, context: &mut Context) ->
 /// extractable text.
 ///
 /// Returns [`weavon_core::Error::Parse`] for input that is not PDF, for
-/// an encrypted file, and for input above the reader limits.
+/// an encrypted file that the password of `options` does not open, and for
+/// input above the reader limits.
 pub fn read_pdf_with_fallback(
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
     mut fallback: Option<&mut dyn PdfPageFallback>,
 ) -> Result<Pandoc> {
-    let _ = options;
     let mut diagnostics = Vec::new();
     let max_cells = context.limits.max_table_cells;
     let shared: &Context = context;
-    let mut document = Document::open(bytes, shared)?;
+    let mut document = Document::open(bytes, shared, &options.password)?;
     let meta = metadata(&mut document)?;
     let catalog = document.catalog()?;
     let doc_is_rtl = catalog
@@ -142,35 +154,15 @@ pub fn read_pdf_with_fallback(
             &mcid_dirs,
         )?;
         if content.skipped_streams > 0 {
-            diagnostics.push(Diagnostic::warning(
-                STREAM_SKIPPED_DIAGNOSTIC_CODE,
-                format!(
-                    "page {}: the reader skipped {} content stream(s) that did not decode",
-                    index + 1,
-                    content.skipped_streams
-                ),
-            ));
+            diagnostics.push(skipped_streams_warning(index, content.skipped_streams));
         }
         if budget.exhausted {
             contents.push(content);
-            diagnostics.push(Diagnostic::warning(
-                PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-                format!(
-                    "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {} page(s) after it",
-                    index + 1,
-                    pages.len() - index - 1
-                ),
-            ));
+            diagnostics.push(document_truncated_warning(index, pages.len() - index - 1));
             break;
         }
         if content.truncated {
-            diagnostics.push(Diagnostic::warning(
-                PAGE_TRUNCATED_DIAGNOSTIC_CODE,
-                format!(
-                    "page {}: the page has more content than the limit; the reader keeps the text before the limit",
-                    index + 1
-                ),
-            ));
+            diagnostics.push(page_truncated_warning(index));
         }
         contents.push(content);
     }
@@ -287,6 +279,36 @@ pub fn read_pdf_with_fallback(
         context.emit_diagnostic(diagnostic);
     }
     Ok(Pandoc { meta, blocks })
+}
+
+fn skipped_streams_warning(index: usize, count: usize) -> Diagnostic {
+    Diagnostic::warning(
+        STREAM_SKIPPED_DIAGNOSTIC_CODE,
+        format!(
+            "page {}: the reader skipped {count} content stream(s) that did not decode",
+            index + 1
+        ),
+    )
+}
+
+fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
+    Diagnostic::warning(
+        PAGE_TRUNCATED_DIAGNOSTIC_CODE,
+        format!(
+            "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {pages_after} page(s) after it",
+            index + 1
+        ),
+    )
+}
+
+fn page_truncated_warning(index: usize) -> Diagnostic {
+    Diagnostic::warning(
+        PAGE_TRUNCATED_DIAGNOSTIC_CODE,
+        format!(
+            "page {}: the page has more content than the limit; the reader keeps the text before the limit",
+            index + 1
+        ),
+    )
 }
 
 /// Returns `true` when `trimmed` is solely a bare page number string

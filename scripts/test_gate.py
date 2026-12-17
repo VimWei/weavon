@@ -143,6 +143,26 @@ class KeepGoingTests(GateTestCase):
         self.assertIn("first-bad, second-bad", err)
 
 
+class MissingProgramTests(GateTestCase):
+    def test_a_missing_program_fails_the_check_in_a_local_run_and_the_next_check_runs(self) -> None:
+        for name, program in (("rust-fmt", "cargo"), ("no-oracle-call", "git")):
+            with self.subTest(check=name):
+                ran: list[str] = []
+                after = gate.Check("after", lambda ctx: ran.append("after") or gate.PASSED, ("local",), "after")
+                checks = [gate.CHECKS_BY_NAME[name], after]
+                out, err = io.StringIO(), io.StringIO()
+                with tempfile.TemporaryDirectory(prefix="weavon-empty-path-") as empty, \
+                        mock.patch.object(gate, "CHECKS", checks), \
+                        mock.patch.dict(gate.CHECKS_BY_NAME, {c.name: c for c in checks}, clear=True), \
+                        mock.patch.dict(gate.os.environ, {"PATH": empty, "CI": ""}), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = gate.main(["--profile", "local", "--keep-going"])
+                self.assertEqual((code, ran), (1, ["after"]))
+                self.assertIn(f"FAIL at {name}", err.getvalue())
+                self.assertIn(f"'{program}'", err.getvalue())
+                self.assertNotIn("SKIP", out.getvalue())
+
+
 class LicenceScanTests(GateTestCase):
     """The pack and clean-spec checks run the real scan on a repository with one planted fault."""
 
@@ -1724,6 +1744,17 @@ class MockedCommandPlantedFaultTests(GateTestCase):
                 mock.patch.object(gate, "run_cmd", return_value=(0, "aarch64-apple-darwin\n")):
             self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_wasm(gate.GateContext(profile="local"))))
 
+    @planted_fault("plugin-packs")
+    def test_planted_fault_plugin_packs_test_failure_and_missing_target(self) -> None:
+        with mock.patch.object(gate, "missing_wasm_target", return_value=None), \
+                mock.patch.object(gate, "run_cmd", side_effect=[(0, "")] * 5 + [(101, "")]) as run:
+            reason = self.assertFails(gate.check_plugin_packs(gate.GateContext(profile="local")))
+        self.assertIn("cargo test --locked --manifest-path plugins/packs/Cargo.toml --workspace", reason)
+        self.assertEqual(run.call_count, 6)
+        with mock.patch.object(shutil, "which", return_value="/bin/rustup"), \
+                mock.patch.object(gate, "run_cmd", return_value=(0, "aarch64-apple-darwin\n")):
+            self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_plugin_packs(gate.GateContext(profile="local"))))
+
     @planted_fault("msrv-check")
     def test_planted_fault_msrv_compile_error_fails(self) -> None:
         calls: list[list[str]] = []
@@ -2300,6 +2331,51 @@ class RepositoryPlantedFaultTests(GateTestCase):
             reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
         self.assertIn("crates/demo/tools", reason)
         self.assertIn("crates/other/tools/tests", reason)
+
+    @planted_fault("tool-tests")
+    def test_planted_fault_failing_nested_tool_test(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            for rel in ("tools/evals/shield", "crates/demo/tools/deep/er"):
+                (root / rel).mkdir(parents=True)
+                (root / rel / "test_nested.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                    encoding="utf-8",
+                )
+            reason = self.assertFails(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+        self.assertIn("tools/evals/shield", reason)
+        self.assertIn("crates/demo/tools/deep/er", reason)
+
+    def test_each_tool_test_runs_one_time(self) -> None:
+        counting = (
+            "import pathlib, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_count(self):\n"
+            "        with open(pathlib.Path(__file__).resolve().parents[{up}] / 'runs.log', 'a') as log:\n"
+            "            log.write(__file__ + '\\n')\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            tests = {"tools/bench/test_top.py": 2, "tools/bench/omnidoc/test_package.py": 3, "tools/bench/ocr/test_plain.py": 3}
+            (root / "tools/bench/omnidoc").mkdir(parents=True)
+            (root / "tools/bench/ocr").mkdir()
+            (root / "tools/bench/omnidoc/__init__.py").write_text("", encoding="utf-8")
+            for rel, up in tests.items():
+                (root / rel).write_text(counting.format(up=up), encoding="utf-8")
+            self.assertPasses(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            runs = sorted(Path(line).resolve().relative_to(root.resolve()).as_posix() for line in (root / "runs.log").read_text(encoding="utf-8").splitlines())
+        self.assertEqual(runs, sorted(tests))
+
+    def test_tool_tests_skip_caches_and_hidden_folders(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-tools-") as tmp:
+            root = Path(tmp)
+            for rel in ("tools/demo/__pycache__", "tools/.venv/lib", "tools/demo/node_modules/pkg", "tools/measure"):
+                (root / rel).mkdir(parents=True, exist_ok=True)
+                (root / rel / "test_skipped.py").write_text(
+                    "import unittest\nclass T(unittest.TestCase):\n    def test_planted(self):\n        self.fail('planted')\n",
+                    encoding="utf-8",
+                )
+            self.assertPasses(gate.check_tool_tests(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
 
 
 @unittest.skipIf(os.name == "nt", "the probe is for POSIX temporary folders")

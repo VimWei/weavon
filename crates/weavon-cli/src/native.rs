@@ -14,7 +14,7 @@ pub mod trust;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat, Result};
 
-use crate::opts::{NativeAction, NativeDef};
+use crate::opts::{NativeAction, NativeDef, SECRET};
 
 /// The environment variable that selects the mode when the command line
 /// has no `--compat`.
@@ -94,12 +94,24 @@ pub struct NativeSettings {
     /// `--loss-report-file=PATH`: the file of the loss report. `None`
     /// writes the report to standard error.
     pub loss_report_file: Option<String>,
+    /// The dependency file of `--depfile=FILE` and the files that the run
+    /// read.
+    pub depfile: Option<crate::convert::Depfile>,
+    /// Each `-o` of a command line with more than one, in order.
+    pub outputs: Vec<crate::convert::OutputFile>,
+    /// The `--map` steps of the output of this run.
+    pub map: Vec<crate::convert::Step>,
     /// `--clean`.
     pub clean: bool,
     /// `--main-content`.
     pub main_content: bool,
+    /// `--password=PASS` or `--password-env=VAR`.
+    pub password: Option<PasswordOption>,
     /// `--base-url=URL`.
     pub base_url: Option<String>,
+    /// `--envelope` puts the text output between the boundary lines of an
+    /// untrusted document.
+    pub envelope: bool,
     /// `--profile=NAME`.
     pub profile: Option<String>,
     /// `--print-config`.
@@ -178,6 +190,15 @@ pub struct NativeSettings {
     pub pdf_check_explicit: bool,
 }
 
+/// The password of an encrypted PDF input, with the option that gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordOption {
+    /// `password` or `password-env`.
+    pub option: &'static str,
+    /// The password.
+    pub password: weavon::Password,
+}
+
 impl NativeSettings {
     /// Returns the effective JSON filter API version for this run.
     /// Compatibility mode always uses 1.23.
@@ -186,6 +207,12 @@ impl NativeSettings {
             self.filter_api.unwrap_or_default()
         } else {
             FilterApiVersion::V1_23
+        }
+    }
+
+    pub(crate) fn record_read(&self, path: &str) {
+        if let Some(depfile) = &self.depfile {
+            depfile.record(path);
         }
     }
 
@@ -281,6 +308,11 @@ pub fn resolve_mode_with_origin(
             rest.extend(iter.by_ref().cloned());
             break;
         }
+        if arg.strip_prefix("--") == Some(SECRET) {
+            rest.push(arg.clone());
+            rest.extend(iter.next().cloned());
+            continue;
+        }
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
             value.to_owned()
         } else if arg == "--compat" {
@@ -335,6 +367,10 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
     let mut format = None;
     let mut args = args.iter().take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
+        if arg.strip_prefix("--") == Some(SECRET) {
+            args.next();
+            continue;
+        }
         let value = match arg.strip_prefix("--diagnostics") {
             Some("") => args.next().map(String::as_str),
             Some(value) => value.strip_prefix('='),
@@ -386,9 +422,46 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
         }
+        "depfile" => {
+            if value.is_empty()
+                || value == "-"
+                || value.ends_with(std::path::is_separator)
+                || std::path::Path::new(&value).is_dir()
+            {
+                return Err(crate::opt_err(
+                    "--depfile needs a file name, not a folder or standard output.",
+                ));
+            }
+            native.depfile = Some(crate::convert::Depfile::new(value));
+        }
         "clean" | "clean-markup" => native.clean = true,
         "main-content" => native.main_content = true,
+        "password" | "password-env" => {
+            if native
+                .password
+                .as_ref()
+                .is_some_and(|given| given.option != action.name)
+            {
+                return Err(crate::opt_err(
+                    "Use --password or --password-env, not both.",
+                ));
+            }
+            let password = if action.name == "password" {
+                value
+            } else {
+                std::env::var(&value).map_err(|_| {
+                    crate::opt_err_fmt(format_args!(
+                        "The environment variable '{value}' of --password-env is not set."
+                    ))
+                })?
+            };
+            native.password = Some(PasswordOption {
+                option: action.name,
+                password: weavon::Password::new(password),
+            });
+        }
         "base-url" => native.base_url = Some(value),
+        "envelope" => native.envelope = true,
         "profile" => native.profile = Some(value),
         "print-config" => native.print_config = true,
         "no-config" => native.no_config = true,
@@ -898,6 +971,7 @@ mod tests {
             let bad = NativeAction {
                 name,
                 value: Some(val.to_owned()),
+                at: 0,
             };
             assert!(apply(&mut native, &bad).is_err(), "{name}={val}");
         }
@@ -915,6 +989,60 @@ mod tests {
         assert_eq!(parse_pdf_standard("a-2b").unwrap(), "a-2b");
         assert_eq!(parse_pdf_standard("a-2u").unwrap(), "a-2u");
         assert_eq!(parse_pdf_standard("ua-1").unwrap(), "ua-1");
+    }
+
+    #[test]
+    fn password_options_set_the_pdf_password() {
+        let password_after_two_passes = |list: &[&str]| {
+            let parsed = crate::opts::parse_with_native(&args(list), native_options());
+            let mut native = NativeSettings::default();
+            for _ in 0..2 {
+                for action in &parsed.native {
+                    apply(&mut native, action)?;
+                }
+            }
+            Ok::<_, weavon::Error>(native.password.map(|given| given.password))
+        };
+        let given = password_after_two_passes(&["--password=s3cret"]).unwrap();
+        assert_eq!(given, Some(weavon::Password::new("s3cret")));
+        let path = std::env::var("PATH").unwrap();
+        let from_env = password_after_two_passes(&["--password-env", "PATH"]).unwrap();
+        assert_eq!(from_env, Some(weavon::Password::new(path)));
+        let both = password_after_two_passes(&["--password=a", "--password-env=PATH"]).unwrap_err();
+        assert!(both.to_string().contains("not both"), "{both}");
+        let missing =
+            password_after_two_passes(&["--password-env=WEAVON_TEST_UNSET_PASSWORD"]).unwrap_err();
+        assert!(
+            missing.to_string().contains("WEAVON_TEST_UNSET_PASSWORD"),
+            "{missing}"
+        );
+    }
+
+    #[test]
+    fn no_scan_and_no_debug_output_shows_the_password() {
+        let secret = "my-secret-pw";
+        let list = args(&["--password", "--compat=my-secret-pw", "--diagnostics=json"]);
+        let (mode, rest, explicit) = resolve_mode_with_origin(&list, None, "weavon").unwrap();
+        assert_eq!(
+            (mode, rest, explicit),
+            (CompatMode::Native, list.clone(), false)
+        );
+        assert_eq!(
+            machine_diagnostics(&args(&["--password", "--diagnostics=json"])),
+            None
+        );
+        let parsed =
+            crate::opts::parse_with_native(&args(&["--password", secret]), native_options());
+        let mut native = NativeSettings::default();
+        for action in &parsed.native {
+            apply(&mut native, action).unwrap();
+        }
+        let compat = crate::opts::parse(&args(&["--password", "--my-secret-pw"]));
+        assert_eq!(compat.unknown, ["--password"]);
+        for shown in [format!("{parsed:?}"), format!("{native:?}")] {
+            assert!(shown.contains("[REDACTED]"), "{shown}");
+            assert!(!shown.contains(secret), "{shown}");
+        }
     }
 
     #[test]
@@ -960,6 +1088,7 @@ mod tests {
             "--pdf-fallback=fragment",
             "--loss-report=json",
             "--loss-report-file=x.json",
+            "--depfile=out.d",
             "--pdf-prepend=cover.pdf",
             "--pdf-append=exhibit.pdf",
             "--pdf-watermark=DRAFT",
@@ -980,6 +1109,7 @@ mod tests {
                 "--pdf-fallback",
                 "--loss-report",
                 "--loss-report-file",
+                "--depfile",
                 "--pdf-prepend",
                 "--pdf-append",
                 "--pdf-watermark",
@@ -988,6 +1118,30 @@ mod tests {
             ]
         );
         assert!(parsed.native.is_empty());
+    }
+
+    #[test]
+    fn depfile_takes_a_file_name_and_not_standard_output() {
+        let apply_all = |list: &[&str]| {
+            let mut native = NativeSettings::default();
+            let parsed = crate::opts::parse_with_native(&args(list), native_options());
+            parsed
+                .native
+                .iter()
+                .try_for_each(|action| apply(&mut native, action))
+                .map(|()| native.depfile.map(|depfile| depfile.path))
+        };
+        for list in [&["--depfile=out.d"][..], &["--depfile", "out.d"]] {
+            assert_eq!(apply_all(list).unwrap().as_deref(), Some("out.d"));
+        }
+        for list in [
+            &["--depfile="][..],
+            &["--depfile", ""],
+            &["--depfile=-"],
+            &["--depfile", "-"],
+        ] {
+            assert_eq!(apply_all(list).unwrap_err().exit_code(), 6, "{list:?}");
+        }
     }
 
     #[test]

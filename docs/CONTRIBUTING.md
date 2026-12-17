@@ -71,7 +71,7 @@ The macOS runners are the slowest part of CI. The macOS job of `ci.yml` starts o
 
 ## Engineering standards
 
-- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->61 of 65<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29), and at the global allocator in `crates/weavon-alloc/src/lib.rs` (ADR 40). Every exception carries a `SAFETY` comment.
+- **No `unsafe` code.** The workspace enforces `#![forbid(unsafe_code)]` across <!-- fact:crates_forbid_unsafe_of -->64 of 68<!-- /fact --> crates. The only audited exceptions override the lint to `deny` at foreign-function and ABI boundaries in `weavon-lua` (ADRs 11 and 19), `crates/weavon-c/src/lib.rs` (ADR 29), and `crates/weavon-wasm/src/abi.rs` (ADR 29), and at the global allocator in `crates/weavon-alloc/src/lib.rs` (ADR 40). Every exception carries a `SAFETY` comment.
 - **Treat all input as untrusted.** Reachable input paths have no `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()`. Enforce `context.limits` (`max_nesting_depth`, `max_input_size`, `max_table_cells`, and the archive limits), the LaTeX macro expansion limit, the filter step limits, and the Lua sandbox caps (ADR 30).
 - **Use `Context` and `Host` for system access.** Readers and writers never call `std::fs`, `std::env`, `std::time`, or `std::process` directly. This keeps `--sandbox`, `weavon-c`, `weavon-server`, and WebAssembly builds working from one codebase.
 - **Document public items.** Every public type, function, and module needs rustdoc comments. Clippy and rustdoc run with `-D warnings`.
@@ -98,7 +98,7 @@ The harness and measurement tools read these optional environment variables.
 | Variable | Content |
 | --- | --- |
 | `WEAVON_ORACLE_PANDOC` | The pinned <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary used as the black-box test oracle |
-| `WEAVON_HARNESS_PATH` | The `PATH` that the conformance harness gives Weavon and the oracle on Unix. The default is `/usr/bin:/bin:/usr/sbin:/sbin`. Set it where those folders do not exist, for example in a Nix build sandbox, to the folders of `perl` and of the tools that the cases call. |
+| `WEAVON_HARNESS_PATH` | The `PATH` that the conformance harness gives Weavon and the oracle on Unix. The default is the standard `PATH` of the system, as `getconf PATH` prints it. When that `PATH` has no `perl`, for example in a Nix build sandbox, the default is the `PATH` of the harness. |
 | `WEAVON_PANDOC_SRC` | A local Pandoc source tree. `tools/pandoc-testsuite/` discovers and runs command, golden, and reader cases from `test/`, `crates/weavon-data/tests/check_csl.py` replays citation commands from `test/command/*.md` under `--upstream` and `--upstream-locales`, `crates/weavon-html/tools/classes.py` and `tools/measure/suites/defaults.py` read `MANUAL.txt` for candidate names, and ignored crate parity tests run fixtures from `test/` and `data/default.csl` against Weavon and the oracle. None of them copies Pandoc text into tracked files. |
 | `WEAVON_CORPUS` | Directory for the downloaded real-document corpus |
 | `WEAVON_ENV` | Directory for runs, indexes, the data pack, the cache, and temporary files. The default is the `env` folder next to the main clone, the same folder for each linked worktree. A tool that finds no such folder prints a line that names this variable. |

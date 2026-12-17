@@ -4,7 +4,11 @@
 //! holds each shape. The numbers have at most one decimal place, so the
 //! output bytes are the same on each platform.
 
+mod text;
+
 use crate::util::{cat3, push_parts, push_u64};
+
+pub(crate) use text::{label_lines, label_size, text_width};
 
 use super::theme::Theme;
 
@@ -16,25 +20,23 @@ pub(crate) const LINE_HEIGHT: f64 = 18.0;
 const MARGIN: f64 = 16.0;
 /// The largest width and height of a drawing, in pixels.
 const MAX_CANVAS: f64 = 16_384.0;
+/// The font size of a diagram title, in pixels.
+const TITLE_FONT: f64 = 16.0;
+/// The distance from the top of the content to the middle of a diagram
+/// title, in pixels.
+const TITLE_GAP: f64 = 12.0;
 
-/// The extra paint attributes of one shape.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint<'a> {
-    /// The stroke color, or the default of the shape.
     pub(crate) stroke: Option<&'a str>,
-    /// The stroke width in pixels.
     pub(crate) stroke_width: Option<&'a str>,
-    /// The dash array.
     pub(crate) dasharray: Option<&'a str>,
-    /// The opacity of the shape.
     pub(crate) opacity: Option<&'a str>,
 }
 
 impl Paint<'_> {
-    /// Appends the stroke and the optional attributes. `stroke` is the
-    /// color when the paint gives none.
-    fn push(&self, out: &mut String, stroke: &str) {
-        push_attr_str(out, "stroke", self.stroke.unwrap_or(stroke));
+    fn push(&self, out: &mut String, default_stroke: &str) {
+        push_attr_str(out, "stroke", self.stroke.unwrap_or(default_stroke));
         if let Some(width) = self.stroke_width {
             push_attr_str(out, "stroke-width", width);
         }
@@ -47,7 +49,6 @@ impl Paint<'_> {
     }
 }
 
-/// The extra paint attributes of one text.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TextPaint<'a> {
     pub(crate) fill: Option<&'a str>,
@@ -160,100 +161,10 @@ pub(crate) fn push_svg_header(
 
 /// Writes a number with at most one decimal place: `12`, `12.5`, `-3`.
 /// A value that is not finite gives `0`.
-#[cfg(test)]
 pub(crate) fn num(value: f64) -> String {
     let mut out = String::new();
     push_num(&mut out, value);
     out
-}
-
-/// The advance widths of printable ASCII at 14 px sans-serif, measured in a
-/// browser. The index is the code point minus 32.
-#[allow(
-    clippy::approx_constant,
-    reason = "the values are measured text widths, not mathematical constants"
-)]
-const ASCII_WIDTH: [f64; 95] = [
-    3.141, 4.531, 6.656, 7.781, 7.781, 12.906, 9.531, 3.906, 4.734, 4.734, 6.547, 7.781, 3.906,
-    4.859, 3.906, 5.5, 7.781, 7.781, 7.781, 7.781, 7.781, 7.781, 7.781, 7.781, 7.781, 7.781, 3.906,
-    3.906, 7.781, 7.781, 7.781, 6.641, 13.25, 8.516, 9.203, 8.938, 9.641, 8.25, 7.734, 9.656,
-    10.203, 4.109, 7.5, 9.047, 7.609, 11.375, 10.125, 10.391, 8.875, 10.391, 8.891, 8.359, 8.391,
-    10.109, 8.063, 12.297, 8.031, 7.438, 8.453, 4.734, 5.5, 4.734, 7.781, 7.828, 8.484, 7.891,
-    8.656, 7.141, 8.688, 7.766, 4.563, 7.906, 8.5, 3.859, 3.859, 7.734, 3.984, 12.969, 8.547,
-    8.484, 8.688, 8.688, 5.438, 6.563, 5.281, 8.5, 7.297, 11.234, 6.984, 7.297, 6.656, 4.734,
-    3.781, 4.734, 7.781,
-];
-
-/// Returns the estimated width of one line of text in pixels.
-pub(crate) fn text_width(text: &str) -> f64 {
-    text.chars().map(char_width).sum()
-}
-
-/// The estimated width of one character at the default font size.
-fn char_width(c: char) -> f64 {
-    if is_zero_width(c) {
-        0.0
-    } else if is_wide(c) {
-        FONT_SIZE
-    } else if c.is_ascii() {
-        let index = (c as usize).saturating_sub(32);
-        ASCII_WIDTH.get(index).copied().unwrap_or(FONT_SIZE * 0.6)
-    } else {
-        FONT_SIZE * 0.6
-    }
-}
-
-/// Whether `c` takes no horizontal space, for example a combining mark.
-fn is_zero_width(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x200B..=0x200F
-            | 0x2060
-            | 0x20D0..=0x20FF
-            | 0xFE00..=0xFE0F
-            | 0xFE20..=0xFE2F
-            | 0xFEFF
-    )
-}
-
-/// Whether `c` is wide, for example CJK or an emoji.
-fn is_wide(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x1100..=0x115F
-            | 0x2E80..=0xA4CF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE4F
-            | 0xFF00..=0xFF60
-            | 0xFFE0..=0xFFE6
-            | 0x1F300..=0x1FAFF
-            | 0x20000..=0x3FFFD
-    )
-}
-
-/// Returns the width and the height of a label with one or more lines.
-pub(crate) fn label_size(lines: &[String]) -> (f64, f64) {
-    let width = lines
-        .iter()
-        .map(|line| text_width(line))
-        .fold(0.0, f64::max);
-    let count = lines.len().max(1) as f64;
-    (width, count * LINE_HEIGHT)
-}
-
-/// Splits a label into lines at `<br>`, `<br/>`, `<br />` and new lines.
-pub(crate) fn label_lines(label: &str) -> Vec<String> {
-    let mut text = label.to_owned();
-    for tag in ["<br />", "<br/>", "<br>", "<BR />", "<BR/>", "<BR>"] {
-        text = text.replace(tag, "\n");
-    }
-    text.split('\n')
-        .map(|line| line.trim().to_owned())
-        .collect()
 }
 
 /// The text anchor of a label.
@@ -284,6 +195,8 @@ pub(crate) enum Marker {
     Open,
     /// A cross (`rd-{ids}-cross`).
     Cross,
+    /// A hollow circle (`rd-{ids}-circle`).
+    Circle,
     /// A hollow inheritance triangle (`rd-{ids}-inherit`).
     HollowTriangle,
     /// A filled composition diamond (`rd-{ids}-compose`).
@@ -301,13 +214,14 @@ pub(crate) enum Marker {
 }
 
 impl Marker {
-    const COUNT: usize = 10;
+    const COUNT: usize = 11;
 
     fn name(self) -> &'static str {
         match self {
             Marker::Arrow => "arrow",
             Marker::Open => "arrow-open",
             Marker::Cross => "cross",
+            Marker::Circle => "circle",
             Marker::HollowTriangle => "inherit",
             Marker::FilledDiamond => "compose",
             Marker::HollowDiamond => "agg",
@@ -414,7 +328,6 @@ impl Svg {
         );
     }
 
-    /// Adds a rectangle with a paint.
     #[allow(
         clippy::too_many_arguments,
         reason = "each rectangle attribute is a separate argument"
@@ -442,7 +355,7 @@ impl Svg {
         }
         push_attr_str(&mut self.body, "fill", fill);
         paint.push(&mut self.body, self.theme.ink);
-        if dashed {
+        if dashed && paint.dasharray.is_none() {
             self.body.push_str(" stroke-dasharray=\"4 3\"");
         }
         self.body.push_str("/>\n");
@@ -464,34 +377,9 @@ impl Svg {
     /// Adds an ellipse with center `(cx, cy)`.
     #[inline(never)]
     pub(crate) fn ellipse(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, fill: &str) {
-        self.ellipse_styled(cx, cy, rx, ry, fill, self.theme.ink);
+        self.ellipse_painted(cx, cy, rx, ry, fill, Paint::default());
     }
 
-    /// Adds an ellipse with a custom stroke color.
-    #[inline(never)]
-    pub(crate) fn ellipse_styled(
-        &mut self,
-        cx: f64,
-        cy: f64,
-        rx: f64,
-        ry: f64,
-        fill: &str,
-        stroke: &str,
-    ) {
-        self.ellipse_painted(
-            cx,
-            cy,
-            rx,
-            ry,
-            fill,
-            Paint {
-                stroke: Some(stroke),
-                ..Paint::default()
-            },
-        );
-    }
-
-    /// Adds an ellipse with a paint.
     #[inline(never)]
     pub(crate) fn ellipse_painted(
         &mut self,
@@ -531,7 +419,6 @@ impl Svg {
         );
     }
 
-    /// Adds a closed polygon with a paint.
     #[inline(never)]
     pub(crate) fn polygon_painted(&mut self, points: &[(f64, f64)], fill: &str, paint: Paint<'_>) {
         for &(x, y) in points {
@@ -571,31 +458,9 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.polyline_styled(points, self.theme.ink, stroke, start, end);
+        self.polyline_painted(points, Paint::default(), stroke, start, end);
     }
 
-    /// Adds an open polyline of the color `color`.
-    pub(crate) fn polyline_styled(
-        &mut self,
-        points: &[(f64, f64)],
-        color: &str,
-        stroke: Stroke,
-        start: Option<Marker>,
-        end: Option<Marker>,
-    ) {
-        self.polyline_painted(
-            points,
-            Paint {
-                stroke: Some(color),
-                ..Paint::default()
-            },
-            stroke,
-            start,
-            end,
-        );
-    }
-
-    /// Adds an open polyline with a paint.
     pub(crate) fn polyline_painted(
         &mut self,
         points: &[(f64, f64)],
@@ -695,7 +560,6 @@ impl Svg {
         );
     }
 
-    /// Adds text with a paint.
     pub(crate) fn text_painted(
         &mut self,
         x: f64,
@@ -817,6 +681,37 @@ impl Svg {
         }
     }
 
+    /// Returns the SVG document, with `title` drawn above the content when
+    /// it is given. `title` is also the accessible name; `label` is used
+    /// when there is no title.
+    pub(crate) fn finish_titled(
+        mut self,
+        label: &str,
+        title: Option<&str>,
+    ) -> crate::StrResult<String> {
+        let Some(title) = title else {
+            return self.finish(label);
+        };
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (min, max) = if self.min.0.is_finite() {
+            (self.min, self.max)
+        } else {
+            ((0.0, 0.0), (0.0, 0.0))
+        };
+        let ink = self.theme.ink;
+        self.text_styled(
+            (min.0 + max.0) / 2.0,
+            min.1 - TITLE_GAP,
+            &title,
+            Anchor::Middle,
+            TITLE_FONT,
+            ink,
+            true,
+            false,
+        );
+        self.finish(&title)
+    }
+
     /// Returns the SVG document. `label` is the accessible name.
     ///
     /// A drawing that is wider or higher than 16,384 pixels gives an error,
@@ -841,6 +736,7 @@ impl Svg {
                 Marker::Arrow,
                 Marker::Open,
                 Marker::Cross,
+                Marker::Circle,
                 Marker::HollowTriangle,
                 Marker::FilledDiamond,
                 Marker::HollowDiamond,
@@ -903,6 +799,16 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
                 "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0 0 L10 10 M10 0 L0 10\" stroke=\"",
                 ink,
                 "\" stroke-width=\"2\"/>",
+            ],
+        ),
+        Marker::Circle => push_parts(
+            &mut out,
+            &[
+                "viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"",
+                background,
+                "\" stroke=\"",
+                ink,
+                "\" stroke-width=\"1.5\"/>",
             ],
         ),
         Marker::HollowTriangle => push_parts(

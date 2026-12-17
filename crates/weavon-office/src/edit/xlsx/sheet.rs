@@ -13,9 +13,6 @@ pub(super) const MAX_TEXT_CHARS: usize = 32_767;
 /// Excel accepts a formula of at most 8,192 characters.
 const MAX_FORMULA_CHARS: usize = 8_192;
 
-/// The numbers that a cell value writes without an exponent.
-const PLAIN_SIZES: std::ops::Range<f64> = 1e-5..1e16;
-
 /// The attributes of a cell that describe its value: the type, and the
 /// cell and value metadata.
 const VALUE_ATTRS: [&str; 3] = ["t", "cm", "vm"];
@@ -277,13 +274,21 @@ pub(super) fn item_text(tree: &Tree<'_>, idx: usize) -> String {
 }
 
 pub(super) fn show(tree: &Tree<'_>, node: Option<usize>, strings: &[String]) -> EditResult<Shown> {
-    let Some(node) = node else {
-        return Ok(Shown::Empty);
-    };
-    if let Some(formula) = tree.child(node, Vocab::Spreadsheet, "f") {
+    if let Some(formula) = node.and_then(|node| tree.child(node, Vocab::Spreadsheet, "f")) {
         let text = tree.el(formula).map(|el| el.text().to_string());
         return Ok(Shown::Formula(text.unwrap_or_default()));
     }
+    cached_value(tree, node, strings)
+}
+
+pub(super) fn cached_value(
+    tree: &Tree<'_>,
+    node: Option<usize>,
+    strings: &[String],
+) -> EditResult<Shown> {
+    let Some(node) = node else {
+        return Ok(Shown::Empty);
+    };
     let value = tree
         .child(node, Vocab::Spreadsheet, "v")
         .and_then(|value| tree.el(value))
@@ -317,13 +322,7 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
     if !number.is_finite() {
         return Err(invalid_value(format!("The number {number} is not finite")));
     }
-    let number = if number == 0.0 { 0.0 } else { number };
-    let size = number.abs();
-    Ok(if size != 0.0 && !PLAIN_SIZES.contains(&size) {
-        format!("{number:e}")
-    } else {
-        format!("{number}")
-    })
+    Ok(markup::number(number))
 }
 
 pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
@@ -338,6 +337,11 @@ pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     }
     markup::check_text(formula)?;
     Ok(formula)
+}
+
+pub(super) fn needs_preserve(text: &str) -> bool {
+    let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
+    text.starts_with(edge) || text.ends_with(edge) || text.contains('\n')
 }
 
 pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
@@ -360,9 +364,7 @@ fn content(
         CellValue::Empty => (None, String::new()),
         CellValue::Text(text) => {
             check_cell_text(text)?;
-            let edge = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r');
-            let preserve = text.starts_with(edge) || text.ends_with(edge) || text.contains('\n');
-            let space = if preserve {
+            let space = if needs_preserve(text) {
                 r#" xml:space="preserve""#
             } else {
                 ""

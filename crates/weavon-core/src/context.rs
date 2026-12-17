@@ -403,6 +403,21 @@ impl Context {
         Self::check_deadline_at(self.inner.deadline)
     }
 
+    /// Returns a stop that ends a layout when the cancel token is cancelled
+    /// or the deadline passes, or `None` when the context has no cancel
+    /// token and no deadline. The stop keeps the token and the deadline
+    /// that the context has at this call.
+    pub fn layout_stop(&self) -> Option<weavon_layout::Stop> {
+        let token = self.inner.cancel_token.clone();
+        let deadline = self.inner.deadline;
+        (token.is_some() || deadline.is_some()).then(|| {
+            weavon_layout::Stop::new(move || {
+                token.as_ref().is_some_and(CancelToken::is_cancelled)
+                    || Self::check_deadline_at(deadline).is_err()
+            })
+        })
+    }
+
     /// Checks a saved conversion deadline without borrowing the context.
     pub fn check_deadline_at(deadline: Option<Instant>) -> Result<()> {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -810,6 +825,11 @@ impl Context {
         &mut self.inner.host
     }
 
+    /// Returns [`Host::is_sandboxed`] of the host.
+    pub fn is_sandboxed(&self) -> bool {
+        self.inner.host.is_sandboxed()
+    }
+
     /// Puts `host` in place of the host and returns the old host. A step
     /// that Pandoc runs outside `--sandbox`, such as the citation filter,
     /// uses the host of the program for its time.
@@ -931,6 +951,16 @@ impl Context {
     /// Returns each message of the conversion in report order.
     pub fn log(&self) -> &[LogMessage] {
         &self.inner.log
+    }
+
+    /// Removes the messages from index `at` on from the log and returns them.
+    pub fn take_log_from(&mut self, at: usize) -> Vec<LogMessage> {
+        self.inner.log.split_off(at.min(self.inner.log.len()))
+    }
+
+    /// Adds messages to the end of the log without showing them.
+    pub fn append_log(&mut self, mut messages: Vec<LogMessage>) {
+        self.inner.log.append(&mut messages);
     }
 
     /// Reads a file and reports a failure as a Pandoc input and output error.

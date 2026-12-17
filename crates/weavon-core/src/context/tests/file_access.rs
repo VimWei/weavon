@@ -59,21 +59,43 @@ fn media_root_keeps_a_root_and_rejects_an_empty_folder() {
     assert_eq!(files::media_root("/").unwrap(), "/");
     assert_eq!(files::media_root("///").unwrap(), "/");
     assert_eq!(files::media_root("out//").unwrap(), "out");
-    assert_eq!(files::media_root("C:/").unwrap(), "C:/");
+    assert_eq!(files::media_root("out/./.").unwrap(), "out");
+    assert_eq!(files::media_root("./").unwrap(), ".");
     assert_eq!(files::media_root("C:").unwrap(), "C:");
     #[cfg(windows)]
     {
+        assert_eq!(files::media_root("C:/").unwrap(), "C:/");
         assert_eq!(files::media_root("C:\\").unwrap(), "C:\\");
         assert_eq!(files::media_root("out\\").unwrap(), "out");
     }
     #[cfg(not(windows))]
-    assert_eq!(files::media_root("out\\").unwrap(), "out\\");
+    {
+        assert_eq!(files::media_root("C:/").unwrap(), "C:");
+        assert_eq!(files::media_root("out\\").unwrap(), "out\\");
+    }
     for root in ["", "/", "out"] {
         let result = write_real_media_file(root, "../a.png", b"x");
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
     let error = write_real_media_file("", "a.png", b"x").unwrap_err();
     assert_eq!(error.to_string(), "empty media extraction directory");
+}
+
+#[cfg(unix)]
+#[test]
+fn media_extraction_refuses_a_linked_root_that_ends_in_a_separator_or_a_dot() {
+    let folder = scratch("media-root-link");
+    let target = format!("{folder}/target");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, format!("{folder}/evil:")).unwrap();
+    std::os::unix::fs::symlink(&target, format!("{folder}/link")).unwrap();
+    let followed: Vec<_> = ["evil:/", "evil://", "evil:/.", "link/.", "link/./"]
+        .into_iter()
+        .filter(|root| write_real_media_file(&format!("{folder}/{root}"), "a.png", b"x").is_ok())
+        .collect();
+    assert_eq!(followed, Vec::<&str>::new());
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
@@ -150,6 +172,8 @@ fn a_failed_copy_of_a_read_only_file_removes_its_temporary_file() {
 fn pure_host_is_not_in_sandbox_mode_unless_asked() {
     assert!(!PureHost::default().is_sandboxed());
     assert!(!Context::pure().host().is_sandboxed());
+    assert!(!Context::pure().is_sandboxed());
+    assert!(Context::new(Box::new(PureHost::sandboxed())).is_sandboxed());
     assert!(PureHost::sandboxed().is_sandboxed());
     assert!(!PureHost::sandboxed().with_sandboxed(false).is_sandboxed());
     assert!(PureHost::default().with_sandboxed(true).is_sandboxed());

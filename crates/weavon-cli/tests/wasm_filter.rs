@@ -7,6 +7,8 @@
     reason = "a failed program start or file write stops the test"
 )]
 
+mod child_stdin;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -258,6 +260,21 @@ fn a_rust_reactor_filter_runs_in_the_interpreter() {
     std::fs::copy(work.path("reactor.wasm"), work.path("UPPER.WASM")).expect("the copy");
     let run = native(&work, "UPPER.WASM");
     assert_eq!(run.stdout, "<p>HELLO WORLD</p>\n", "{run:?}");
+    let run = work.run(
+        &[
+            "--filter",
+            "reactor.wasm",
+            "-o",
+            "out.html",
+            "--depfile",
+            "out.d",
+        ],
+        "hello world\n",
+        |_| {},
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    let rule = std::fs::read_to_string(work.path("out.d")).expect("the rule");
+    assert_eq!(rule.replace("\r\n", "\n"), "out.html: reactor.wasm\n");
 }
 
 #[test]
@@ -359,12 +376,7 @@ fn the_interpreter_computes_as_a_native_build_does() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("the native build starts");
-    {
-        use std::io::Write;
-        let mut pipe = native.stdin.take().expect("stdin");
-        pipe.write_all(input.stdout.as_bytes())
-            .expect("the input is written");
-    }
+    child_stdin::write(native.stdin.take().expect("stdin"), input.stdout.as_bytes());
     let expected = native.wait_with_output().expect("the native build ends");
     let expected = String::from_utf8_lossy(&expected.stdout).into_owned();
     assert!(
@@ -404,10 +416,10 @@ fn the_wasmtime_fallback_has_hard_limits_and_a_clean_environment() {
         let record = work.path(runtime);
         script(
             &bin.join(runtime),
-            &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.args'\nenv > '{0}.env'\nexec cat\n",
+            &tool_path::sh_script(&format!(
+                "printf '%s\\n' \"$@\" > '{0}.args'\nenv > '{0}.env'\nexec cat\n",
                 record.display()
-            ),
+            )),
         );
     }
     let args = ["-f", "markdown", "-t", "html", "--filter", "component.wasm"];

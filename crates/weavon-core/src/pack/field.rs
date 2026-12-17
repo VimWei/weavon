@@ -4,7 +4,6 @@ const MASK: u64 = (1 << 51) - 1;
 
 const P_MINUS_2: [u8; 32] = exponent(0xeb, 0x7f);
 const P_MINUS_5_OVER_8: [u8; 32] = exponent(0xfd, 0x0f);
-const P_MINUS_1_OVER_4: [u8; 32] = exponent(0xfb, 0x1f);
 
 const fn exponent(low: u8, high: u8) -> [u8; 32] {
     let mut bytes = [0xff; 32];
@@ -22,6 +21,20 @@ impl Fe {
     pub(super) const ZERO: Fe = Fe([0; 5]);
     pub(super) const ONE: Fe = Fe([1, 0, 0, 0, 0]);
 
+    /// 2^((p - 1) / 4), a square root of -1.
+    pub(super) const SQRT_MINUS_ONE: Fe = Fe([
+        0x61b274a0ea0b0,
+        0x0d5a5fc8f189d,
+        0x7ef5e9cbd0c60,
+        0x78595a6804c9e,
+        0x2b8324804fc1d,
+    ]);
+
+    pub(super) const fn from_limbs(limbs: [u64; 5]) -> Fe {
+        Fe(limbs)
+    }
+
+    #[cfg(test)]
     pub(super) const fn small(value: u64) -> Fe {
         Fe([value & MASK, value >> 51, 0, 0, 0])
     }
@@ -29,8 +42,10 @@ impl Fe {
     /// Ignores bit 255. `Point::decode` reads that bit as the sign of x and
     /// refuses a value at or above p.
     pub(super) fn from_bytes(bytes: &[u8; 32]) -> Fe {
-        let words = bytes.as_chunks::<8>().0;
-        let w = [0, 1, 2, 3].map(|i| u64::from_le_bytes(words[i]));
+        let mut w = [0u64; 4];
+        for (word, chunk) in w.iter_mut().zip(bytes.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*chunk);
+        }
         Fe([
             w[0] & MASK,
             (w[0] >> 51 | w[1] << 13) & MASK,
@@ -40,6 +55,7 @@ impl Fe {
         ])
     }
 
+    #[inline(never)]
     pub(super) fn to_bytes(self) -> [u8; 32] {
         let mut t = self.carry().0;
         let mut q = (t[0] + 19) >> 51;
@@ -97,32 +113,35 @@ impl Fe {
         Fe::ZERO.sub(self)
     }
 
+    /// A product of limbs i and j adds to limb i + j. Limb i + j - 5 takes
+    /// it times 19, because 2^255 = 19 modulo p.
+    #[inline(never)]
     pub(super) fn mul(self, other: Fe) -> Fe {
-        let a = self.0.map(u128::from);
-        let b = other.0.map(u128::from);
-        let b19 = b.map(|limb| limb * 19);
-        let mut c = [
-            a[0] * b[0] + a[1] * b19[4] + a[2] * b19[3] + a[3] * b19[2] + a[4] * b19[1],
-            a[0] * b[1] + a[1] * b[0] + a[2] * b19[4] + a[3] * b19[3] + a[4] * b19[2],
-            a[0] * b[2] + a[1] * b[1] + a[2] * b[0] + a[3] * b19[4] + a[4] * b19[3],
-            a[0] * b[3] + a[1] * b[2] + a[2] * b[1] + a[3] * b[0] + a[4] * b19[4],
-            a[0] * b[4] + a[1] * b[3] + a[2] * b[2] + a[3] * b[1] + a[4] * b[0],
-        ];
-        for i in 0..4 {
-            c[i + 1] += c[i] >> 51;
-            c[i] &= u128::from(MASK);
+        let mut c = [0u128; 5];
+        for (i, &a) in self.0.iter().enumerate() {
+            for (j, &b) in other.0.iter().enumerate() {
+                let product = u128::from(a) * u128::from(b);
+                c[(i + j) % 5] += if i + j < 5 { product } else { 19 * product };
+            }
         }
-        c[0] += 19 * (c[4] >> 51);
-        c[4] &= u128::from(MASK);
-        c[1] += c[0] >> 51;
-        c[0] &= u128::from(MASK);
-        Fe(c.map(|limb| limb as u64))
+        let mut t = [0u64; 5];
+        let mut carry = 0u128;
+        for (limb, wide) in t.iter_mut().zip(c) {
+            let sum = wide + carry;
+            *limb = sum as u64 & MASK;
+            carry = sum >> 51;
+        }
+        let low = u128::from(t[0]) + 19 * carry;
+        t[0] = low as u64 & MASK;
+        t[1] += (low >> 51) as u64;
+        Fe(t)
     }
 
     pub(super) fn square(self) -> Fe {
         self.mul(self)
     }
 
+    #[inline(never)]
     fn pow(self, exponent: &[u8; 32]) -> Fe {
         let mut result = Fe::ONE;
         for byte in exponent.iter().rev() {
@@ -142,10 +161,6 @@ impl Fe {
 
     pub(super) fn pow_p58(self) -> Fe {
         self.pow(&P_MINUS_5_OVER_8)
-    }
-
-    pub(super) fn sqrt_minus_one() -> Fe {
-        Fe::small(2).pow(&P_MINUS_1_OVER_4)
     }
 
     pub(super) fn is_zero(self) -> bool {
@@ -174,7 +189,7 @@ impl Fe {
 
 #[cfg(test)]
 mod tests {
-    use super::Fe;
+    use super::{Fe, exponent};
 
     fn p_bytes() -> [u8; 32] {
         let mut bytes = [0xff; 32];
@@ -200,7 +215,9 @@ mod tests {
     fn the_inverse_and_the_square_root_of_minus_one_hold() {
         let x = Fe::small(121_666);
         assert!(x.mul(x.invert()).equals(Fe::ONE));
-        let i = Fe::sqrt_minus_one();
+        let p_minus_1_over_4 = exponent(0xfb, 0x1f);
+        let i = Fe::SQRT_MINUS_ONE;
+        assert!(i.equals(Fe::small(2).pow(&p_minus_1_over_4)));
         assert!(i.square().equals(Fe::ONE.neg()));
         assert!(Fe::ZERO.sub(Fe::ONE).add(Fe::ONE).is_zero());
     }

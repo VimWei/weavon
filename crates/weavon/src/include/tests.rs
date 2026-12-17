@@ -1,8 +1,12 @@
+#![cfg(feature = "format-markdown")]
+
 use weavon_ast::{Block, MetaValue};
 use weavon_core::{CompatMode, PureHost, default_extensions};
 
 use super::*;
 use crate::util::stringify_blocks;
+
+mod encoding;
 
 fn context(files: &[(&str, &str)]) -> Context {
     let mut host = PureHost::sandboxed();
@@ -198,6 +202,7 @@ fn a_missing_file_and_a_bad_range_are_errors() {
     assert_eq!(context.diagnostics()[0].code, "E_INCLUDE_DIRECTIVE");
 }
 
+#[cfg(feature = "format-html")]
 #[test]
 fn nested_containers_and_other_formats_are_expanded() {
     let (doc, _) = expand(
@@ -833,6 +838,7 @@ fn an_included_file_does_not_replace_the_spans_of_the_parent() {
     assert!(context.track_source_spans());
 }
 
+#[cfg(feature = "format-academic")]
 #[test]
 fn the_reader_of_an_included_document_reads_no_real_file_outside_the_root() {
     let dir = std::env::temp_dir().join(format!("weavon-include-nested-{}", std::process::id()));

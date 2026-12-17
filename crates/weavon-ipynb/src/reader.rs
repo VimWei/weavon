@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::schema::{
     NumberFormat, Object, array, budget_error, charge, decoding, encode, invalid, metadata, object,
@@ -208,12 +208,17 @@ impl Notebook<'_> {
                     weavon_markdown::read_markdown(&source, "", &options, self.context)?.blocks;
                 let attachments = optional_object(cell, "attachments")?;
                 let mut media: Result<()> = Ok(());
-                let mut resolved = HashSet::new();
+                let native = self.context.compat_mode().is_native();
+                let mut resolved = HashMap::<String, Text>::new();
                 walk_inlines_mut(&mut blocks, |inline| {
                     if let Inline::Image(b) = inline
                         && let Some(name) = b.2.url.strip_prefix("attachment:")
                     {
-                        let path = if attr.id.is_empty() {
+                        if let Some(path) = resolved.get(name) {
+                            b.2.url = path.clone();
+                            return;
+                        }
+                        let mut path = if attr.id.is_empty() {
                             Text::new(name)
                         } else {
                             format!("{}-{name}", attr.id).into()
@@ -221,18 +226,22 @@ impl Notebook<'_> {
                         let name_decoded = decode_percent_bytes(name, name.len())
                             .and_then(|bytes| String::from_utf8(bytes).ok());
                         if media.is_ok()
-                            && resolved.insert(name.to_owned())
                             && let Some(bundle) = attachments.get(name).or_else(|| {
                                 name_decoded.as_deref().and_then(|key| attachments.get(key))
                             })
                         {
                             media = (|| {
                                 if let Some((mime, bytes)) = object(*bundle)?.into_iter().next() {
-                                    self.media(mime, bytes, Some(&path))?;
+                                    let content_path = native
+                                        && (attr.id.is_empty()
+                                            || self.context.media.get(path.as_str()).is_some());
+                                    let target = (!content_path).then_some(path.as_str());
+                                    path = self.media(mime, bytes, target)?.into();
                                 }
                                 Ok(())
                             })();
                         }
+                        resolved.insert(name.to_owned(), path.clone());
                         b.2.url = path;
                     }
                 });
@@ -324,16 +333,23 @@ impl Notebook<'_> {
             }
             "execute_result" | "display_data" => {
                 if kind == "execute_result" {
-                    let count = integer(required(
+                    let count = required(
                         output,
                         if legacy {
                             "prompt_number"
                         } else {
                             "execution_count"
                         },
-                    )?)?;
-                    attr.attributes
-                        .push(("execution_count".into(), count.to_string().into()));
+                    )?;
+                    let count = if !legacy
+                        && self.context.compat_mode().is_native()
+                        && count.kind() == JsonKind::Null
+                    {
+                        "null".into()
+                    } else {
+                        integer(count)?.to_string().into()
+                    };
+                    attr.attributes.push(("execution_count".into(), count));
                 }
                 let metadata = if legacy {
                     optional_object(output, "metadata")?

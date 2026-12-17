@@ -478,7 +478,9 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
                 .get(&(name.to_string(), doc_name.to_string()))
                 .unwrap_or_else(|| panic!("{name} {doc_name}: no oracle result is recorded"));
             if *name == "system-processes" && !cat_starts_without_a_path() {
-                eprintln!("I-SETUP-03: {name} {doc_name} skipped, no /bin/cat or /usr/bin/cat");
+                eprintln!(
+                    "I-SETUP-03: {name} {doc_name} skipped, cat does not start without a PATH"
+                );
                 continue;
             }
             let (exit, text) = run(name, source, doc_name, doc, configure);
@@ -538,13 +540,17 @@ fn replay(cases: &str, expected_text: &str, minimum: usize, configure: fn(&mut F
 }
 
 /// I-SETUP-03: true when a program without a `PATH` can start `cat`, as the
-/// probe `command nil input opts` of `system-processes` expects. The Nix
-/// build sandbox has no `/bin/cat` and no `/usr/bin/cat`.
+/// probe `command nil input opts` of `system-processes` expects. The system
+/// then looks for `cat` in its default folders, and the Nix build sandbox
+/// has no `cat` there.
 fn cat_starts_without_a_path() -> bool {
     !cfg!(unix)
-        || ["/bin/cat", "/usr/bin/cat"]
-            .iter()
-            .any(|path| std::path::Path::new(path).exists())
+        || std::process::Command::new("cat")
+            .env_clear()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
 }
 
 /// LIM-283: the probes of `tests/replay/system.txt` that run POSIX shell text
@@ -755,11 +761,7 @@ fn normalize_msvc_pointers(text: &str) -> String {
 ///   `userdata: ADDR" | integer:1` before that replacement.
 /// - `unlink` on a folder fails with `EISDIR` on Linux and with `EPERM`
 ///   on macOS, so the Linux message becomes the macOS message.
-/// - macOS writes AppleDouble companion files (`._f` for `f`) on an
-///   exFAT drive. A `FilePath list` loses each name that starts with `._`,
-///   and its `integer:N` keys count again from 1.
 fn normalize_platform(text: &str) -> String {
-    const LIST: &str = "FilePath list {";
     let text = text
         .replace(
             r#"userdata: (nil)\" | integer:0"#,
@@ -794,43 +796,11 @@ fn normalize_platform(text: &str) -> String {
     } else {
         text
     };
-    let text = normalize_msvc_pointers(&text);
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find(LIST) {
-        let body_start = at + LIST.len();
-        let Some(length) = rest[body_start..].find('}') else {
-            break;
-        };
-        out.push_str(&rest[..body_start]);
-        let body = &rest[body_start..body_start + length];
-        let names: Vec<&str> = body
-            .split(", ")
-            .filter_map(|item| item.split_once('=').map(|(_, name)| name))
-            .filter(|name| {
-                let name = name.trim_start_matches('\\').trim_start_matches('"');
-                !name.starts_with("._")
-            })
-            .collect();
-        for (index, name) in names.iter().enumerate() {
-            if index > 0 {
-                out.push_str(", ");
-            }
-            out.push_str(&format!("integer:{}={name}", index + 1));
-        }
-        rest = &rest[body_start + length..];
-    }
-    out.push_str(rest);
-    out
+    normalize_msvc_pointers(&text)
 }
 
 #[test]
 fn platform_differences_are_removed_on_both_sides() {
-    let exfat = r#"a => FilePath list {integer:1=\"._f\", integer:2=\"._w\", integer:3=\"f\", integer:4=\"w\"}\nb"#;
-    let linux = r#"a => FilePath list {integer:1=\"f\", integer:2=\"w\"}\nb"#;
-    assert_eq!(normalize_platform(exfat), linux);
-    assert_eq!(normalize_platform(linux), linux);
-    assert_eq!(normalize_platform("FilePath list {}"), "FilePath list {}");
     assert_eq!(
         normalize_platform("integer:3=userdata userdata: (nil), x"),
         "integer:3=userdata userdata: 0x0, x"

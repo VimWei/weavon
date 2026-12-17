@@ -24,6 +24,7 @@ mod lsp;
 mod mcp;
 mod merge;
 pub(crate) mod output_record;
+mod pdf;
 mod preview;
 pub mod redact;
 mod setup;
@@ -73,10 +74,12 @@ pub enum Subcommand {
     Merge,
     /// `weavon audit`: the conversion loss and fidelity report.
     Audit,
-    /// `weavon check`: document font, glyph, and PDF compliance checks.
+    /// `weavon check`: the lint, audit, font, PDF and injection checks.
     Check,
     /// `weavon trust`: the trust record of a `weavon.yaml` file.
     Trust,
+    /// `weavon pdf` inspects files and edits them with the `pdf-edit` feature.
+    Pdf,
 }
 
 /// The `server` command. The program dispatches it before the other
@@ -85,7 +88,7 @@ pub(crate) const SERVER: (&str, &str) = ("server", "Run the HTTP conversion serv
 
 impl Subcommand {
     /// Each subcommand.
-    pub const ALL: [Subcommand; 21] = [
+    pub const ALL: [Subcommand; 22] = [
         Subcommand::Init,
         Subcommand::Build,
         Subcommand::Watch,
@@ -107,6 +110,7 @@ impl Subcommand {
         Subcommand::Audit,
         Subcommand::Check,
         Subcommand::Trust,
+        Subcommand::Pdf,
     ];
 
     /// Returns the word of the subcommand.
@@ -133,12 +137,16 @@ impl Subcommand {
             Subcommand::Audit => "audit",
             Subcommand::Check => "check",
             Subcommand::Trust => "trust",
+            Subcommand::Pdf => "pdf",
         }
     }
 
     /// Returns the one-line summary of the subcommand for `--help` and the
     /// completion scripts.
     pub fn summary(self) -> &'static str {
+        if self == Self::Pdf {
+            return pdf::SUMMARY;
+        }
         crate::cold_text::get(crate::cold_text::SUBCOMMAND_SUMMARIES)
             .lines()
             .nth(self as usize)
@@ -148,6 +156,12 @@ impl Subcommand {
     /// Returns the subcommand for a word.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|command| command.name() == name)
+    }
+
+    /// Returns the subcommand of a hidden old name (ADR 0001 rule 5) and the
+    /// option that the old name puts before its arguments.
+    pub fn from_alias(name: &str) -> Option<(Self, &'static str)> {
+        (name == "scan").then_some((Subcommand::Check, "--checks=injection"))
     }
 
     pub(crate) fn usage(self) -> &'static str {
@@ -172,8 +186,9 @@ impl Subcommand {
             Subcommand::Redact => ct::get(ct::USAGE_REDACT),
             Subcommand::GitSetup => ct::get(ct::USAGE_GIT_SETUP),
             Subcommand::Audit => ct::get(ct::USAGE_AUDIT),
-            Subcommand::Check => check::USAGE,
-            Subcommand::Trust => trust::USAGE,
+            Subcommand::Check => ct::local(ct::LOCAL_USAGE_CHECK),
+            Subcommand::Trust => ct::local(ct::LOCAL_USAGE_TRUST),
+            Subcommand::Pdf => pdf::USAGE,
         }
     }
 }
@@ -216,5 +231,6 @@ pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
         Subcommand::Audit => audit::run(arguments),
         Subcommand::Check => check::run(arguments),
         Subcommand::Trust => trust::run(arguments),
+        Subcommand::Pdf => pdf::run(arguments),
     }
 }

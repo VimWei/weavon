@@ -10,6 +10,8 @@
     reason = "a failed program start, socket or parse stops the test"
 )]
 
+mod child_stdin;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -87,12 +89,7 @@ fn run_stdio(work: &Work, args: &[&str], input: &[u8]) -> (i32, String) {
         .stderr(Stdio::inherit())
         .spawn()
         .expect("weavon starts");
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(input)
-        .expect("the input is written");
+    child_stdin::write(child.stdin.take().expect("stdin is piped"), input);
     let output = child.wait_with_output().expect("weavon ends");
     (
         output.status.code().unwrap_or(-1),
@@ -194,16 +191,7 @@ fn mcp_stdio_session_runs_each_tool_and_keeps_files_in_the_root() {
         .collect();
     assert_eq!(
         names,
-        [
-            "convert",
-            "extract",
-            "chunk",
-            "diff",
-            "lint",
-            "inspect",
-            "fmt",
-            "resolve_citations"
-        ]
+        ["find", "inspect", "read", "edit", "check", "convert"]
     );
     for id in 3..=10 {
         assert_eq!(by_id(id)["result"]["isError"], false, "{}", by_id(id));

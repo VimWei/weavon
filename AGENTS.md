@@ -6,7 +6,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 ## Setup
 
-- **Toolchain.** `rust-toolchain.toml` pins Rust <!-- fact:rust_toolchain -->1.99.1<!-- /fact --> with `rustfmt`, `clippy`, and `llvm-tools` (the minimum supported Rust version is <!-- fact:msrv -->1.88<!-- /fact -->, checked by the CI job `msrv`). Source builds also need a C compiler. On Unix the harness starts each program through `perl` from the `PATH` that `WEAVON_HARNESS_PATH` sets, by default `/usr/bin:/bin:/usr/sbin:/sbin`. Repository scripts and checks require Python 3.11 or later.
+- **Toolchain.** `rust-toolchain.toml` pins Rust <!-- fact:rust_toolchain -->1.99.1<!-- /fact --> with `rustfmt`, `clippy`, and `llvm-tools` (the minimum supported Rust version is <!-- fact:msrv -->1.88<!-- /fact -->, checked by the CI job `msrv`). Source builds also need a C compiler. On Unix the harness starts each program through `perl` from the `PATH` that `WEAVON_HARNESS_PATH` sets. By default that `PATH` is the standard `PATH` of the system (`getconf PATH`), or the `PATH` of the harness when the standard `PATH` has no `perl`. Repository scripts and checks require Python 3.11 or later.
 - **First build.** Run `./init.sh --quick`. It installs the `commit-msg` hook when Git `core.hooksPath` is unset, and builds the workspace. When `core.hooksPath` is set, copy `scripts/hooks/commit-msg` into that directory and make it executable. `./init.sh` without an option also runs the tests and the conformance baseline.
 - **Machine settings.** `init.sh` reads the file that `WEAVON_ENV_FILE` names, or `.local/env.sh` when it exists. Put settings such as `CARGO_HOME` there. Git ignores `.local/`.
 - **Limited memory.** A full build and test run needs much memory. On a machine with 16 GB, set `CARGO_BUILD_JOBS=2` and `RUST_TEST_THREADS=3`. On macOS, run a heavy or hostile input through `tools/measure/bin/limit-run MAX_MB SECONDS COMMAND`.
@@ -15,7 +15,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 | Path | Content |
 | --- | --- |
-| `crates/` | The <!-- fact:crates -->65<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
+| `crates/` | The <!-- fact:crates -->68<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
 | `crates/CRATE/tools/` | Generators and checks that belong to one crate |
 | `crates/CRATE/fuzz/` | Fuzz targets of one crate. They are not workspace members. |
 | `conformance/` | Differential test cases (`cases/`), stored oracle results (`expected/`), and input files (`fixtures/`). See [`conformance/README.md`](conformance/README.md). |
@@ -23,12 +23,24 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `scripts/` | `gate.sh` (the workspace gate that CI runs), `fuzz.sh`, and the `commit-msg` hook |
 | `tools/` | Measurement, verification, and site tools for the whole workspace |
 | `bindings/` | The Python package and the Node.js package |
-| `plugins/` | The VS Code extension, the Neovim plugin, and the Vim plugin |
-| `packaging/` | Homebrew, Scoop, and winget manifests |
+| `plugins/vscode/` | The VS Code extension |
+| `plugins/weavon.nvim/` | The Neovim plugin |
+| `plugins/vim-weavon/` | The Vim plugin |
+| `plugins/packs/` | The WebAssembly plugin packs, in a Cargo workspace that the root `Cargo.toml` excludes |
+| `packaging/homebrew/` | The Homebrew formula of the `weavon/homebrew-tap` repository |
+| `packaging/homebrew-core/` | The Homebrew formula that builds from source, for `homebrew-core` |
+| `packaging/scoop/` | The Scoop manifest |
+| `packaging/winget/` | The winget manifests |
+| `packaging/linux/` | The install check of the `.deb` and `.rpm` packages |
+| `benchmarks/` | Benchmark definitions, inputs, and recorded results |
+| `changelog.d/` | One fragment file for each change that a user can see. `tools/changelog/join.py` joins them into `CHANGELOG.md`. |
 | `site/` | The source and the generated pages of weavon.org |
+| `assets/` | The logo, avatar, and wordmark images |
 | `docs/` | Architecture, short decision records (`ADR.md`), the full decision records of [`docs/adr/`](docs/adr/README.md), known differences (`ISSUES.md`), and user guides |
 | `third_party/licences/` | The full licence text of each reused work |
 | `.claude/skills/verify/` | The end-to-end verification driver |
+| `.github/` | The CI and release workflows in `workflows/`, and the issue and pull request templates |
+| `.cargo/` | `config.toml`, the compiler flags for `aarch64` builds |
 
 ## Repository boundaries
 

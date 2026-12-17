@@ -1,16 +1,16 @@
-//! The style map of a diagram: the user-written `classDef`, `class`,
-//! `style` and `linkStyle` statements.
-//!
-//! A style value is written into an XML attribute, so each value is
-//! checked against an allow list first. An unknown property or a value of
-//! another form is ignored, as Mermaid ignores it.
+//! An unknown property or a value of another form is ignored, as Mermaid
+//! ignores it.
 
 use std::collections::HashMap;
+use std::hash::Hash;
+use std::ops::RangeInclusive;
 
-/// The largest length of one style value, in bytes.
 const MAX_VALUE_LEN: usize = 64;
 
-/// The standard CSS color names, in one string.
+const MAX_ENTRIES: usize = 1024;
+
+const MAX_NODE_CLASSES: usize = 32;
+
 const COLOR_NAMES: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black \
 blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral \
 cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen \
@@ -30,22 +30,31 @@ seagreen seashell sienna silver skyblue slateblue slategray slategrey snow sprin
 steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow \
 yellowgreen";
 
-/// One checked style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Value(String);
+
+impl std::ops::Deref for Value {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Style {
-    pub(crate) fill: Option<String>,
-    pub(crate) stroke: Option<String>,
-    pub(crate) color: Option<String>,
-    pub(crate) stroke_width: Option<String>,
-    pub(crate) dasharray: Option<String>,
-    pub(crate) font_weight: Option<String>,
-    pub(crate) font_style: Option<String>,
-    pub(crate) font_size: Option<String>,
-    pub(crate) opacity: Option<String>,
+    pub(crate) fill: Option<Value>,
+    pub(crate) stroke: Option<Value>,
+    pub(crate) color: Option<Value>,
+    pub(crate) stroke_width: Option<Value>,
+    pub(crate) dasharray: Option<Value>,
+    pub(crate) font_weight: Option<Value>,
+    pub(crate) font_style: Option<Value>,
+    pub(crate) font_size: Option<Value>,
+    pub(crate) opacity: Option<Value>,
 }
 
 impl Style {
-    /// An empty style, which changes nothing.
     pub(crate) const EMPTY: Style = Style {
         fill: None,
         stroke: None,
@@ -58,8 +67,6 @@ impl Style {
         opacity: None,
     };
 
-    /// Reads a property list such as `fill:#f96,stroke:#333`. Each part
-    /// that is not allowed is left out.
     pub(crate) fn parse(properties: &str) -> Style {
         let mut style = Style::EMPTY;
         for part in properties.split(',') {
@@ -71,19 +78,18 @@ impl Style {
                 "fill" => style.fill = color(value),
                 "stroke" => style.stroke = color(value),
                 "color" => style.color = color(value),
-                "stroke-width" => style.stroke_width = number(value, 20.0),
+                "stroke-width" => style.stroke_width = number(value, 0.0..=20.0),
                 "stroke-dasharray" => style.dasharray = dasharray(value),
                 "font-weight" => style.font_weight = font_weight(value),
                 "font-style" => style.font_style = font_style(value),
-                "font-size" => style.font_size = number(value, 32.0),
-                "opacity" => style.opacity = number(value, 1.0),
+                "font-size" => style.font_size = number(value, 4.0..=32.0),
+                "opacity" => style.opacity = number(value, 0.0..=1.0),
                 _ => {}
             }
         }
         style
     }
 
-    /// Returns this style with the set fields of `higher` in place of its own.
     pub(crate) fn over(&self, higher: &Style) -> Style {
         Style {
             fill: higher.fill.clone().or_else(|| self.fill.clone()),
@@ -108,18 +114,16 @@ impl Style {
     }
 }
 
-/// Checks one color value: `none`, a hex value or a CSS color name.
-fn color(value: &str) -> Option<String> {
+fn color(value: &str) -> Option<Value> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
     let allowed = value == "none"
         || hex_color(value)
         || COLOR_NAMES.split_whitespace().any(|name| name == value);
-    allowed.then(|| value.to_owned())
+    allowed.then(|| Value(value.to_owned()))
 }
 
-/// Whether `value` is `#rgb`, `#rrggbb` or `#rrggbbaa`, in either case.
 fn hex_color(value: &str) -> bool {
     let Some(digits) = value.strip_prefix('#') else {
         return false;
@@ -127,53 +131,55 @@ fn hex_color(value: &str) -> bool {
     matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Checks one number from 0 to `max`, with an optional `px` suffix.
-fn number(value: &str, max: f64) -> Option<String> {
+fn number(value: &str, range: RangeInclusive<f64>) -> Option<Value> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
     let text = value.strip_suffix("px").unwrap_or(value).trim();
     let parsed: f64 = text.parse().ok()?;
-    (parsed.is_finite() && (0.0..=max).contains(&parsed)).then(|| text.to_owned())
+    range
+        .contains(&parsed)
+        .then(|| Value(super::svg::num(parsed)))
 }
 
-/// Checks a dash array: up to 8 numbers from 0 to 100.
-fn dasharray(value: &str) -> Option<String> {
+fn dasharray(value: &str) -> Option<Value> {
     if value.len() > MAX_VALUE_LEN {
         return None;
     }
-    let parts: Vec<&str> = value
+    let parts = value
         .split([' ', ','])
         .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() || parts.len() > 8 {
-        return None;
-    }
-    for part in &parts {
-        let parsed: f64 = part.parse().ok()?;
-        if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
-            return None;
-        }
-    }
-    Some(parts.join(" "))
+        .map(|part| number(part, 0.0..=100.0).map(|number| number.0))
+        .collect::<Option<Vec<_>>>()?;
+    (1..=8)
+        .contains(&parts.len())
+        .then(|| Value(parts.join(" ")))
 }
 
-/// Checks the weight: `normal`, `bold` or a hundred from 100 to 900.
-fn font_weight(value: &str) -> Option<String> {
+fn font_weight(value: &str) -> Option<Value> {
     let ok = matches!(value, "normal" | "bold")
         || matches!(
             value,
             "100" | "200" | "300" | "400" | "500" | "600" | "700" | "800" | "900"
         );
-    ok.then(|| value.to_owned())
+    ok.then(|| Value(value.to_owned()))
 }
 
-/// Checks the style: `normal` or `italic`.
-fn font_style(value: &str) -> Option<String> {
-    matches!(value, "normal" | "italic").then(|| value.to_owned())
+fn font_style(value: &str) -> Option<Value> {
+    matches!(value, "normal" | "italic").then(|| Value(value.to_owned()))
 }
 
-/// The styles of one diagram, by node name and edge index.
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_VALUE_LEN
+}
+
+fn capped<K: Eq + Hash, V: Default>(map: &mut HashMap<K, V>, key: K) -> Option<&mut V> {
+    if map.len() >= MAX_ENTRIES && !map.contains_key(&key) {
+        return None;
+    }
+    Some(map.entry(key).or_default())
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StyleMap {
     classes: HashMap<String, Style>,
@@ -181,65 +187,64 @@ pub(crate) struct StyleMap {
     node_classes: HashMap<String, Vec<String>>,
     edge_direct: HashMap<usize, Style>,
     edge_default: Option<Style>,
-    /// The style of each node, after `resolve`.
-    resolved_nodes: Vec<Style>,
 }
 
 impl StyleMap {
-    /// Defines a class from `classDef NAME PROPERTIES`.
     pub(crate) fn class_def(&mut self, rest: &str) {
         let rest = rest.trim();
         let Some((name, properties)) = rest.split_once(char::is_whitespace) else {
             return;
         };
         let name = name.trim();
-        if name.is_empty() {
+        if !is_name(name) {
             return;
         }
-        self.classes
-            .insert(name.to_owned(), Style::parse(properties));
+        if let Some(class) = capped(&mut self.classes, name.to_owned()) {
+            *class = Style::parse(properties);
+        }
     }
 
-    /// Assigns a class from `class ID,ID NAME`.
     pub(crate) fn assign_class(&mut self, rest: &str) {
         let rest = rest.trim();
         let Some((ids, name)) = rest.rsplit_once(char::is_whitespace) else {
             return;
         };
         let name = name.trim();
-        if name.is_empty() {
-            return;
-        }
-        for id in ids.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        for id in ids.split(',').map(str::trim) {
             self.inline_class(id, name);
         }
     }
 
-    /// Assigns one class to one node, from `ID:::NAME` or `class ID NAME`.
     pub(crate) fn inline_class(&mut self, id: &str, class: &str) {
-        self.node_classes
-            .entry(id.to_owned())
-            .or_default()
-            .push(class.to_owned());
+        if !is_name(id) || !is_name(class) {
+            return;
+        }
+        let Some(classes) = capped(&mut self.node_classes, id.to_owned()) else {
+            return;
+        };
+        if let Some(at) = classes.iter().position(|known| known == class) {
+            classes.remove(at);
+        } else if classes.len() >= MAX_NODE_CLASSES {
+            return;
+        }
+        classes.push(class.to_owned());
     }
 
-    /// Sets a direct style from `style ID PROPERTIES`.
     pub(crate) fn direct(&mut self, rest: &str) {
         let rest = rest.trim();
         let Some((id, properties)) = rest.split_once(char::is_whitespace) else {
             return;
         };
         let id = id.trim();
-        if id.is_empty() {
+        if !is_name(id) {
             return;
         }
         let style = Style::parse(properties);
-        let entry = self.node_direct.entry(id.to_owned()).or_default();
-        *entry = entry.over(&style);
+        if let Some(entry) = capped(&mut self.node_direct, id.to_owned()) {
+            *entry = entry.over(&style);
+        }
     }
 
-    /// Sets an edge style from `linkStyle INDEX PROPERTIES`, where `INDEX`
-    /// is a number or `default`.
     pub(crate) fn link(&mut self, rest: &str) {
         let rest = rest.trim();
         let Some((index, properties)) = rest.split_once(char::is_whitespace) else {
@@ -249,16 +254,15 @@ impl StyleMap {
         if index.trim() == "default" {
             let base = self.edge_default.clone().unwrap_or_default();
             self.edge_default = Some(base.over(&style));
-        } else if let Ok(index) = index.trim().parse::<usize>() {
-            let entry = self.edge_direct.entry(index).or_default();
+        } else if let Ok(index) = index.trim().parse::<usize>()
+            && let Some(entry) = capped(&mut self.edge_direct, index)
+        {
             *entry = entry.over(&style);
         }
     }
 
-    /// Resolves the node names to indices. A name that no node uses is
-    /// dropped, so a style statement adds no node.
-    pub(crate) fn resolve(&mut self, ids: &HashMap<String, usize>, node_count: usize) {
-        self.resolved_nodes = vec![Style::EMPTY; node_count];
+    pub(crate) fn resolve(&self, ids: &HashMap<String, usize>, node_count: usize) -> Vec<Style> {
+        let mut nodes = vec![Style::EMPTY; node_count];
         for (name, &index) in ids {
             let mut style = Style::EMPTY;
             if let Some(classes) = self.node_classes.get(name) {
@@ -271,18 +275,13 @@ impl StyleMap {
             if let Some(direct) = self.node_direct.get(name) {
                 style = style.over(direct);
             }
-            if let Some(slot) = self.resolved_nodes.get_mut(index) {
+            if let Some(slot) = nodes.get_mut(index) {
                 *slot = style;
             }
         }
+        nodes
     }
 
-    /// The style of a node, after `resolve`.
-    pub(crate) fn node(&self, index: usize) -> &Style {
-        self.resolved_nodes.get(index).unwrap_or(&Style::EMPTY)
-    }
-
-    /// The style of an edge, with the default style as its base.
     pub(crate) fn edge(&self, index: usize) -> Style {
         let base = self.edge_default.clone().unwrap_or_default();
         match self.edge_direct.get(&index) {
@@ -344,16 +343,39 @@ mod tests {
         map.direct("a fill:#333");
         let mut ids = HashMap::new();
         ids.insert("a".to_owned(), 0);
-        map.resolve(&ids, 1);
-        assert_eq!(map.node(0).fill.as_deref(), Some("#333"));
+        let nodes = map.resolve(&ids, 1);
+        assert_eq!(nodes[0].fill.as_deref(), Some("#333"));
     }
 
     #[test]
     fn an_unknown_name_adds_no_node() {
         let mut map = StyleMap::default();
         map.direct("missing fill:#333");
-        map.resolve(&HashMap::new(), 0);
-        assert_eq!(map.node(0), &Style::EMPTY);
+        let mut ids = HashMap::new();
+        ids.insert("a".to_owned(), 0);
+        assert_eq!(map.resolve(&ids, 1), vec![Style::EMPTY]);
+    }
+
+    #[test]
+    fn crafted_statements_keep_bounded_entries() {
+        let mut map = StyleMap::default();
+        let ids: Vec<String> = (0..5000).map(|index| format!("n{index}")).collect();
+        map.assign_class(&format!("{} hot", ids.join(",")));
+        for index in 0..5000 {
+            map.class_def(&format!("c{index} fill:#111"));
+            map.direct(&format!("n{index} fill:#111"));
+            map.link(&format!("{index} stroke:#111"));
+        }
+        map.assign_class(&format!("{} {}", "a,".repeat(100), "x".repeat(130_000)));
+        for index in 0..100 {
+            map.inline_class("n0", &format!("c{index}"));
+        }
+        assert!(map.classes.len() <= 1024, "{}", map.classes.len());
+        assert!(map.node_direct.len() <= 1024, "{}", map.node_direct.len());
+        assert!(map.node_classes.len() <= 1024, "{}", map.node_classes.len());
+        assert!(map.edge_direct.len() <= 1024, "{}", map.edge_direct.len());
+        assert!(map.node_classes.values().all(|classes| classes.len() <= 32));
+        assert!(!map.node_classes.contains_key("a"));
     }
 
     #[test]

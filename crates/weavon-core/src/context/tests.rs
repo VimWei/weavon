@@ -15,6 +15,8 @@ fn native_host_generates_random_bytes() {
     assert_eq!(first.len(), 33);
     assert_eq!(second.len(), 33);
     assert_ne!(first, second);
+    assert_ne!(first, [0; 33]);
+    assert_ne!(second, [0; 33]);
 }
 
 #[test]
@@ -217,7 +219,7 @@ fn process_overrides_apply_only_to_the_child() {
     let parent_dir = std::env::current_dir().unwrap();
     let child_dir = std::env::temp_dir().canonicalize().unwrap();
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &[
             "-c".into(),
             r#"pwd -P; printf '%s\n' "$WEAVON_CHILD_TEST" "${WEAVON_CHILD_REMOVED-unset}"; cat"#
@@ -260,7 +262,7 @@ fn process_overrides_apply_only_to_the_child() {
 fn process_output_limits_apply_to_each_pipe() {
     let mut host = NativeHost;
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &["-c".into(), "printf out; printf err >&2".into()],
         input: &[],
         working_directory: None,
@@ -295,7 +297,7 @@ fn process_output_limits_apply_to_each_pipe() {
 #[test]
 fn a_timeout_does_not_wait_for_a_grandchild_that_holds_the_pipes() {
     let request = ProcessRequest {
-        program: "/bin/sh",
+        program: "sh",
         arguments: &["-c".into(), "sleep 15 & sleep 15; echo late".into()],
         input: &[],
         working_directory: None,
@@ -662,7 +664,9 @@ fn restricted_limits_without_an_xml_limit_get_the_restricted_xml_limit() {
         context.conversion_limits().max_xml_memory,
         ConversionLimits::restricted().max_xml_memory
     );
+    assert!(context.limits.is_restricted());
     context.limits.max_input_size = Limits::default().max_input_size;
+    assert!(!context.limits.is_restricted());
     assert_eq!(
         context.conversion_limits().max_xml_memory,
         ConversionLimits::default().max_xml_memory
@@ -1777,6 +1781,16 @@ fn open_regular_nofollow_reads_regular_and_rejects_dir_and_symlink() {
             io::ErrorKind::InvalidInput
         );
     }
+    #[cfg(windows)]
+    {
+        let link = dir.join("link.txt");
+        if std::os::windows::fs::symlink_file(&file, &link).is_ok() {
+            assert_eq!(
+                super::open_regular_nofollow(&link).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1818,6 +1832,66 @@ fn canonical_windows_paths_lose_the_verbatim_prefix_only_when_the_plain_form_is_
     }
     let long = format!(r"\\?\C:\{}", "a".repeat(300));
     assert_eq!(plain(&long), None);
+}
+
+#[test]
+fn a_cancel_token_stops_the_template_renders() {
+    let source = "$for(list)$$it$\n$endfor$$body$";
+    let template =
+        weavon_templates::Template::compile("t", source, 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    fields.insert(
+        "list",
+        weavon_templates::Val::List(vec!["a".into(), "b".into()]),
+    );
+    let mut whole = fields.clone();
+    whole.insert("body", weavon_layout::literal("c"));
+    let mut context = Context::pure();
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let render = |context: &Context, output_bytes| {
+        context.render_template_limited(&template, &whole, None, 1 << 20, output_bytes)
+    };
+    assert_eq!(render(&context, 64), Ok(Some("a\nb\nc".to_owned())));
+    assert_eq!(render(&context, 2), Ok(None));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_some()
+    );
+    token.cancel();
+    assert_eq!(render(&context, 64), Err(Error::Cancelled));
+    assert!(
+        context
+            .template_body(&template, &mut fields, None)
+            .is_none()
+    );
+}
+
+#[test]
+fn the_layout_stop_follows_the_cancel_token() {
+    use weavon_layout::{Parts, literal, space};
+    let mut context = Context::pure();
+    assert!(context.layout_stop().is_none());
+    let token = crate::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let stop = || context.layout_stop().expect("a token gives a stop");
+    assert!(!stop().step());
+    let template =
+        weavon_templates::Template::compile("t", "<$body$>", 16, &mut |_| Err::<String, ()>(()))
+            .expect("the template compiles");
+    let mut fields = weavon_templates::Context::new();
+    let mut body = context
+        .template_body(&template, &mut fields, Some(40))
+        .expect("the template has one body");
+    body.push(literal("before"));
+    token.cancel();
+    assert!(stop().step());
+    for i in 0..4_000 {
+        body.push(literal(format!("w{i}")) + space());
+    }
+    assert_eq!(context.finish_template_body(body), Err(Error::Cancelled));
 }
 
 #[test]

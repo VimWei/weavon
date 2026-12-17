@@ -433,14 +433,19 @@ impl SlideReader<'_, '_> {
             self.media.push((part, name.to_string()));
             name.into_string()
         };
-        let title = shape
+        let properties = shape
             .child(P, "nvPicPr")
-            .and_then(|props| props.child(P, "cNvPr"))
+            .and_then(|props| props.child(P, "cNvPr"));
+        let title = properties
             .and_then(|props| props.attr_unqualified("name"))
             .unwrap_or_default();
+        let alt = properties
+            .and_then(|props| props.attr_unqualified("descr"))
+            .filter(|text| !text.is_empty())
+            .map_or_else(Vec::new, |text| vec![Inline::Str(text.into())]);
         Ok(Some(Inline::image(
             Attr::default(),
-            Vec::new(),
+            alt,
             Target::new(url, title),
         )))
     }
@@ -489,6 +494,15 @@ impl SlideReader<'_, '_> {
             });
         }
         let mut block = table(width, rows);
+        if self.native
+            && let Some(properties) = element.child(A, "tblPr")
+            && !matches!(properties.attr_unqualified("firstRow"), Some("1" | "true"))
+            && let Block::Table(table) = &mut block
+            && let Some(body) = table.bodies.first_mut()
+            && let Some(row) = table.head.rows.pop()
+        {
+            body.body.insert(0, row);
+        }
         if self.native
             && let Block::Table(value) = &mut block
             && let Some(grid) = element.child(A, "tblGrid")

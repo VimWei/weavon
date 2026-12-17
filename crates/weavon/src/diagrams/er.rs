@@ -29,6 +29,7 @@ struct Attribute {
     ty: String,
     name: String,
     keys: String,
+    comment: String,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +68,7 @@ struct Relation {
 }
 
 struct ErDiagram {
+    title: Option<String>,
     direction: Direction,
     entities: Vec<Entity>,
     ids: HashMap<String, usize>,
@@ -77,6 +79,7 @@ struct ErDiagram {
 impl ErDiagram {
     fn new(limits: Limits) -> Self {
         Self {
+            title: None,
             direction: Direction::TopBottom,
             entities: Vec::new(),
             ids: HashMap::new(),
@@ -171,7 +174,15 @@ pub(crate) fn render_er(
                     .ok_or_else(|| fail(format!("unknown direction '{dir_token}'").into()))?;
                 continue;
             }
-            "title" | "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
+            "title" => {
+                let title = line.strip_prefix("title").unwrap_or("").trim();
+                if !title.is_empty() {
+                    check_label(title).map_err(fail)?;
+                    diagram.title = Some(title.to_owned());
+                }
+                continue;
+            }
+            "accTitle" | "accDescr" | "classDef" | "class" | "style" => continue,
             _ => {}
         }
 
@@ -235,6 +246,7 @@ pub(crate) fn render_er(
             check_label(&attr.ty)?;
             check_label(&attr.name)?;
             check_label(&attr.keys)?;
+            check_label(&attr.comment)?;
         }
     }
     for rel in &diagram.relations {
@@ -288,9 +300,16 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
         )
         .into());
     }
-    // Strip optional trailing quoted comment (`"..."`).
-    let without_comment = line.split_once('"').map_or(line, |(b, _)| b).trim();
-    let mut parts = without_comment.split_whitespace();
+    let (line, comment) = match line.split_once('"') {
+        Some((before, rest)) => (
+            before,
+            rest.split_once('"')
+                .map_or(rest, |(comment, _)| comment)
+                .trim(),
+        ),
+        None => (line, ""),
+    };
+    let mut parts = line.split_whitespace();
     let Some(ty) = parts.next() else {
         return Ok(());
     };
@@ -299,6 +318,7 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
             ty: String::new(),
             name: ty.to_owned(),
             keys: String::new(),
+            comment: comment.to_owned(),
         });
         return Ok(());
     };
@@ -315,6 +335,7 @@ fn push_attribute(entity: &mut Entity, line: &str) -> crate::StrResult<()> {
         ty: ty.to_owned(),
         name: name.to_owned(),
         keys: key_tokens.join(","),
+        comment: comment.to_owned(),
     });
     Ok(())
 }
@@ -408,6 +429,7 @@ struct EntityMetrics {
     height: f64,
     type_w: f64,
     name_w: f64,
+    key_w: f64,
 }
 
 fn measure_entity(entity: &Entity) -> EntityMetrics {
@@ -416,10 +438,12 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     let mut type_w = 0.0_f64;
     let mut name_w = 0.0_f64;
     let mut key_w = 0.0_f64;
+    let mut comment_w = 0.0_f64;
     for attr in &entity.attrs {
         type_w = type_w.max(text_width(&attr.ty) * scale);
         name_w = name_w.max(text_width(&attr.name) * scale);
         key_w = key_w.max(text_width(&attr.keys) * scale);
+        comment_w = comment_w.max(text_width(&attr.comment) * scale);
     }
     let mut row_w = PAD_X * 2.0 + name_w;
     if type_w > 0.0 {
@@ -427,6 +451,9 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
     }
     if key_w > 0.0 {
         row_w += key_w + COL_GAP;
+    }
+    if comment_w > 0.0 {
+        row_w += comment_w + COL_GAP;
     }
     let width = title_w.max(row_w).max(110.0);
     let height = if entity.attrs.is_empty() {
@@ -439,6 +466,7 @@ fn measure_entity(entity: &Entity) -> EntityMetrics {
         height,
         type_w,
         name_w,
+        key_w,
     }
 }
 
@@ -533,6 +561,11 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
             left + PAD_X
         };
         let key_x = name_x + m.name_w + COL_GAP;
+        let comment_x = if m.key_w > 0.0 {
+            key_x + m.key_w + COL_GAP
+        } else {
+            key_x
+        };
 
         for (row_idx, attr) in entity.attrs.iter().enumerate() {
             let row_top = top + HEADER_H + row_idx as f64 * ROW_H;
@@ -588,6 +621,18 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
                     false,
                 );
             }
+            if !attr.comment.is_empty() {
+                svg.text_styled(
+                    comment_x,
+                    row_mid,
+                    &attr.comment,
+                    Anchor::Start,
+                    ATTR_FONT,
+                    theme.muted,
+                    false,
+                    false,
+                );
+            }
         }
     }
 
@@ -597,5 +642,5 @@ fn layout_and_draw(diagram: &ErDiagram, ids: &str, theme: &Theme) -> crate::StrR
         draw_edge_label(&mut svg, x, y, &label);
     }
 
-    svg.finish("Entity-relationship diagram")
+    svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }
