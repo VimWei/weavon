@@ -160,25 +160,81 @@ fn flex_cards() -> Vec<Block> {
     )]
 }
 
-/// A two-column table with a long left cell and a short right cell.
-fn table_doc() -> Vec<Block> {
-    let cell = |text: &str| Cell {
+fn cell(text: &str) -> Cell {
+    Cell {
         content: vec![para(text)],
         ..Cell::default()
-    };
-    let row = Row {
-        cells: vec![cell("LeftCellText"), cell("RightCell")],
-        ..Row::default()
-    };
+    }
+}
+
+/// A table from rows of cells, with `columns` column specifications.
+fn table_with(columns: usize, rows: Vec<Vec<Cell>>) -> Vec<Block> {
     let body = TableBody {
-        body: vec![row],
+        body: rows
+            .into_iter()
+            .map(|cells| Row {
+                cells,
+                ..Row::default()
+            })
+            .collect(),
         ..TableBody::default()
     };
     vec![Block::Table(Box::new(Table {
-        col_specs: vec![ColSpec::default(), ColSpec::default()],
+        col_specs: (0..columns).map(|_| ColSpec::default()).collect(),
         bodies: vec![body],
         ..Table::default()
     }))]
+}
+
+/// Two columns: a long wrapping left cell and a short right cell.
+fn table_long_left() -> Vec<Block> {
+    table_with(
+        2,
+        vec![vec![
+            cell("LeftCell with a much longer text that should wrap over several lines"),
+            cell("RightCell"),
+        ]],
+    )
+}
+
+/// Five columns with mixed content lengths.
+fn table_many_columns() -> Vec<Block> {
+    table_with(
+        5,
+        vec![
+            vec![
+                cell("A"),
+                cell("MediumColumn"),
+                cell("C"),
+                cell("AnotherMedium"),
+                cell("LastCell"),
+            ],
+            vec![
+                cell("A longer first row value"),
+                cell("B"),
+                cell("C"),
+                cell("D"),
+                cell("E"),
+            ],
+        ],
+    )
+}
+
+/// A spanned first cell followed by a normal row.
+fn table_spans() -> Vec<Block> {
+    table_with(
+        3,
+        vec![
+            vec![
+                Cell {
+                    col_span: 2,
+                    ..cell("SpanCell")
+                },
+                cell("TailCell"),
+            ],
+            vec![cell("One"), cell("Two"), cell("Three")],
+        ],
+    )
 }
 
 /// A table of contents link to a chapter that starts on page 2.
@@ -296,19 +352,26 @@ fn a5_page(rendered: &Rendered) -> String {
     }
 }
 
-/// Where the right cell starts: past the middle means the first column is
-/// over-wide for its content.
-fn right_cell_position(rendered: &Rendered) -> String {
-    let Some((x, _)) = rendered.xy("RightCell") else {
+/// Where a marker cell starts, as a rounded percentage of the page width.
+fn column_percent(rendered: &Rendered, marker: &str) -> String {
+    let Some((x, _)) = rendered.xy(marker) else {
         return "unknown".into();
     };
     let width = rendered.boxes.first().map_or(595.0, |(w, _)| *w);
-    let ratio = x / width;
-    if (0.35..=0.65).contains(&ratio) {
-        "balanced".into()
-    } else {
-        "lopsided".into()
-    }
+    let percent = (x / width * 100.0 / 5.0).round() * 5.0;
+    format!("{percent:.0}%")
+}
+
+fn right_cell_position(rendered: &Rendered) -> String {
+    column_percent(rendered, "RightCell")
+}
+
+fn last_cell_position(rendered: &Rendered) -> String {
+    column_percent(rendered, "LastCell")
+}
+
+fn tail_cell_position(rendered: &Rendered) -> String {
+    column_percent(rendered, "TailCell")
 }
 
 /// The target page number of the contents link, if it is printed.
@@ -454,18 +517,46 @@ fn probes() -> Vec<Probe> {
             expected: "row",
         },
         Probe {
-            id: "table-font-1em",
+            id: "table-long-1em",
             css: "table { font-size: 1em; }",
-            blocks: table_doc,
+            blocks: table_long_left,
             observe: right_cell_position,
-            expected: "balanced",
+            expected: "80%",
         },
         Probe {
-            id: "table-font-relative",
+            id: "table-long-relative",
             css: "table { font-size: 0.8em; }",
-            blocks: table_doc,
+            blocks: table_long_left,
             observe: right_cell_position,
-            expected: "balanced",
+            expected: "80%",
+        },
+        Probe {
+            id: "table-many-1em",
+            css: "table { font-size: 1em; }",
+            blocks: table_many_columns,
+            observe: last_cell_position,
+            expected: "80%",
+        },
+        Probe {
+            id: "table-many-relative",
+            css: "table { font-size: 0.8em; }",
+            blocks: table_many_columns,
+            observe: last_cell_position,
+            expected: "80%",
+        },
+        Probe {
+            id: "table-span-1em",
+            css: "table { font-size: 1em; }",
+            blocks: table_spans,
+            observe: tail_cell_position,
+            expected: "55%",
+        },
+        Probe {
+            id: "table-span-relative",
+            css: "table { font-size: 0.8em; }",
+            blocks: table_spans,
+            observe: tail_cell_position,
+            expected: "55%",
         },
         Probe {
             id: "toc-target-counter",
