@@ -160,6 +160,57 @@ fn flex_cards() -> Vec<Block> {
     )]
 }
 
+/// A two-column table with a long left cell and a short right cell.
+fn table_doc() -> Vec<Block> {
+    let cell = |text: &str| Cell {
+        content: vec![para(text)],
+        ..Cell::default()
+    };
+    let row = Row {
+        cells: vec![cell("LeftCellText"), cell("RightCell")],
+        ..Row::default()
+    };
+    let body = TableBody {
+        body: vec![row],
+        ..TableBody::default()
+    };
+    vec![Block::Table(Box::new(Table {
+        col_specs: vec![ColSpec::default(), ColSpec::default()],
+        bodies: vec![body],
+        ..Table::default()
+    }))]
+}
+
+/// A table of contents link to a chapter that starts on page 2.
+fn toc_and_target() -> Vec<Block> {
+    vec![
+        Block::Para(vec![link("#chapter", "ChapterLink")]),
+        Block::div(
+            Attr::new(
+                "",
+                vec![],
+                vec![("style".into(), "break-before: page".into())],
+            ),
+            vec![header(1, "chapter", "ChapterTitle")],
+        ),
+    ]
+}
+
+/// Three pages, each after a page break.
+fn three_pages() -> Vec<Block> {
+    let page = |text: &str| {
+        Block::div(
+            Attr::new(
+                "",
+                vec![],
+                vec![("style".into(), "break-before: page".into())],
+            ),
+            vec![para(text)],
+        )
+    };
+    vec![para("One"), page("Two"), page("Three")]
+}
+
 // ── observations ───────────────────────────────────────────────────
 
 fn shifted_x(rendered: &Rendered) -> String {
@@ -243,6 +294,61 @@ fn a5_page(rendered: &Rendered) -> String {
         Some((w, h)) if (*w - 419.53).abs() < 1.0 && (*h - 595.28).abs() < 1.0 => "applied".into(),
         _ => "not-applied".into(),
     }
+}
+
+/// Where the right cell starts: past the middle means the first column is
+/// over-wide for its content.
+fn right_cell_position(rendered: &Rendered) -> String {
+    let Some((x, _)) = rendered.xy("RightCell") else {
+        return "unknown".into();
+    };
+    let width = rendered.boxes.first().map_or(595.0, |(w, _)| *w);
+    let ratio = x / width;
+    if (0.35..=0.65).contains(&ratio) {
+        "balanced".into()
+    } else {
+        "lopsided".into()
+    }
+}
+
+/// The target page number of the contents link, if it is printed.
+fn toc_number(rendered: &Rendered) -> String {
+    if rendered.page(0).contains('2') {
+        "resolved".into()
+    } else {
+        "missing".into()
+    }
+}
+
+/// The footer of the first body page: `counter(page)/counter(group-pages)`.
+fn group_footer(rendered: &Rendered) -> String {
+    for token in rendered.page(1).split('(').skip(1) {
+        if let Some((value, _)) = token.split_once(") Tj")
+            && let Some((_, group)) = value.split_once('/')
+        {
+            return format!("group={group}");
+        }
+    }
+    "missing".into()
+}
+
+/// The margin-box mark of the first three pages, in order.
+fn page_parity(rendered: &Rendered) -> String {
+    let marks: Vec<&str> = rendered
+        .pages
+        .iter()
+        .take(3)
+        .map(|page| {
+            if page.contains("(L) Tj") {
+                "L"
+            } else if page.contains("(R) Tj") {
+                "R"
+            } else {
+                "?"
+            }
+        })
+        .collect();
+    marks.join(",")
 }
 
 // ── probes ─────────────────────────────────────────────────────────
@@ -346,6 +452,46 @@ fn probes() -> Vec<Probe> {
             blocks: flex_cards,
             observe: flex_row,
             expected: "row",
+        },
+        Probe {
+            id: "table-font-1em",
+            css: "table { font-size: 1em; }",
+            blocks: table_doc,
+            observe: right_cell_position,
+            expected: "balanced",
+        },
+        Probe {
+            id: "table-font-relative",
+            css: "table { font-size: 0.8em; }",
+            blocks: table_doc,
+            observe: right_cell_position,
+            expected: "balanced",
+        },
+        Probe {
+            id: "toc-target-counter",
+            css: r#"a::after { content: leader('.') target-counter(attr(href), page); }"#,
+            blocks: toc_and_target,
+            observe: toc_number,
+            expected: "resolved",
+        },
+        Probe {
+            id: "group-pages-counter",
+            css: "@page { margin: 36pt; @bottom-center { content: counter(page) \"/\" counter(group-pages); } } \
+                  @page cover { @bottom-center { content: none; } } \
+                  .cover { page: cover; break-after: page; } \
+                  .body { page: body; break-before: page; }",
+            blocks: page_groups,
+            observe: group_footer,
+            expected: "group=2",
+        },
+        Probe {
+            id: "named-page-parity",
+            css: "@page { margin: 36pt; @top-left { content: \"?\"; } } \
+                  @page :left { @top-left { content: \"L\"; } } \
+                  @page :right { @top-left { content: \"R\"; } }",
+            blocks: three_pages,
+            observe: page_parity,
+            expected: "R,L,R",
         },
     ]
 }
