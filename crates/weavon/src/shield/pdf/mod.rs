@@ -2,6 +2,7 @@ mod content;
 mod filter;
 mod font;
 mod geometry;
+mod layers;
 mod lex;
 mod space;
 mod xmp;
@@ -106,17 +107,10 @@ struct Document<'a> {
     fonts: RefCell<HashMap<u32, Rc<font::Font>>>,
     entries: RefCell<font::Entries>,
     forms_left: Cell<usize>,
-}
-
-pub(super) fn partial(sink: &mut Sink<'_>, bytes: &[u8]) {
-    read::<false>(sink, bytes);
+    layers: layers::Layers,
 }
 
 pub(crate) fn scan(sink: &mut Sink<'_>, bytes: &[u8]) {
-    read::<true>(sink, bytes);
-}
-
-fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
     let Some(document) = Document::load(sink, bytes) else {
         return;
     };
@@ -129,12 +123,8 @@ fn read<const FULL: bool>(sink: &mut Sink<'_>, bytes: &[u8]) {
     document.metadata(sink);
     document.fields(sink);
     document.file_comments(sink);
-    document.pages::<FULL>(sink);
-    if FULL {
-        document.older_text(sink);
-    } else {
-        sink.incomplete(&Site::default(), Message::PartialPdf.text().to_owned());
-    }
+    document.pages(sink);
+    document.older_text(sink);
 }
 
 impl<'a> Document<'a> {
@@ -163,6 +153,7 @@ impl<'a> Document<'a> {
                 capped: false,
             }),
             forms_left: Cell::new(MAX_DOCUMENT_FORMS),
+            layers: layers::Layers::default(),
         };
         let mut at = 0;
         let mut lines = CommentLines::default();
@@ -236,6 +227,7 @@ impl<'a> Document<'a> {
         document.order_objects();
         document.read_trailers();
         document.object_streams(sink);
+        document.layers = layers::Layers::read(&document);
         if document.too_deep {
             sink.incomplete(&Site::default(), Message::ObjectDepth.text().to_owned());
         }
@@ -664,20 +656,23 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn pages<const FULL: bool>(&self, sink: &mut Sink<'_>) {
-        let catalog = self.resolve_dict(self.trailer("Root")).or_else(|| {
+    fn catalog(&self) -> Option<&Dict> {
+        self.resolve_dict(self.trailer("Root")).or_else(|| {
             self.order
                 .iter()
                 .map(|&(_, index)| &self.revisions.at(index).object)
                 .filter_map(Object::dict)
                 .find(|dict| get(dict, "Type").and_then(Object::name) == Some("Catalog"))
-        });
-        let root = catalog.and_then(|catalog| get(catalog, "Pages"));
+        })
+    }
+
+    fn pages(&self, sink: &mut Sink<'_>) {
+        let root = self.catalog().and_then(|catalog| get(catalog, "Pages"));
         let mut pages = Vec::new();
         let mut seen = HashSet::new();
         let mut too_deep = false;
         if let Some(root) = root {
-            self.collect_pages::<FULL>(
+            self.collect_pages(
                 root,
                 Inherited::default(),
                 0,
@@ -696,14 +691,12 @@ impl<'a> Document<'a> {
         for (index, page) in pages.iter().enumerate() {
             let site =
                 object_site(page.number).with_locator(Some(weavon_ast::join_text!("p", index + 1)));
-            if FULL {
-                content::page(self, sink, page, &site);
-            }
-            self.annotations::<FULL>(sink, page, &site);
+            content::page(self, sink, page, &site);
+            self.annotations(sink, page, &site);
         }
     }
 
-    fn collect_pages<'d, const FULL: bool>(
+    fn collect_pages<'d>(
         &'d self,
         node: &'d Object,
         inherited: Inherited<'d>,
@@ -726,21 +719,17 @@ impl<'a> Document<'a> {
         let Some(dict) = self.resolve(node).dict() else {
             return;
         };
-        let inherited = if FULL {
-            Inherited {
-                media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
-                crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
-                resources: get(dict, "Resources")
-                    .map(|resources| self.resolve(resources))
-                    .or(inherited.resources),
-            }
-        } else {
-            inherited
+        let inherited = Inherited {
+            media_box: rect(self, get(dict, "MediaBox")).or(inherited.media_box),
+            crop_box: rect(self, get(dict, "CropBox")).or(inherited.crop_box),
+            resources: get(dict, "Resources")
+                .map(|resources| self.resolve(resources))
+                .or(inherited.resources),
         };
         match get(dict, "Kids").map(|kids| self.resolve(kids)) {
             Some(Object::Array(kids)) => {
                 for kid in kids {
-                    self.collect_pages::<FULL>(kid, inherited, depth + 1, seen, pages, too_deep);
+                    self.collect_pages(kid, inherited, depth + 1, seen, pages, too_deep);
                 }
             }
             _ => pages.push(Page {
@@ -759,7 +748,7 @@ impl<'a> Document<'a> {
     /// a shown annotation is page text. An annotation that a flag hides or
     /// that has almost no area, and the rollover and down appearances, are
     /// text that a person does not see.
-    fn annotations<const FULL: bool>(&self, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
+    fn annotations(&self, sink: &mut Sink<'_>, page: &Page<'_>, site: &Site) {
         let Some(Object::Array(annotations)) = self.value(page.dict, "Annots") else {
             return;
         };
@@ -772,9 +761,6 @@ impl<'a> Document<'a> {
                     check(sink, rules::PDF_COMMENT, site, &text_string(value));
                 }
             }
-            if !FULL {
-                continue;
-            }
             let flags = self
                 .value(dict, "F")
                 .and_then(Object::number)
@@ -782,7 +768,9 @@ impl<'a> Document<'a> {
                 .unwrap_or(0);
             let tiny = rect(self, get(dict, "Rect"))
                 .is_none_or(|[x1, y1, x2, y2]| x2 - x1 < 1.0 || y2 - y1 < 1.0);
-            let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 || tiny;
+            let hidden = flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
+                || tiny
+                || self.hidden_layer(get(dict, "OC"));
             let Some(appearances) = self.resolve_dict(get(dict, "AP")) else {
                 continue;
             };
@@ -895,14 +883,7 @@ fn check(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
 /// order mark, and other text is in PDFDocEncoding.
 fn text_string(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        let units = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair));
-        return char::decode_utf16(units)
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
+        return font::utf16(&rest[..rest.len() & !1]);
     }
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();

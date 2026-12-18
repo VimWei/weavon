@@ -1,6 +1,24 @@
 {
   "entries": [
     {
+      "path": "crates/weavon-cli/cold_texts.txt",
+      "text": "                             Key files hold 32 bytes or 64 lowercase hex digits.",
+      "class": "not-a-fact",
+      "reason": "The Ed25519 key file has a fixed encoding."
+    },
+    {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "Each file holds 32 bytes or 64 lowercase hexadecimal digits.",
+      "class": "not-a-fact",
+      "reason": "The Ed25519 key file has a fixed encoding."
+    },
+    {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.",
+      "class": "not-a-fact",
+      "reason": "Fixed input and record limits of the evidence format."
+    },
+    {
       "path": "tools/check_ooxml_package.py",
       "text": "The tool reads no entry above 64 MiB and no entry above 1 MiB with a",
       "class": "not-a-fact",

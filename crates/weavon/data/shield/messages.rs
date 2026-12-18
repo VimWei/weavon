@@ -12,7 +12,6 @@ messages! {
     VisibleOverride = "The visible text tells an AI model to ignore its instructions and act for an attacker.";
     DecodingLimit = "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.";
     Encrypted = "The PDF is encrypted, so the scan could not read its text.";
-    PartialPdf = "The PDF scan did not read all page content.";
     NoPdfHeader = "The input has no PDF header, so the scan did not read it as PDF.";
     NoObjects = "The PDF has no object that the scan can read.";
     ObjectDepth = "The arrays or dictionaries of the PDF nest deeper than the limit, so the scan did not read the deepest ones.";
@@ -22,6 +21,11 @@ messages! {
     UnreadAttachment = "The PDF has an attached file that the scan cannot read.";
     PageDepth = "The page tree nests deeper than the limit, so the scan did not read the deepest pages.";
     NoPages = "The PDF has no page tree that the scan can read, so the scan did not read the page text.";
+    ContentDepth = "The arrays or dictionaries of the content nest deeper than the limit, so the scan did not read the deepest ones.";
+    PaintLimit = "The page has more paints than the scan compares, so the scan did not check which paints hide the rest of the text.";
+    FormDepth = "The forms of the page nest too deep, so the scan did not read the deepest form.";
+    FormLimit = "The page draws more forms than the limit, so the scan did not read the rest of the forms.";
+    FontLimit = "A font maps more character codes than the limit, so the scan did not read the rest of its map.";
     MailLimit = "The message exceeds the limit for the number or depth of mail parts.";
     NoBoundary = "The multipart message has no boundary.";
     MailSize = "The mail part exceeds the size limit.";

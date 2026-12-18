@@ -760,6 +760,44 @@ Common CLI flags fall into three groups.
 - Conversion and PDF styling (`-f`, `-t`, `--pdf-engine`, `--pdf-preset`, `--pdf-standard`, `--template`, `--css`, and `-s`).
 - Execution and reporting (`-j`, `--keep-going`, `--dry-run`, `--sandbox`, and `--json`).
 
+### Signed evidence with `weavon check`
+
+To save the input and the findings in a new ZIP file, give both the bundle name and the input file.
+
+```sh
+weavon check --checks injection --format json --evidence report.zip notes.md
+weavon check --evidence report.zip
+```
+
+The first command writes the bundle even when a finding causes exit code 1.
+The second command checks the signature, source digest, and ZIP structure.
+Exit code 0 means that the bundle is intact. A changed bundle gives exit code 1.
+Verification does not run the checks again.
+
+By default, Weavon generates a new Ed25519 key for each bundle and discards the private key.
+Anyone can replace the entire bundle and sign it with a different key.
+To check the identity of the signer, get the public key from a trusted source.
+
+```sh
+weavon check --checks injection --signing-key seed --evidence signed.zip notes.md
+weavon check --verify-key public --evidence signed.zip
+```
+
+The signing key file contains the private Ed25519 seed.
+The verification key file contains the public key.
+Each file holds 32 bytes or 64 lowercase hexadecimal digits.
+Keep the seed private. The bundle contains the complete input, including hidden text.
+
+The ZIP file contains three uncompressed entries in this order.
+
+- `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for an unsafe name.
+- `record.json` contains the schema `weavon.check.evidence`, version 1, the source name, its SHA-256 digest, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp is zero.
+- `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digest bind the source to the record.
+
+The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.
+Use an existing directory and a new file name for the bundle.
+You cannot combine `--evidence` with `--compat`.
+
 ### `weavon audit`
 
 `weavon audit` reports elements that a target format drops, degrades, or flattens, with optional source locations (exact when the input reader records spans, approximate when inferred, or absent when no span is available). You can also emit the same report during a normal conversion with `--loss-report` (`human`, `json`, or `sarif`) and `--loss-report-file=PATH`.
