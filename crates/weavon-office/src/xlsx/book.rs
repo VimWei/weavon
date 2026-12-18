@@ -86,7 +86,7 @@ impl<'a> Book<'a> {
                     .root
                     .children_ns(ns, "si")
                     .map(|element| {
-                        SharedText::new(shared_text(element, ns), context.compat_mode().is_native())
+                        SharedText::from_item(element, ns, context.compat_mode().is_native())
                     })
                     .collect();
             } else if rel_kind(rel, "styles") {
