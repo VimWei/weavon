@@ -16,12 +16,14 @@ use super::graph::{
     node_boxes, one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
 use super::source::strip_comment;
+use super::style::{Style, StyleMap};
 use super::svg::{
     Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
 };
 use super::theme::Theme;
 
 mod member;
+mod paint;
 use member::{ClassMember, format_generics, format_member};
 
 /// Maximum fields or methods allowed on a single class box.
@@ -67,6 +69,7 @@ struct ClassDiagram {
     edges: Vec<ClassEdge>,
     notes: Vec<ClassNote>,
     groups: Vec<Group>,
+    styles: StyleMap,
     limits: Limits,
 }
 
@@ -79,6 +82,7 @@ impl ClassDiagram {
             edges: Vec::new(),
             notes: Vec::new(),
             groups: Vec::new(),
+            styles: StyleMap::default(),
             limits,
         }
     }
@@ -243,8 +247,16 @@ pub(crate) fn render_class(
                     .ok_or_else(|| fail(weavon_ast::join_text!("unknown direction '", token, "'").into()))?;
                 continue;
             },
-            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "style" | "link"
-            | "click" | "callback" => continue,
+            "style" => {
+                // The oracle applies a `style` statement to a class diagram,
+                // and it ignores `classDef`, `cssClass` and `:::` there.
+                diagram
+                    .styles
+                    .direct(line.strip_prefix("style").unwrap_or(""));
+                continue;
+            },
+            "title" | "accTitle" | "accDescr" | "classDef" | "cssClass" | "link" | "click"
+            | "callback" => continue,
             "note" => {
                 diagram.add_note(line).map_err(fail)?;
                 continue;
@@ -693,16 +705,6 @@ fn draw_endpoint_label(svg: &mut Svg, points: &[(f64, f64)], label: &str, at_sta
     svg.text_styled(x, y, label, Anchor::Middle, 11.0, theme.ink, false, false);
 }
 
-fn draw_underline(svg: &mut Svg, x: f64, y: f64, text: &str) {
-    let scale = MEMBER_FONT / FONT_SIZE;
-    let width = text_width(text) * scale;
-    svg.line(
-        (x, y + MEMBER_FONT * 0.6),
-        (x + width, y + MEMBER_FONT * 0.6),
-        false,
-    );
-}
-
 fn layout_and_draw(
     diagram: &ClassDiagram,
     ids: &str,
@@ -815,11 +817,13 @@ fn layout_and_draw(
     }
 
     // Class boxes with compartments.
+    let styles = diagram.styles.resolve(&diagram.ids, diagram.classes.len());
     draw_classes(
         &mut svg,
         &diagram.classes,
         &layout.node_center,
         &metrics,
+        &styles,
         theme,
         budget,
     )?;
@@ -848,94 +852,14 @@ fn draw_classes(
     classes: &[ClassBox],
     centers: &[(f64, f64)],
     metrics: &[ClassMetrics],
+    styles: &[Style],
     theme: &Theme,
     budget: &Budget,
 ) -> crate::StrResult<()> {
-    for ((cls, &(cx, cy)), m) in classes.iter().zip(centers).zip(metrics) {
+    for (index, ((cls, &center), m)) in classes.iter().zip(centers).zip(metrics).enumerate() {
         budget.step()?;
-        let left = cx - m.width / 2.0;
-        let top = cy - m.height / 2.0;
-
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
-        svg.rect(left, top, m.width, m.header_h, 4.0, theme.node_fill, false);
-        if !cls.fields.is_empty() || !cls.methods.is_empty() {
-            svg.line(
-                (left, top + m.header_h),
-                (left + m.width, top + m.header_h),
-                false,
-            );
-        }
-
-        if let Some(ann) = &cls.annotation {
-            let ann_text = weavon_ast::join_text!("«", ann, "»");
-            svg.text_styled(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 0.45,
-                &ann_text,
-                Anchor::Middle,
-                ANN_FONT,
-                theme.muted,
-                false,
-                true,
-            );
-            svg.text(
-                cx,
-                top + PAD_Y / 2.0 + LINE_HEIGHT * 1.4,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
-            );
-        } else {
-            svg.text(
-                cx,
-                top + m.header_h / 2.0,
-                std::slice::from_ref(&cls.label),
-                Anchor::Middle,
-                true,
-            );
-        }
-
-        let mut cursor_y = top + m.header_h;
-        if !cls.fields.is_empty() {
-            for (i, field) in cls.fields.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    &field.text,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    field.italic,
-                );
-                if field.underline {
-                    draw_underline(svg, left + PAD_X, y, &field.text);
-                }
-            }
-            cursor_y += m.fields_h;
-            if !cls.methods.is_empty() {
-                svg.line((left, cursor_y), (left + m.width, cursor_y), false);
-            }
-        }
-        if !cls.methods.is_empty() {
-            for (i, method) in cls.methods.iter().enumerate() {
-                let y = cursor_y + PAD_Y / 2.0 + (i as f64 + 0.5) * ROW_H;
-                svg.text_styled(
-                    left + PAD_X,
-                    y,
-                    &method.text,
-                    Anchor::Start,
-                    MEMBER_FONT,
-                    theme.ink,
-                    false,
-                    method.italic,
-                );
-                if method.underline {
-                    draw_underline(svg, left + PAD_X, y, &method.text);
-                }
-            }
-        }
+        let style = styles.get(index).unwrap_or(&Style::EMPTY);
+        paint::draw_class_box(svg, cls, center, m, style, theme);
     }
     Ok(())
 }
