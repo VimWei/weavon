@@ -277,25 +277,22 @@ fn incomplete_diagnostic_has_no_fix_and_each_rule_has_a_subject_and_a_one_senten
 }
 
 #[test]
-fn a_const_rule_gives_the_finding_of_its_rule() {
+fn findings_match_the_source_rules() {
     let site = Site::span(3, 9).with_locator(Some("p#1".to_owned()));
     for rule in rules::ALL {
-        assert_eq!(
-            rules::ConstRule::of(rule).finding(
-                ShieldSeverity::Medium,
-                &site,
-                "s".to_owned(),
-                "m".to_owned()
-            ),
-            rule.finding(
-                ShieldSeverity::Medium,
-                &site,
-                "s".to_owned(),
-                "m".to_owned()
-            ),
-            "{}",
-            rule.id()
+        let (id, fix) = rules::source_text(rule);
+        let finding = rule.finding(
+            ShieldSeverity::Medium,
+            &site,
+            "s".to_owned(),
+            "m".to_owned(),
         );
+        assert_eq!(finding.rule_id, id);
+        assert_eq!(finding.fix, fix, "{id}");
+        assert_eq!(finding.channel, rule.channel(), "{id}");
+        assert_eq!(finding.code, rule.code(), "{id}");
+        assert_eq!(finding.byte_span, site.span, "{id}");
+        assert_eq!(finding.locator, site.locator, "{id}");
     }
 }
 
@@ -305,7 +302,7 @@ fn a_dropped_finding_is_not_found() {
         max_findings: 0,
         ..ShieldOptions::default()
     };
-    let mut sink = Sink::new(&options, &ScanStages::ALL);
+    let mut sink = Sink::new(&options, pdf::scan);
     sink.push(
         rules::ROLE_OVERRIDE,
         ShieldSeverity::High,
@@ -323,7 +320,7 @@ fn a_repeated_finding_at_the_cap_does_not_truncate() {
         max_findings: 1,
         ..ShieldOptions::default()
     };
-    let mut sink = Sink::new(&options, &ScanStages::ALL);
+    let mut sink = Sink::new(&options, pdf::scan);
     for _ in 0..2 {
         sink.push(
             rules::ROLE_OVERRIDE,

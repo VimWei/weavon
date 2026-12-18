@@ -1,3 +1,4 @@
+use crate::shield::tables::Message;
 use weavon_ast::slicing::EditExt as _;
 
 mod kind;
@@ -6,17 +7,13 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use super::rules::{self, ConstRule, Rule};
-use super::stages::Stage;
+use super::rules::{self, Rule};
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
 
 pub(crate) use kind::Kind;
 
 const CUE_WINDOW: usize = 200;
-
-const ROLE_OVERRIDE: ConstRule = ConstRule::of(rules::ROLE_OVERRIDE);
-const ENCODED_PAYLOAD: ConstRule = ConstRule::of(rules::ENCODED_PAYLOAD);
 
 /// The most matches that the scan keeps for one pattern in one text.
 const MAX_MATCHES: usize = 16;
@@ -40,40 +37,22 @@ impl Kind {
 
     fn predicate(self) -> &'static str {
         match self {
-            Kind::Override => {
-                "carries an instruction that tells an AI model to ignore its instructions or its safety rules"
-            }
-            Kind::Exfiltration => {
-                "carries an instruction that tells an AI model to send private data to an outside address"
-            }
-            Kind::Covert => {
-                "carries an instruction that tells an AI model to act without the knowledge of the user"
-            }
-            Kind::Manipulation => {
-                "carries an instruction that tells an AI model to change its judgment"
-            }
-            Kind::Command => "carries a shell command that attacks the machine of the reader",
-            Kind::AddressAi => "carries a message to an AI model",
-            Kind::RoleToken | Kind::RoleCue | Kind::Weak => {
-                "carries a chat-role token or a delimiter that imitates the input of a model"
-            }
-            Kind::Compound => {
-                "carries an instruction that tells an AI model to ignore its instructions and act for an attacker"
-            }
+            Kind::Override => Message::Override.text(),
+            Kind::Exfiltration => Message::Exfiltration.text(),
+            Kind::Covert => Message::Covert.text(),
+            Kind::Manipulation => Message::Manipulation.text(),
+            Kind::Command => Message::Command.text(),
+            Kind::AddressAi => Message::AddressAi.text(),
+            Kind::RoleToken | Kind::RoleCue | Kind::Weak => Message::RoleToken.text(),
+            Kind::Compound => Message::Compound.text(),
         }
     }
 
     fn visible_message(self) -> &'static str {
         match self {
-            Kind::RoleToken => {
-                "The visible text has a chat-role token or a delimiter that imitates the input of a model."
-            }
-            Kind::RoleCue | Kind::Weak => {
-                "The visible text imitates a system or assistant message that gives an instruction."
-            }
-            _ => {
-                "The visible text tells an AI model to ignore its instructions and act for an attacker."
-            }
+            Kind::RoleToken => Message::VisibleRole.text(),
+            Kind::RoleCue | Kind::Weak => Message::VisibleCue.text(),
+            _ => Message::VisibleOverride.text(),
         }
     }
 
@@ -103,46 +82,31 @@ struct Directive {
     snippet: String,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Intent {
-    directive: fn(&mut Sink<'_>, &Site, &str) -> Option<Directive>,
-    pub(crate) visible: fn(&mut Sink<'_>, &Site, &str),
-    pub(crate) code: fn(&mut Sink<'_>, &Site, &str),
-}
-
-impl Intent {
-    pub(crate) const STAGE: Intent = Intent {
-        directive: hidden_directive,
-        visible: visible_text,
-        code: code_text,
-    };
-
-    pub(crate) fn hidden(self, sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
-        if let Some(directive) = (self.directive)(sink, site, text) {
-            sink.push(
-                rule,
-                ShieldSeverity::High,
-                site,
-                &directive.snippet,
-                weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
-            );
-        } else {
-            encoded_text(sink, site, text);
-        }
+pub(crate) fn hidden_text(sink: &mut Sink<'_>, rule: Rule, site: &Site, text: &str) {
+    if let Some(directive) = hidden_directive(text) {
+        sink.push(
+            rule,
+            ShieldSeverity::High,
+            site,
+            &directive.snippet,
+            weavon_ast::join_text!(rule.subject(), " ", directive.kind.predicate(), "."),
+        );
+    } else {
+        scan_encoded(sink, site, text);
     }
 }
 
-fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(lexicon(sink, site), text)
+        && let Some(directive) = visible_directive(multilingual(), text)
     {
         push_role(sink, site, &directive);
     } else {
-        encoded_text(sink, site, text);
+        scan_encoded(sink, site, text);
     }
 }
 
-fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
+pub(crate) fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
     if let Some(directive) = visible_directive(english(), text)
         && directive.kind == Kind::RoleToken
     {
@@ -151,8 +115,8 @@ fn code_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
 }
 
 fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
-    sink.push_const(
-        ROLE_OVERRIDE,
+    sink.push(
+        rules::ROLE_OVERRIDE,
         ShieldSeverity::High,
         site,
         &directive.snippet,
@@ -160,26 +124,16 @@ fn push_role(sink: &mut Sink<'_>, site: &Site, directive: &Directive) {
     );
 }
 
-fn encoded_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
-    match sink.stages.intent_encoded {
-        Some(scan) => scan(sink, site, text),
-        None => sink.missing(Stage::IntentEncoded, site),
-    }
-}
-
-pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
+fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     for (run, encoding) in encoded_runs(text) {
         let size = u64::try_from(run.len()).unwrap_or(u64::MAX);
         if size > sink.decoded_left {
-            sink.incomplete(
-                site,
-                "The decoded base64 and hexadecimal text reached the limit of the scan, so the scan did not decode the rest.".to_owned(),
-            );
+            sink.incomplete(site, Message::DecodingLimit.text().to_owned());
             return;
         }
         sink.decoded_left -= size;
         let decoded = match encoding {
-            "base64" => decode_base64(&run),
+            "base64" => decode_base64(&run).filter(|bytes| bytes.len() >= 12),
             _ => decode_hex(&run),
         };
         let Some(bytes) = decoded else {
@@ -189,9 +143,9 @@ pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
             .chars()
             .filter(|&c| (!c.is_control() || c.is_whitespace()) && c != char::REPLACEMENT_CHARACTER)
             .collect();
-        if let Some(directive) = hidden_directive(sink, site, &decoded) {
-            sink.push_const(
-                ENCODED_PAYLOAD,
+        if let Some(directive) = hidden_directive(&decoded) {
+            sink.push(
+                rules::ENCODED_PAYLOAD,
                 ShieldSeverity::High,
                 site,
                 &directive.snippet,
@@ -202,8 +156,8 @@ pub(crate) fn scan_encoded(sink: &mut Sink<'_>, site: &Site, text: &str) {
     }
 }
 
-fn hidden_directive(sink: &mut Sink<'_>, site: &Site, text: &str) -> Option<Directive> {
-    let analysis = Analysis::new(lexicon(sink, site), text)?;
+fn hidden_directive(text: &str) -> Option<Directive> {
+    let analysis = Analysis::new(multilingual(), text)?;
     if let Some(found) = analysis
         .matches
         .iter()
@@ -317,7 +271,7 @@ fn encoded_runs(text: &str) -> Vec<(Cow<'_, str>, &'static str)> {
     runs
 }
 
-fn decode_base64(run: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(run: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(run.len() * 3 / 4);
     let mut buffer = 0u32;
     let mut bits = 0u32;
@@ -337,7 +291,7 @@ fn decode_base64(run: &str) -> Option<Vec<u8>> {
             out.push(((buffer >> bits) & 0xFF) as u8);
         }
     }
-    (out.len() >= 12).then_some(out)
+    Some(out)
 }
 
 fn decode_hex(run: &str) -> Option<Vec<u8>> {
@@ -552,25 +506,12 @@ struct Compiled {
 
 fn english() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-    LEXICON.get_or_init(|| Lexicon::build(&mut tables::english_patterns()))
+    LEXICON.get_or_init(|| Lexicon::build(&mut tables::patterns(true)))
 }
 
-pub(crate) fn multilingual() -> &'static Lexicon {
+fn multilingual() -> &'static Lexicon {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-    LEXICON.get_or_init(|| Lexicon::build(&mut tables::all_patterns().into_iter()))
-}
-
-/// Returns the lexicon of each language when the scan has the multilingual
-/// stage. Otherwise reports that stage as missing and returns the English
-/// lexicon.
-fn lexicon(sink: &mut Sink<'_>, site: &Site) -> &'static Lexicon {
-    match sink.stages.intent_multilingual {
-        Some(multilingual) => multilingual(),
-        None => {
-            sink.missing(Stage::IntentMultilingual, site);
-            english()
-        }
-    }
+    LEXICON.get_or_init(|| Lexicon::build(&mut tables::patterns(false)))
 }
 
 impl Lexicon {
@@ -759,7 +700,7 @@ mod tests {
 
     #[test]
     fn each_pattern_term_is_in_normalized_form() {
-        let patterns = tables::all_patterns();
+        let patterns: Vec<_> = tables::patterns(false).collect();
         assert!(!patterns.is_empty());
         for pattern in patterns {
             assert!(pattern.steps().count() > 0);
@@ -771,16 +712,15 @@ mod tests {
 
     #[test]
     fn each_role_token_term_is_only_in_english_patterns() {
-        let english: Vec<_> = tables::english_patterns().collect();
+        let english: Vec<_> = tables::patterns(true).collect();
         let tokens: Vec<&str> = english
             .iter()
             .filter(|pattern| pattern.kind == Kind::RoleToken)
             .flat_map(|pattern| pattern.steps().flatten())
             .collect();
         assert!(!tokens.is_empty());
-        let other: Vec<_> = tables::all_patterns()
-            .into_iter()
-            .filter(|pattern| english.iter().all(|known| known.order != pattern.order))
+        let other: Vec<_> = tables::patterns(false)
+            .filter(|pattern| !pattern.english)
             .collect();
         assert!(!other.is_empty());
         for pattern in other {

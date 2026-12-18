@@ -1,3 +1,4 @@
+use crate::shield::tables::Message;
 use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
@@ -5,7 +6,7 @@ use weavon_ast::SortCold as _;
 use crate::shield::color::{Rgb, Shade, parse_css, without_important};
 use crate::shield::{Sink, Site};
 
-use super::html::{Cascade, Painted, Tag, find_ci};
+use super::html::{Tag, find_ci};
 use super::{Words, decode_entities};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,18 +163,6 @@ impl Style {
             || clip_path_hides(value(ClipPath))
             || clip.starts_with("rect(0000")
             || clip.starts_with("rect(1111")
-    }
-
-    pub(crate) fn paints(&self) -> bool {
-        self.declarations.iter().any(|(property, _)| {
-            matches!(
-                property,
-                Property::Color
-                    | Property::BackgroundColor
-                    | Property::BackgroundImage
-                    | Property::Background
-            )
-        })
     }
 
     fn background(&self) -> Option<Shade> {
@@ -463,10 +452,13 @@ pub(crate) struct Sheet {
     budget: usize,
 }
 
-impl Cascade for Sheet {
-    type Paint = Paint;
-
-    fn page(sheets: Option<&Sheet>, sink: &mut Sink<'_>, text: &str, base: &Site) -> Sheet {
+impl Sheet {
+    pub(super) fn page(
+        sheets: Option<&Sheet>,
+        sink: &mut Sink<'_>,
+        text: &str,
+        base: &Site,
+    ) -> Sheet {
         let mut page = Sheet {
             budget: CSS_BUDGET,
             ..Sheet::default()
@@ -482,16 +474,12 @@ impl Cascade for Sheet {
             from = body_end;
         }
         if page.incomplete || sheets.is_some_and(|sheets| sheets.incomplete) {
-            sink.incomplete(
-                base,
-                "The style sheet nests its rules too deep, so the scan did not read the deepest rules."
-                    .to_owned(),
-            );
+            sink.incomplete(base, Message::StyleDepth.text().to_owned());
         }
         page
     }
 
-    fn style_of(
+    pub(super) fn style_of(
         &mut self,
         sheets: Option<&Sheet>,
         sink: &mut Sink<'_>,
@@ -541,16 +529,13 @@ impl Cascade for Sheet {
             }
             None => {
                 self.budget = 0;
-                sink.incomplete(
-                    base,
-                    "The page has more style rules for its elements than the scan tests, so the scan did not test the rest.".to_owned(),
-                );
+                sink.incomplete(base, Message::StyleLimit.text().to_owned());
                 Style::default()
             }
         }
     }
 
-    fn paint(_: &mut Sink<'_>, _: &Site, style: &Style, parent: Option<Paint>) -> Painted<Paint> {
+    pub(super) fn paint(style: &Style, parent: Option<Paint>) -> (Paint, bool) {
         let parent = parent.unwrap_or(Paint::ROOT);
         let own_background = style.background();
         let own_color = style.get(Property::Color).and_then(parse_css);
@@ -564,14 +549,9 @@ impl Cascade for Sheet {
             && background
                 .known()
                 .is_some_and(|background| color.hides_on(background));
-        Painted {
-            paint: Paint { background, color },
-            hidden_by_color: hides,
-        }
+        (Paint { background, color }, hides)
     }
-}
 
-impl Sheet {
     pub(crate) fn add(&mut self, css: &str) {
         self.add_rules(&strip_comments(css), 0);
     }
