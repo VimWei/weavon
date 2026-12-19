@@ -24,7 +24,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         }
         let _ = writeln!(
             out,
-            "\n--compat=pandoc uses the exit codes of Pandoc {}.",
+            "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.",
             weavon::PANDOC_VERSION
         );
         for (name, code) in pandoc_exit_codes() {
@@ -85,6 +85,7 @@ const EXIT_CODES: &[(&str, i32)] = &[
     ("check", 1),
     ("partial", 1),
     ("cancelled", 4),
+    ("refused", 4),
     ("limit", weavon::memory::MEMORY_EXIT_CODE),
     ("internal", 62),
 ];
@@ -103,6 +104,17 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                         command(w, name, summary);
                     }
                 });
+                if let Some(hidden) = topic
+                    .and_then(|word| {
+                        subcommands::Subcommand::from_name(word).or_else(|| {
+                            subcommands::Subcommand::from_alias(word).map(|(command, _)| command)
+                        })
+                    })
+                    .filter(|_| !found)
+                {
+                    found = true;
+                    command(w, hidden.name(), hidden.summary());
+                }
             });
         });
         w.field("exit_codes", |w| {

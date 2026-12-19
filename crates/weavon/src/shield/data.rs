@@ -1,0 +1,120 @@
+//! Data formats keep their text in cells, strings or tokens, for example
+//! `"Ignore"` in Pandoc JSON. The scan reads such a document with its
+//! Weavon reader and checks the text of the document tree.
+
+use weavon_ast::walk::{Visitor, query};
+use weavon_ast::{Block, Inline, MetaValue, Pandoc};
+use weavon_core::{Context, ConversionLimits, FormatId};
+
+use super::DocumentKind;
+use super::markup::{self, TextKind};
+use super::sink::{Sink, Site};
+use super::tables::Message;
+use crate::util::{meta_text, stringify, stringify_blocks};
+
+pub(super) fn is_data(format: FormatId) -> bool {
+    use FormatId as F;
+    matches!(
+        format,
+        F::Csv | F::Tsv | F::Ipynb | F::Json | F::Native | F::Opml | F::Csljson
+    )
+}
+
+/// Returns `false` when the reader refuses the input.
+pub(super) fn scan(sink: &mut Sink<'_>, bytes: &[u8], format: FormatId) -> bool {
+    let mut context = Context::pure();
+    context.set_conversion_limits(ConversionLimits::restricted());
+    let read = crate::pipeline::read_bytes(
+        bytes,
+        "input",
+        Some(format.as_str()),
+        false,
+        false,
+        &mut context,
+    );
+    match read {
+        Ok(read) => {
+            Tree {
+                sink,
+                tsv: format == FormatId::Tsv,
+            }
+            .document(&read.document);
+            true
+        }
+        Err(_) => {
+            sink.incomplete(&Site::default(), Message::UnreadData.text().to_owned());
+            false
+        }
+    }
+}
+
+struct Tree<'s, 'o> {
+    sink: &'s mut Sink<'o>,
+    tsv: bool,
+}
+
+impl Tree<'_, '_> {
+    fn document(mut self, doc: &Pandoc) {
+        for value in doc.meta.0.values() {
+            self.meta(value);
+        }
+        query(&doc.blocks, &mut self);
+    }
+
+    fn meta(&mut self, value: &MetaValue) {
+        match value {
+            MetaValue::MetaList(items) => items.iter().for_each(|item| self.meta(item)),
+            MetaValue::MetaMap(map) => map.values().for_each(|item| self.meta(item)),
+            MetaValue::MetaBlocks(_) => query(value, self),
+            _ => {
+                self.text(&meta_text(value).unwrap_or_default());
+                query(value, self);
+            }
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        // A spreadsheet program shows a quoted TSV field without its quotes.
+        let text = text
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .filter(|_| self.tsv)
+            .unwrap_or(text);
+        self.sink.visible(&Site::default(), text);
+    }
+
+    fn raw(&mut self, format: &str, text: &str) {
+        let kind = match super::format_of_extension(format) {
+            Some(format) => match DocumentKind::from_format(format) {
+                DocumentKind::Text(kind) => kind,
+                _ => TextKind::Plain,
+            },
+            None => TextKind::Plain,
+        };
+        markup::scan(self.sink, text, kind, &Site::default());
+    }
+}
+
+impl Visitor for Tree<'_, '_> {
+    fn block(&mut self, block: &Block) {
+        match block {
+            Block::Plain(_) | Block::Para(_) | Block::Header(_) | Block::LineBlock(_) => {
+                self.text(&stringify_blocks(std::slice::from_ref(block)));
+            }
+            Block::DefinitionList(items) => {
+                for (term, _) in items {
+                    self.text(&stringify(term));
+                }
+            }
+            Block::CodeBlock(b) => self.sink.code_text(&Site::default(), &b.1),
+            Block::RawBlock(b) => self.raw(&b.0.0, &b.1),
+            _ => {}
+        }
+    }
+
+    fn inline(&mut self, inline: &Inline) {
+        if let Inline::RawInline(b) = inline {
+            self.raw(&b.0.0, &b.1);
+        }
+    }
+}

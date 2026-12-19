@@ -4,7 +4,9 @@ use std::path::Path;
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pack::{PublicKey, Signature, SigningKey};
 use weavon::revision::Sha256Digest;
-use weavon::{DiagnosticFormat, Host, Result, WEAVON_VERSION, render_json};
+use weavon::{
+    Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap, WEAVON_VERSION, render_json,
+};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
@@ -181,23 +183,33 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     .then_some(key)
 }
 
-pub(super) fn verify(path: &str, pin: Option<&str>) -> Result<i32> {
+pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) -> Result<i32> {
     let bytes = weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_BUNDLE))
         .map_err(|e| weavon::error::io_error(path, "readFile", &e))?;
-    let Some(signer) = verify_bytes(&bytes) else {
-        note("The evidence bundle is invalid or has changed.");
-        return Ok(1);
+    let (severity, message) = match (verify_bytes(&bytes), pin) {
+        (None, _) => (
+            Severity::Error,
+            "The evidence bundle is invalid or has changed.".to_owned(),
+        ),
+        (Some(signer), Some(file)) if signer.as_bytes() != &key_bytes(file)? => (
+            Severity::Error,
+            "The evidence signer does not match --verify-key.".to_owned(),
+        ),
+        (Some(signer), _) => (
+            Severity::Info,
+            format!("The evidence bundle is intact. Ed25519 public key {signer}"),
+        ),
     };
-    if let Some(file) = pin
-        && signer.as_bytes() != &key_bytes(file)?
-    {
-        note("The evidence signer does not match --verify-key.");
-        return Ok(1);
+    if format == DiagnosticFormat::Human {
+        note(&message);
+        return Ok(i32::from(severity == Severity::Error));
     }
-    note(&format!(
-        "The evidence bundle is intact. Ed25519 public key {signer}"
-    ));
-    Ok(0)
+    let finding = Diagnostic::new("W_EVIDENCE", severity, message);
+    Report {
+        diagnostics: Some((vec![finding], SourceMap::new())),
+        loss: None,
+    }
+    .write(format, super::FailOn::ERROR)
 }
 
 fn temp_name(seed: &std::hash::RandomState, process: u32) -> String {

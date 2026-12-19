@@ -179,3 +179,82 @@ fn bad_topic_is_a_usage_error() -> Result {
     assert!(error.get("address").is_some_and(Value::is_null));
     Ok(())
 }
+
+#[test]
+fn each_command_gives_json_help_after_its_name() -> Result {
+    let root = help(&["--help", "--json"])?;
+    for command in root["commands"].as_array().ok_or("commands")? {
+        let name = command["name"].as_str().ok_or("name")?;
+        let entry = serde_json::json!([command]);
+        for args in [
+            [name, "--help", "--json"],
+            ["--json", name, "--help"],
+            [name, "-h", "--json"],
+        ] {
+            assert_eq!(help(&args)?["commands"], entry, "{args:?}");
+        }
+    }
+    let check = help(&["help", "check", "--json"])?["commands"].clone();
+    for alias in ["preflight", "scan"] {
+        assert_eq!(help(&[alias, "--help", "--json"])?["commands"], check);
+        assert_eq!(help(&["help", alias, "--json"])?["commands"], check);
+    }
+    let edit = help(&["edit", "--help", "--json"])?;
+    assert_eq!(edit["commands"][0]["name"], "edit");
+    let mut flags = vec![
+        ("extract", "--format"),
+        ("redact", "--case-insensitive"),
+        ("setup", "--as-pandoc"),
+        ("setup", "--unlink"),
+    ];
+    if cfg!(feature = "server") {
+        flags.push(("server", "--bind"));
+    }
+    for (name, flag) in flags {
+        let options = help(&["help", name, "--json"])?["commands"][0]["options"].clone();
+        let options = options.as_array().ok_or("options")?;
+        assert!(options.iter().any(|option| option == flag), "{name} {flag}");
+    }
+    Ok(())
+}
+
+#[test]
+fn each_native_error_gives_the_code_of_its_kind() -> Result {
+    let dir = std::env::temp_dir().join(format!("weavon-exit-codes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("a.md"), "a\n")?;
+    std::fs::write(dir.join("main.md"), "# M\n\n!include main.md\n")?;
+    std::fs::write(dir.join("bad.ipynb"), "{bad")?;
+    std::fs::write(dir.join("fake.pdf"), "junk")?;
+    let codes = help(&["help", "exit-codes", "--json"])?["exit_codes"].clone();
+    for (args, kind) in [
+        (&["-t", "nosuchwriter", "a.md"][..], "E_UNKNOWN_WRITER"),
+        (&["-f", "nosuchreader", "a.md"], "E_UNKNOWN_READER"),
+        (&["bad.ipynb", "-t", "plain"], "E_IPYNB_DECODING"),
+        (&["fake.pdf", "-t", "plain"], "E_PARSE"),
+        (
+            &["-f", "markdown+x_include", "main.md", "-t", "plain"],
+            "E_APP",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .args(args)
+            .arg("--json")
+            .current_dir(&dir)
+            .env_remove("WEAVON_COMPAT")
+            .output()?;
+        let record: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(record["code"], kind, "{args:?}");
+        assert_eq!(
+            out.status.code().map(i64::from),
+            codes["pandoc"][kind].as_i64(),
+            "{args:?}"
+        );
+    }
+    assert_eq!(codes["refused"], codes["pandoc"]["E_APP"]);
+    let screen = String::from_utf8(run(&["help", "exit-codes"])?.stdout)?;
+    assert!(screen.contains("4 refused"), "{screen}");
+    assert!(screen.contains("Other errors"), "{screen}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}

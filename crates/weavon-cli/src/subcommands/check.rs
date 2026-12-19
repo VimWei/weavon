@@ -160,7 +160,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("check", KNOWN, arguments);
     let mut settings = Settings::default();
     let mut format = DiagnosticFormat::Human;
-    let mut format_set = false;
     let mut fail_on = FailOn::ERROR;
     let mut fail_on_set = false;
     let mut checks = None;
@@ -196,7 +195,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                             "'. The values are human, json and sarif."
                         ))
                     })?;
-                    format_set = true;
                 },
                 "--fail-on" => {
                     fail_on = FailOn::parse("check", args.text(name, value)?)?;
@@ -245,7 +243,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let check_flags = checks.is_some()
         || settings.from.is_some()
         || settings.to.is_some()
-        || format_set
         || fail_on_set
         || settings.sandbox
         || settings.data_dir.is_some()
@@ -260,7 +257,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         && !check_flags
         && signing_key.is_none()
     {
-        return evidence::verify(path, verify_key);
+        return evidence::verify(path, verify_key, format);
     }
     if verify_key.is_some() {
         return Err(crate::opt_err(
@@ -417,12 +414,19 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
         weavon_pdf::ComplianceStandard::PdfUa1,
     ] {
         let report = weavon_pdf::check_pdf_compliance(bytes, standard);
-        for check in report.checks {
-            if !check.passed {
-                findings.push(Diagnostic::warning(
-                    weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),
-                    format!("{} ({}): {}", standard.as_str(), check.id, check.message),
-                ));
+        for check in report.checks.iter().filter(|check| !check.passed) {
+            let parse = check.id.starts_with("pdf.");
+            findings.push(Diagnostic::new(
+                weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),
+                if parse {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                format!("{} ({}): {}", standard.as_str(), check.id, check.message),
+            ));
+            if parse {
+                return findings;
             }
         }
     }

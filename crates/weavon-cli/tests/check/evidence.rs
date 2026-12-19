@@ -434,3 +434,59 @@ fn check_evidence_publishes_through_macos_tmp_parent_symlink() {
     assert_eq!(code, 0);
     assert_eq!(verify_code, 0);
 }
+
+#[test]
+fn check_evidence_with_only_a_format_verifies_the_bundle_as_json() {
+    let work = Work::new("evidence-json");
+    work.write("clean.md", "Quarterly report.\n");
+    assert_eq!(
+        work.code(&[
+            "check",
+            "--checks=injection",
+            "--evidence=r.zip",
+            "clean.md"
+        ]),
+        0
+    );
+    let bundle = std::fs::read(work.0.join("r.zip")).expect("the bundle");
+    let verified = work.command(
+        &["check", "--evidence", "r.zip", "--format", "json"],
+        "",
+        |_| {},
+    );
+    assert_eq!(
+        verified.status.code(),
+        Some(0),
+        "{}",
+        text(&verified.stderr)
+    );
+    let report: Value = serde_json::from_slice(&verified.stdout).expect("a JSON report");
+    assert_eq!(report[0]["code"], "W_EVIDENCE", "{report}");
+    assert_eq!(report[0]["severity"], "info", "{report}");
+    let message = report[0]["message"].as_str().unwrap_or_default();
+    let key = message.rsplit(' ').next().unwrap_or_default();
+    assert!(
+        key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{report}"
+    );
+    assert_eq!(
+        std::fs::read(work.0.join("r.zip")).expect("the bundle"),
+        bundle
+    );
+
+    let mut changed = bundle;
+    changed.push(0);
+    std::fs::write(work.0.join("changed.zip"), changed).expect("write changed bundle");
+    let refused = work.run(&["check", "--format=json", "--evidence=changed.zip"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&refused.stdout).expect("a JSON report");
+    assert_eq!(report[0]["severity"], "error", "{report}");
+
+    let missing = work.command(
+        &["check", "--evidence", "new.zip", "--format", "json"],
+        "",
+        |_| {},
+    );
+    assert_ne!(missing.status.code(), Some(0));
+    assert!(!work.0.join("new.zip").exists());
+}

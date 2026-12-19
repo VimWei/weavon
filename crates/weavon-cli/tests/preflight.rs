@@ -301,15 +301,16 @@ fn overlay_100_planted_pdfs() -> Result {
             )
         };
         work.pdf(&boxes, &[&stream])?;
+        let png = format!("out-{i}.png");
         let report: Value = serde_json::from_slice(&work.run(&[
             "check",
             "--preflight",
             "doc.pdf",
             "--json",
             "--overlay",
-            "out.png",
+            &png,
         ])?)?;
-        assert_eq!(report, work.sidecar("out.png")?);
+        assert_eq!(report, work.sidecar(&png)?);
         let item = finding(&report, code)?;
         let points: [f32; 4] = serde_json::from_value(item["bbox_pt"].clone())?;
         assert_eq!(points, [u, v, width, b].map(|n| n as f32));
@@ -324,7 +325,7 @@ fn overlay_100_planted_pdfs() -> Result {
             worst = worst.max(got.abs_diff(points * 2));
             assert!(worst <= 2, "case {i} got {actual:?} for {expected:?} pt");
         }
-        let image = work.png("out.png")?;
+        let image = work.png(&png)?;
         border(&image, actual, [255, 0, 0, 255]);
         let label = image
             .data
@@ -465,5 +466,52 @@ fn separate_pages_and_sheet_offsets() -> Result {
         [430, 110, 50, 40],
         [255, 0, 0, 255],
     );
+    Ok(())
+}
+
+#[test]
+fn a_box_with_its_own_border_is_not_an_overlap() -> Result {
+    let work = Work::new("bordered")?;
+    fs::write(
+        work.0.join("table.md"),
+        "# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    )?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "table.md", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+
+    let fill = "0.9 g 10 10 30 20 re f";
+    work.pdf(MEDIA, &[&format!("{fill} 0 G 10 10 30 20 re S")])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "doc.pdf", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+    work.pdf(MEDIA, &[&format!("{fill} 0 g 10 10 30 20 re f")])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "doc.pdf", "--json"])?)?;
+    finding(&report, "W_LAYOUT_OVERLAP")?;
+    Ok(())
+}
+
+#[test]
+fn contact_sheet_of_50_letter_pages() -> Result {
+    let work = Work::new("sheet-50")?;
+    let rect = "10 10 30 20 re f";
+    let mut streams = vec![rect.to_owned(); 49];
+    streams.push(format!("{rect} {rect}"));
+    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+    work.pdf("/MediaBox [0 0 612 792]", &streams)?;
+    let report: Value = serde_json::from_slice(&work.run(&[
+        "check",
+        "--preflight",
+        "doc.pdf",
+        "--json",
+        "--overlay",
+        "sheet.png",
+        "--contact-sheet",
+    ])?)?;
+    let image = work.png("sheet.png")?;
+    assert_eq!((image.width, image.height), (8 * 612, 7 * 792));
+    let hit = finding(&report, "W_LAYOUT_OVERLAP")?;
+    assert_eq!(hit["page"], 50);
+    let rect: [u32; 4] = serde_json::from_value(hit["bbox_px"].clone())?;
+    assert_eq!(rect, [612 + 10, 6 * 792 + 762, 30, 20]);
+    border(&image, rect, [255, 0, 0, 255]);
     Ok(())
 }

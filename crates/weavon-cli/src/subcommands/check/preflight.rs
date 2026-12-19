@@ -209,6 +209,7 @@ fn run(
     let mut pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?;
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
+    let mut scale = None;
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
@@ -229,7 +230,12 @@ fn run(
         }
         if let Some(path) = &output {
             let local = findings.at(first..);
-            let tile = raster::page(scene, if overlay { local } else { &[] })?;
+            let k = match scale {
+                Some(k) => k,
+                None if sheet => *scale.insert(raster::sheet_scale(pages.page_count(), &scene)?),
+                None => 1,
+            };
+            let tile = raster::page(scene, if overlay { local } else { &[] }, k)?;
             if sheet {
                 remaining = remaining
                     .checked_sub(tile.data.len() as u64)
@@ -242,18 +248,26 @@ fn run(
                     page.number.get(),
                     &tile,
                     overlay.then_some(local),
+                    check,
                 )?;
             }
         }
     }
     if sheet && let Some(path) = output {
-        let image = raster::sheet(tiles, &mut findings)?;
+        let image = raster::sheet(tiles, &mut findings, scale.unwrap_or(1), overlay)?;
         let path = if is_png(&path) {
             path
         } else {
             weavon::ast::join_text!(path, "/contact-sheet.png")
         };
-        save(&input, &path, 1, &image, overlay.then_some(&findings))?;
+        save(
+            &input,
+            &path,
+            1,
+            &image,
+            overlay.then_some(&findings),
+            check,
+        )?;
     }
     Ok(findings)
 }
@@ -264,6 +278,7 @@ fn save(
     number: u32,
     image: &weavon_vector::Rgba8,
     findings: Option<&[Finding]>,
+    fresh: bool,
 ) -> CliResult<()> {
     let out = if !is_png(path) {
         weavon::ast::join_text!(path, "/page-", number, ".png")
@@ -276,6 +291,15 @@ fn save(
     let replaces_input = |path: &str| crate::convert::same_file(Path::new(input), Path::new(path));
     if replaces_input(&out) || findings.is_some() && replaces_input(&sidecar) {
         return Err(opt_err("The output would replace the input.").into());
+    }
+    if fresh
+        && let Some(path) = [&out, &sidecar]
+            .into_iter()
+            .find(|path| Path::new(path).symlink_metadata().is_ok())
+    {
+        return Err(
+            crate::opt_err_fmt(format_args!("{path} exists. Give --overlay a new name.")).into(),
+        );
     }
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
     crate::convert::replace_atomically(&out, &bytes)?;
