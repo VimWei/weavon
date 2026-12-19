@@ -17,7 +17,7 @@ use weavon::{
     copy_pdf_page, formats, read_pdf_with_fallback,
 };
 
-use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page};
+use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, validate_url};
 use crate::convert::is_http_url;
 
 use super::args::{Arg, Args};
@@ -94,7 +94,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 "Use --allow-network and disable offline mode for URL input.",
             ));
         }
-        Box::new(RemoteHost::new(deadline, &input))
+        validate_url(&input, "").map_err(|message| Error::Http {
+            url: input.as_str().into_text(),
+            message: message.into_text(),
+        })?;
+        Box::new(RemoteHost::new(deadline))
     } else {
         ConfiguredNativeHost::new(NetworkPolicy::Disabled).boxed()
     };
@@ -288,10 +292,10 @@ struct RemoteHost {
 }
 
 impl RemoteHost {
-    fn new(deadline: Instant, input: &str) -> Self {
+    fn new(deadline: Instant) -> Self {
         RemoteHost {
             deadline,
-            host: GuardedNativeHost::for_mode(CompatMode::Native, false, &[input.to_owned()]),
+            host: GuardedNativeHost::for_mode(CompatMode::Native, false, &[]),
         }
     }
 }
@@ -708,10 +712,50 @@ fn rows_dyn(w: &mut JsonWriter, rows: &mut dyn Iterator<Item = &Row>) {
 mod tests {
     use super::*;
 
+    struct PageHost;
+
+    impl Host for PageHost {
+        fn supports_single_hop_fetch(&self) -> bool {
+            true
+        }
+
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+            let html = r#"<html><head><title>Page title</title></head><body><main><h1>Web extraction</h1><p>Read the <a href="next">next chapter</a> for another example of this document.</p></main></body></html>"#;
+            Ok(FetchResponse {
+                status: 200,
+                body: html.as_bytes().to_vec(),
+                content_type: Some("text/html".into()),
+                final_url: request.url.into(),
+                location: None,
+            })
+        }
+    }
+
+    #[test]
+    fn a_remote_extract_reads_the_main_content_of_a_page() {
+        let mut context = Context::new(Box::new(PageHost));
+        context.set_compat_mode(CompatMode::Native);
+        let mut load = LoadOptions {
+            main_content: true,
+            ..LoadOptions::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let url = "https://news.example/articles/current";
+        let read = read_document(url, &mut load, None, deadline, false, &mut context).unwrap();
+        let markdown = markdown(&read.doc, "markdown", false, &mut context).unwrap();
+        let json = extraction_json(&read.doc, &read.format, &markdown, &context);
+        assert_eq!(read.format, "html");
+        assert!(markdown.contains("next chapter"), "{markdown}");
+        assert!(
+            json.contains(r#""url":"https://news.example/articles/next""#),
+            "{json}"
+        );
+    }
+
     #[test]
     fn a_remote_extract_refuses_private_and_metadata_addresses() {
         let deadline = Instant::now() + Duration::from_secs(5);
-        let mut host = RemoteHost::new(deadline, "https://example.org/page");
+        let mut host = RemoteHost::new(deadline);
         for url in [
             "http://169.254.169.254/latest/meta-data/",
             "http://127.0.0.1:9/",
