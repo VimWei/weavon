@@ -34,6 +34,11 @@ impl Work {
 
     #[cfg(feature = "office-edit")]
     fn with_book(name: &str, sheet_name: &str) -> Self {
+        Self::with_rows(name, sheet_name, None)
+    }
+
+    #[cfg(feature = "office-edit")]
+    fn with_rows(name: &str, sheet_name: &str, extra: Option<&str>) -> Self {
         let work = Self::new(name);
         let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -56,6 +61,7 @@ impl Work {
                     text(&format!("A{row}"), name)
                 )
             })
+            .chain(extra.map(str::to_owned))
             .collect();
         let parts = [
             (
@@ -928,6 +934,53 @@ fn tracking_and_comment_fields_are_checked_before_any_write() {
 
 #[cfg(feature = "office-edit")]
 #[test]
+fn set_cell_writes_a_number_and_no_stale_formula_result() {
+    let total = r#"<row r="4"><c r="A4" t="inlineStr"><is><t>Total</t></is></c><c r="B4"><f>SUM(B2:B3)</f><v>31</v></c></row>"#;
+    let work = Work::with_rows("numbers", "Sales", Some(total));
+    let set = |value: &str, extra: &[&str], out: &str| {
+        work.ok(&[
+            &[
+                "edit",
+                "set-cell",
+                "book.xlsx",
+                "--at",
+                "Sales/B2",
+                "--value",
+                value,
+            ],
+            extra,
+            &["-o", out],
+        ]
+        .concat());
+        let bytes = work.read(out);
+        let mut archive = weavon_archive::zip::Archive::open(
+            &bytes,
+            weavon_archive::zip::ArchiveLimits::default(),
+        )
+        .unwrap();
+        String::from_utf8(archive.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap()
+    };
+    let sheet = set("99", &[], "number.xlsx");
+    assert!(sheet.contains(r#"<c r="B2"><v>99</v></c>"#), "{sheet}");
+    assert!(
+        sheet.contains(r#"<c r="B4"><f>SUM(B2:B3)</f></c>"#),
+        "{sheet}"
+    );
+    assert!(!work.plain("number.xlsx").contains("31"));
+    let sheet = set("99", &["--type", "text"], "text.xlsx");
+    assert!(
+        sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>99</t></is></c>"#),
+        "{sheet}"
+    );
+    let sheet = set("007", &[], "code.xlsx");
+    assert!(
+        sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>007</t></is></c>"#),
+        "{sheet}"
+    );
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
 fn sheet_names_accept_literal_and_encoded_number_signs() {
     let work = Work::with_book("number-sign", "Sales #1");
     for (at, name) in [
@@ -997,4 +1050,85 @@ fn inline_notes_flag_selects_the_notes_or_the_slide() {
         work.plain("deck.edited.pptx")
             .contains("Gross revenue rose.")
     );
+}
+
+/// Returns a ZIP archive of stored entries, with any entry name.
+fn stored_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let offset = out.len() as u32;
+        let mut fields = Vec::new();
+        for value in [10u16, 0, 0, 0, 0] {
+            fields.extend(value.to_le_bytes());
+        }
+        for value in [crc.sum(), data.len() as u32, data.len() as u32] {
+            fields.extend(value.to_le_bytes());
+        }
+        fields.extend((name.len() as u16).to_le_bytes());
+        fields.extend(0u16.to_le_bytes());
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(&fields);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(&fields);
+        central.extend([0; 10]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    let count = entries.len() as u16;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0; 2]);
+    out
+}
+
+#[test]
+fn a_package_with_an_unsafe_entry_name_gives_no_output() {
+    let work = Work::new("zip-slip");
+    let docx = work.read("doc.docx");
+    let mut source =
+        weavon_archive::zip::Archive::open(&docx, weavon_archive::zip::ArchiveLimits::default())
+            .unwrap();
+    let names: Vec<String> = source
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let parts: Vec<(String, Vec<u8>)> = names
+        .into_iter()
+        .map(|name| {
+            let data = source.read(&name).unwrap().unwrap();
+            (name, data)
+        })
+        .collect();
+    for hostile in [
+        "../../../../tmp/weavon-zip-slip-proof.txt",
+        "/abs-slip.txt",
+        "word/media/..\\..\\..\\evil.png",
+    ] {
+        let mut entries = parts.clone();
+        entries.push((hostile.to_owned(), b"payload".to_vec()));
+        work.write("slip.docx", &stored_zip(&entries));
+        let error = work.fails(&["slip.docx", "-o", "round.docx"]);
+        assert!(error.contains(hostile), "{error}");
+        assert!(!work.exists("round.docx"), "{hostile}");
+        #[cfg(feature = "office-edit")]
+        {
+            let args = ["edit", "replace-text", "slip.docx", "--find", "total"];
+            let edit = [&args[..], &["--replace", "sum", "-o", "edited.docx"]].concat();
+            work.fails(&edit);
+            assert!(!work.exists("edited.docx"), "{hostile}");
+        }
+    }
 }
