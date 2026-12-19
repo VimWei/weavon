@@ -11,9 +11,9 @@
       "sha256": "e0bb68adff9dcaf9d5fadaa5a833a57a5438b37b27426646423a0d958bbd060e"
     },
     {
-      "bytes": 1138,
+      "bytes": 1142,
       "file": "flowchart-unicode.mmd",
-      "sha256": "d29cad78fe4d7524dad6efc93e8e1eafa4ea75ea7ba09cc78a0a8b67c64c04e8"
+      "sha256": "9b9c74499612484426db2274ec1f3037703de2b5b1197d2dd18dd7713427ae60"
     },
     {
       "bytes": 2222,
@@ -81,9 +81,9 @@
       "sha256": "521ff0d4d6de974acea541a90aaba66a12cc09fe816737d680be39c302f47271"
     },
     {
-      "bytes": 2089,
+      "bytes": 2091,
       "file": "flowchart-group-endpoint.mmd",
-      "sha256": "19190bf1de6f657b140145fdd4f9669438e7df9f8dbc48a38d4eb360594d0ed6"
+      "sha256": "469be4a7224dc034995f890db5c98aed491174a2bbac34aa8d08bac85558667d"
     }
   ]
 }
