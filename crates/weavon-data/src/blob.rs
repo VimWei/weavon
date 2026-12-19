@@ -40,8 +40,8 @@ pub(crate) fn text(slot: usize) -> &'static str {
         let cell = cache.get(group)?;
         let text = cell.get_or_init(|| {
             BLOB.get(first as usize..last as usize)
-                .and_then(|stream| crate::lzma_decompress_prefix(stream, len as usize))
-                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|bytes| crate::lzma_decompress_prefix(bytes, len as usize))
+                .and_then(|raw| String::from_utf8(raw).ok())
                 .unwrap_or_default()
         });
         text.get(start as usize..end as usize)

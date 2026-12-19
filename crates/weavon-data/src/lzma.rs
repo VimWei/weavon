@@ -8,7 +8,7 @@ const ALIGN_BITS: u32 = 4;
 const END_POS_MODEL_INDEX: u32 = 14;
 
 /// Decompresses the first `limit` bytes of a clean-room LZMA1 (`lc=2, lp=0, pb=0`)
-/// stream from `weavon_buildutil`. Stops as soon as `out.len() >= limit`.
+/// stream from `weavon_buildutil::lzma_compress`.
 #[inline(never)]
 pub fn lzma_decompress_prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let raw_len = u32::from_le_bytes(data.get(0..4)?.try_into().ok()?) as usize;
@@ -202,7 +202,7 @@ fn decode_literal(
         while sym < 0x100 {
             let match_bit = (match_byte >> 7) & 1;
             match_byte <<= 1;
-            let bit = dec.bit(&mut lit[lit_ctx + ((1 + match_bit as usize) << 8) + sym]);
+            let bit = dec.bit(lit.get_mut(lit_ctx + ((1 + match_bit as usize) << 8) + sym)?);
             sym = (sym << 1) | (bit as usize);
             if match_bit != bit {
                 break;
@@ -210,7 +210,7 @@ fn decode_literal(
         }
     }
     while sym < 0x100 {
-        let bit = dec.bit(&mut lit[lit_ctx + sym]);
+        let bit = dec.bit(lit.get_mut(lit_ctx + sym)?);
         sym = (sym << 1) | (bit as usize);
     }
     out.push(sym as u8);

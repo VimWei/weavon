@@ -1,4 +1,6 @@
-//! The rules of this command are in ADR 0001 rule 17 (docs/adr/0001-commands.md).
+//! The rules of this command are in ADR 0001 rules 17 and 18 (docs/adr/0001-commands.md).
+
+pub(crate) mod preflight;
 
 mod evidence;
 
@@ -20,7 +22,7 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: &str = "from to checks evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
+const KNOWN: &str = "from to checks preflight overlay contact-sheet evidence signing-key verify-key format diagnostics fail-on sandbox data-dir variable metadata help";
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -71,16 +73,20 @@ impl FailOn {
             }).map_err(Into::into)
     }
 
+    fn severity(diagnostic: &Diagnostic) -> u8 {
+        match diagnostic.severity {
+            Severity::Error => ERROR,
+            Severity::Warning => WARNING,
+            Severity::Info | Severity::Hint => NOTE,
+        }
+    }
+
     fn fails(self, report: &Report) -> bool {
         let diagnostics = report
             .diagnostics
             .iter()
             .flat_map(|(diagnostics, _)| diagnostics)
-            .map(|diagnostic| match diagnostic.severity {
-                Severity::Error => ERROR,
-                Severity::Warning => WARNING,
-                Severity::Info | Severity::Hint => NOTE,
-            });
+            .map(Self::severity);
         let events = report
             .loss
             .iter()
@@ -158,6 +164,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut fail_on = FailOn::ERROR;
     let mut fail_on_set = false;
     let mut checks = None;
+    let mut preflight = false;
+    let mut overlay = None;
     let mut input = None;
     let mut bundle = None;
     let mut signing_key = None;
@@ -167,6 +175,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "-f" | "--from" => settings.from = Some(args.value(name, value)?),
                 "-t" | "--to" => settings.to = Some(args.value(name, value)?),
+                "--preflight" => {
+                    args.flag(name, value)?;
+                    preflight = true;
+                },
+                "--overlay" => overlay = Some(args.value(name, value)?),
+                "--contact-sheet" => {
+                    args.flag(name, value)?;
+                    settings.native.contact_sheet = true;
+                },
                 "--evidence" => bundle = Some(args.text(name, value)?),
                 "--signing-key" => signing_key = Some(args.text(name, value)?),
                 "--verify-key" => verify_key = Some(args.text(name, value)?),
@@ -215,6 +232,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
 
+    if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
+        return Err(option_error(
+            "--overlay and --contact-sheet need --preflight.".to_owned(),
+        ));
+    }
+    if preflight && (checks.is_some() || bundle.is_some()) {
+        return Err(option_error(
+            "Use --preflight without --checks or --evidence.".to_owned(),
+        ));
+    }
     let check_flags = checks.is_some()
         || settings.from.is_some()
         || settings.to.is_some()
@@ -241,6 +268,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let input = input.unwrap_or_else(|| "-".to_owned());
+    if preflight {
+        return preflight::check(settings, input, format, fail_on, overlay);
+    }
     let stdin = is_stdin(Some(&input));
     let pdf_input = !stdin
         && input
@@ -267,13 +297,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     {
         return Err(crate::opt_err("The signing key cannot be the input file."));
     }
-    let snapshot = if bundle.is_some() {
-        let mut context = native_context();
-        context.limits.max_input_size = evidence::MAX_SOURCE as u64;
-        Some(read_bytes(Some(&input), &mut context)?)
-    } else {
-        None
-    };
+    let snapshot = bundle
+        .is_some()
+        .then(|| evidence::snapshot(&input))
+        .transpose()?;
     let (mut diagnostics, mut sources) = if checks & LINT != 0 {
         lint::findings(
             Lint::of_check(settings.from.clone(), input.clone(), settings.sandbox),
@@ -311,23 +338,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         diagnostics.extend(pdf_findings(&bytes));
     }
     if checks & INJECTION != 0 {
-        let format_id = match from_format.as_deref() {
-            Some(raw) => {
-                let spec = weavon::FormatSpec::parse(raw);
-                let parsed = FormatId::from_name(spec.name.as_str());
-                if parsed.is_none() && !converts {
-                    return Err(option_error(format!(
-                        "weavon check: unknown --from format '{raw}'."
-                    )));
-                }
-                parsed
-            }
-            None => None,
-        };
         Report::injection(
             read()?.into_owned(),
             (!stdin).then_some(input.as_str()),
-            format_id,
+            injection_format(from_format.as_deref(), converts)?,
             &mut sources,
             &mut diagnostics,
         );
@@ -340,6 +354,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         evidence::write(path, signing_key, &input, &bytes, &report)?;
     }
     report.write(format, fail_on)
+}
+
+/// The format of `--from` for the injection check. A conversion reports an
+/// unknown name itself.
+fn injection_format(from: Option<&str>, converts: bool) -> Result<Option<FormatId>> {
+    let Some(raw) = from else {
+        return Ok(None);
+    };
+    let parsed = FormatId::from_name(weavon::FormatSpec::parse(raw).name.as_str());
+    if parsed.is_none() && !converts {
+        return Err(option_error(format!(
+            "weavon check: unknown --from format '{raw}'."
+        )));
+    }
+    Ok(parsed)
 }
 
 impl Report {
@@ -402,6 +431,7 @@ fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
 
 #[derive(Default)]
 pub(super) struct Conversion {
+    sources: SourceMap,
     diagnostics: Vec<Diagnostic>,
     output: Option<Vec<u8>>,
     pub(super) loss: Option<LossReport>,
@@ -422,18 +452,20 @@ pub(super) fn convert(
     let thread = std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || -> Result<Conversion> {
+            let mut sources = SourceMap::new();
             let mut output = None;
             let mut diagnostics = Vec::new();
             let mut loss = None;
             let hooks = RunHooks {
                 preloaded,
                 output: Some(&mut output),
-                diagnostics: Some(&mut diagnostics),
+                diagnostics: Some((&mut diagnostics, &mut sources)),
                 loss_report: wants_loss.then_some(&mut loss),
                 ..RunHooks::default()
             };
             crate::convert::run_with(settings, vec![input], hooks)?;
             Ok(Conversion {
+                sources,
                 diagnostics,
                 output,
                 loss: wants_loss.then(|| loss.unwrap_or_default()),

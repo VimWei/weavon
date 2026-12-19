@@ -153,21 +153,8 @@ pub(super) fn png_chunk(
     bytes: &[u8],
     pos: usize,
 ) -> std::result::Result<(&[u8], &[u8], usize), Failure> {
-    let truncated = "the PNG file has a truncated chunk";
-    let Some(length) = be32(bytes, pos).and_then(|length| usize::try_from(length).ok()) else {
-        return skip(truncated);
-    };
-    let Some(kind) = bytes.get(pos + 4..pos + 8) else {
-        return skip(truncated);
-    };
-    let start = pos + 8;
-    let Some(end) = start
-        .checked_add(length)
-        .filter(|end| end.checked_add(4).is_some_and(|crc| crc <= bytes.len()))
-    else {
-        return skip(truncated);
-    };
-    Ok((kind, &bytes[start..end], end + 4))
+    weavon_vector::png::read_chunk(bytes, pos)
+        .ok_or_else(|| skip_str("the PNG file has a truncated chunk".into()))
 }
 
 pub(super) fn read_png_scanline<R: Read>(

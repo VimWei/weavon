@@ -403,6 +403,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_page_reader_accepts_unknown_filters_and_short_rows() {
+        let unknown = [5, 9, 7];
+        let short = [0, 3, 4, 2, 5];
+        for (data, expected) in [(&unknown[..], &[9, 7][..]), (&short[..], &[3, 4, 8][..])] {
+            assert_eq!(png(data, 1, 2), expected);
+            assert_eq!(weavon_core::shared::png::decode_rows(data, 2), None);
+        }
+    }
+
+    #[test]
     fn flate_stops_at_the_limit() {
         let bomb = zlib(&vec![0u8; 1 << 20]);
         assert!(matches!(
