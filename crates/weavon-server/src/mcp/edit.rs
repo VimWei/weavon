@@ -11,7 +11,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
-use super::lock::FolderLock;
+use super::lock::{Busy, FILES_CAN_BE_BUSY, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -65,7 +65,7 @@ impl McpServer {
                 Destination::NewFile(output.map_or_else(|| edited_name(path), str::to_owned))
             }
         };
-        let bytes = self.read_file(path, cx)?;
+        let bytes = retry(cx, |cx, busy| self.read_current(path, cx, busy))?;
         let current = Sha256Digest::of(&bytes);
         if let Some(expected) = expected
             && expected != current
@@ -207,24 +207,32 @@ impl McpServer {
         }
         .map_err(|kind| write_error(shown, kind))?;
         let target = Path::new(folder.as_str()).join(name);
-        match (
-            destination,
-            cx.host().path_kind(&target.to_string_lossy(), false),
-        ) {
-            (Destination::NewFile(_), Ok(PathKind::Missing))
-            | (Destination::Source { .. }, Ok(PathKind::File)) => {}
-            (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
-            (Destination::Source { .. }, Ok(_)) => {
-                return Err(ToolError::option(weavon_data::concat2(
-                    path,
-                    " is not a regular file",
-                )));
+        let permissions = retry(cx, |cx, busy| {
+            match (
+                destination,
+                cx.host().path_kind(&target.to_string_lossy(), false),
+            ) {
+                (Destination::NewFile(_), Ok(PathKind::Missing))
+                | (Destination::Source { .. }, Ok(PathKind::File)) => {}
+                (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
+                (Destination::Source { .. }, Ok(_)) => {
+                    return Err(ToolError::option(weavon_data::concat2(
+                        path,
+                        " is not a regular file",
+                    )));
+                }
+                (_, Err(error)) => {
+                    busy.note(&error);
+                    return Err(write_error(shown, error.kind()));
+                }
             }
-            (_, Err(error)) => return Err(write_error(shown, error.kind())),
-        }
-        let permissions = std::fs::metadata(self.full_path(path)?)
-            .map_err(|error| io_error(path, error.kind(), cx.limits.max_input_size))?
-            .permissions();
+            std::fs::metadata(self.full_path(path)?)
+                .map(|source| source.permissions())
+                .map_err(|error| {
+                    busy.note(&error);
+                    io_error(path, error.kind(), cx.limits.max_input_size)
+                })
+        })?;
         #[cfg(unix)]
         let read_only = std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o200 == 0;
         #[cfg(not(unix))]
@@ -261,7 +269,9 @@ impl McpServer {
                 std::fs::hard_link(from, to)
             }),
             Destination::Source { expected } => {
-                self.replace_if_unchanged(path, expected, &temporary, target, cx)
+                self.replace_if_unchanged(path, expected, &temporary, target, cx, |from, to| {
+                    std::fs::rename(from, to)
+                })
             }
         });
         if published.is_err() {
@@ -277,15 +287,41 @@ impl McpServer {
         temporary: &Path,
         target: &Target,
         cx: &mut Context,
+        rename: fn(&Path, &Path) -> io::Result<()>,
     ) -> Result<(), ToolError> {
         let shown = target.shown.as_str();
         let folder = target.path.parent().unwrap_or(Path::new("."));
         let _lock = FolderLock::take(folder, shown, cx)?;
-        let current = Sha256Digest::of(&self.read_file(path, cx)?);
-        if current != *expected {
-            return Err(stale(path, expected, &current));
+        retry(cx, |cx, busy| {
+            let current = Sha256Digest::of(&self.read_current(path, cx, busy)?);
+            if current != *expected {
+                return Err(stale(path, expected, &current));
+            }
+            rename(temporary, &target.path).map_err(|error| {
+                busy.note(&error);
+                write_error(shown, error.kind())
+            })
+        })
+    }
+
+    fn read_current(
+        &self,
+        path: &str,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
+        if !FILES_CAN_BE_BUSY {
+            return self.read_file(path, cx);
         }
-        std::fs::rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
+        let full = self.full_path(path)?;
+        let limit = cx.limits.max_input_size;
+        let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
+        cx.host()
+            .read_file_limited(&full, max_input)
+            .map_err(|error| {
+                busy.note(&error);
+                io_error(path, error.kind(), limit)
+            })
     }
 }
 
@@ -733,7 +769,13 @@ mod tests {
                     start.wait();
                     for number in 0..EDITS {
                         loop {
-                            let hash = sha256(&std::fs::read(file).unwrap());
+                            let text = retry(&mut Context::pure(), |_, busy| {
+                                std::fs::read(file).map_err(|error| {
+                                    busy.note(&error);
+                                    write_error("log.md", error.kind())
+                                })
+                            });
+                            let hash = sha256(&text.unwrap());
                             let args = json!({"path": "log.md", "old": "END", "new": format!("w{worker}-{number}.\nEND"),
                                 "in_place": true, "expect_sha256": hash});
                             let (failed, reply) = structured(&server, "edit", args);
@@ -793,6 +835,49 @@ mod tests {
             );
         }
         assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_replacement_of_a_busy_file_waits_and_keeps_a_later_change() {
+        type Rename = fn(&Path, &Path) -> io::Result<()>;
+        let root = temp_root("edit-busy");
+        let (file, staged) = (root.join("a.md"), root.join("staged"));
+        let server = writer(&root);
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let busy_once: Rename = |from, to| {
+            if std::fs::remove_file(to.with_file_name("busy")).is_ok() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            std::fs::rename(from, to)
+        };
+        let changed_while_busy: Rename = |_, to| {
+            std::fs::write(to, "changed")?;
+            Err(io::ErrorKind::PermissionDenied.into())
+        };
+        let always_busy: Rename = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+        for (rename, refusal, text) in [
+            (busy_once, None, "new"),
+            (changed_while_busy, Some("E_ADDRESS_STALE"), "changed"),
+            (always_busy, Some("permission denied"), TEXT),
+        ] {
+            std::fs::write(&file, TEXT).unwrap();
+            std::fs::write(&staged, "new").unwrap();
+            std::fs::write(root.join("busy"), "").unwrap();
+            let target = Target {
+                path: file.clone(),
+                shown: "a.md".to_owned(),
+                permissions: std::fs::metadata(&file).unwrap().permissions(),
+            };
+            let expected = Sha256Digest::of(TEXT.as_bytes());
+            let replaced =
+                server.replace_if_unchanged("a.md", &expected, &staged, &target, &mut cx, rename);
+            match refusal {
+                None => assert!(replaced.is_ok(), "{replaced:?}"),
+                Some(reason) => assert!(format!("{replaced:?}").contains(reason), "{replaced:?}"),
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
