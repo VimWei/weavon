@@ -378,6 +378,16 @@ mod with_index {
         );
         let error = work.fails(&["read", "report.md#b99"], 6);
         assert!(error.contains("report.md has no part b99 with text. Its parts are b1 to b31."));
+        for json in [&[][..], &["--json"]] {
+            let error = work.fails(
+                &[&["read", "report.md", "--max-tokens", "0"], json].concat(),
+                6,
+            );
+            assert!(
+                error.contains("weavon read: --max-tokens must be 1 or more."),
+                "{error}"
+            );
+        }
         let output = work.run(&["read", "report.md", "--max-tokens", "2"]);
         assert!(output.stdout.is_empty());
         let note = String::from_utf8(output.stderr).unwrap();
