@@ -82,10 +82,13 @@ use html_book::{
 };
 use links::{
     collect_chapter_anchor, copy_referenced_local_assets, normalize_chapter_image_urls,
-    rewrite_book_markdown_links,
+    rewrite_book_markdown_links, split_url_suffix,
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
-use paths::validate_book_input_paths;
+use paths::{
+    check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
+    validate_book_input_paths,
+};
 pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
 use target_steps::{BookFilters, expand_target_figures};
 use weavon::shared::is_scheme_url as is_url_like;
@@ -263,11 +266,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 settings.native.output_dir = Some("dist".to_owned());
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
+            let canonical_project_root = resolve_real_path(Path::new(&project_dir))
+                .map_err(|error| weavon::error::io_error(&project_dir, "canonicalize", &error))?;
             if cli.output_dir.is_none() {
-                let canonical_project_root =
-                    resolve_real_path(Path::new(&project_dir)).map_err(|error| {
-                        weavon::error::io_error(&project_dir, "canonicalize", &error)
-                    })?;
                 ensure_within_root(
                     &canonical_project_root,
                     Path::new(output_dir),
@@ -280,8 +281,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     "[WARNING] weavon build: '--clean' is deprecated; use '--clean-markup' to clean markup or '--clean-output' to delete build outputs.",
                 );
             }
-            run_conversion_batch_inner(*settings, positional, cli.clean_output, cli.force)
-                .map_err(Into::into)
+            run_conversion_batch_inner(
+                *settings,
+                positional,
+                cli.clean_output,
+                cli.force,
+                Some(canonical_project_root),
+            )
+            .map_err(Into::into)
         }
     }
 }
@@ -432,6 +439,16 @@ fn run_multi_target_book(
         &book_dep_hash,
     )?;
 
+    for target in &targets {
+        if css_items(target, &config).is_empty()
+            && let Some(key) = metadata_css_key(&target.format)
+        {
+            let mut meta = assembled.meta.clone();
+            resolve_metadata_css(&mut meta, key, &project_dir, &canonical_project_root);
+            check_metadata_css(&mut meta, key, &[], &canonical_project_root, &[])?;
+        }
+    }
+
     let (mut record, journal) = begin_book_record(
         cli,
         &plans,
@@ -450,13 +467,7 @@ fn run_multi_target_book(
 
     let optimize_assets = cli.optimize_assets || config.optimize_assets.unwrap_or(false);
     let (emitted_asset_urls, asset_summary) = if optimize_assets {
-        let mut opt_ctx = book_context(
-            &project_dir,
-            &canonical_project_root,
-            sandboxed,
-            offline,
-            &cache,
-        );
+        let mut opt_ctx = book_context(&project_dir, &canonical_project_root, sandboxed, offline);
         opt_ctx.media = std::mem::take(&mut book_media);
         let optimized = optimize_book_assets(
             cli,
@@ -803,13 +814,7 @@ fn emit_book_target(
 ) -> CliResult<BookHashes> {
     let target = &plan.target;
     let out_path = &plan.output_path;
-    let mut ctx = book_context(
-        project_dir,
-        canonical_project_root,
-        sandboxed,
-        offline,
-        cache,
-    );
+    let mut ctx = book_context(project_dir, canonical_project_root, sandboxed, offline);
     for (k, v) in book_media.iter() {
         ctx.media.insert(k.clone(), v.clone());
     }
@@ -831,6 +836,9 @@ fn emit_book_target(
         &mut ctx,
     )?;
     let mut doc = filters.run(doc, target, out_path, extensions, &mut ctx)?;
+    if let Some(key) = metadata_css_key(format) {
+        resolve_metadata_css(&mut doc.meta, key, project_dir, canonical_project_root);
+    }
 
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
@@ -877,7 +885,7 @@ fn emit_book_target(
                 opts.variables
                     .insert("pdf-standard", weavon_templates::Val::text(s));
             }
-            if let Some(css) = load_pdf_css(target, config, &mut ctx) {
+            if let Some(css) = load_pdf_css(&mut doc.meta, target, config, &mut ctx) {
                 opts.variables
                     .insert("pdf-css", weavon_templates::Val::text(css));
             }
@@ -1546,6 +1554,59 @@ mod tests {
         );
     }
 
+    fn windows_css_meta(key: &str, start: &str) -> weavon::ast::Meta {
+        let tex = |text: &str| {
+            let format = weavon::ast::Format("tex".into());
+            Inline::RawInline(Box::new((format, text.into())))
+        };
+        let mut meta = weavon::ast::Meta::default();
+        meta.insert(
+            key,
+            MetaValue::MetaInlines(vec![
+                Inline::Str(start.into()),
+                tex("\\Users"),
+                tex("\\theme"),
+                Inline::Str(".css".into()),
+            ]),
+        );
+        meta
+    }
+
+    #[test]
+    fn a_windows_style_sheet_path_in_the_front_matter_stays_in_the_project() {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-windows-css-check-{}", std::process::id()));
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let outside = dir.join(r"outside\Users\theme.css");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, "p { color: magenta; }").unwrap();
+        let root = resolve_real_path(&project).unwrap();
+        let folders = [weavon::ast::Text::from(project.to_string_lossy().as_ref())];
+        let mut results = Vec::new();
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "../outside");
+            let result = check_metadata_css(&mut meta, key, &folders, &root, &[]);
+            results.push((key, result.map_err(|error| error.to_string())));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        for (key, result) in results {
+            let error = result.expect_err(key);
+            assert!(error.contains("resolves outside allowed root"), "{error}");
+            assert!(error.contains(r"../outside\Users\theme.css"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_windows_drive_path_in_the_front_matter_is_one_path() {
+        for key in ["pdf-css", "css"] {
+            let mut meta = windows_css_meta(key, "C:");
+            resolve_metadata_css(&mut meta, key, "proj", Path::new("another-folder"));
+            let css = stringify_meta(meta.get(key).unwrap());
+            assert!(css.ends_with(r"C:\Users\theme.css"), "{key}: {css}");
+        }
+    }
+
     #[test]
     fn book_context_omits_missing_user_data_dir_without_pdf_font_warnings() {
         let dir = std::env::temp_dir().join(format!(
@@ -1556,14 +1617,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let missing = dir.join("no-such-user-data-dir");
         let canonical = std::fs::canonicalize(&dir).unwrap();
-        let cache = Arc::new(BatchCache::default());
         let mut ctx = book_context_with_user_data(
             &dir.to_string_lossy(),
             &canonical,
             missing.to_string_lossy().into_owned(),
             false,
             true,
-            &cache,
         );
         assert!(
             ctx.state.user_data_dir.is_none(),
