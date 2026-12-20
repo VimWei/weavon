@@ -11,6 +11,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
+use super::lock::FolderLock;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
@@ -255,32 +256,36 @@ impl McpServer {
         let temporary = target.path.with_file_name(name);
         create(&temporary, bytes, &target.permissions)
             .map_err(|error| write_error(shown, error.kind()))?;
-        let checked = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
-            Destination::Source { expected } => {
-                let current = Sha256Digest::of(&self.read_file(path, cx)?);
-                if current == *expected {
-                    Ok(())
-                } else {
-                    Err(stale(path, expected, &current))
-                }
-            }
-            Destination::NewFile(_) => Ok(()),
-        });
-        if let Err(error) = checked {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-        match destination {
+        let published = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
             Destination::NewFile(_) => link_or_create(cx, &temporary, target, bytes, |from, to| {
                 std::fs::hard_link(from, to)
             }),
-            Destination::Source { .. } => {
-                std::fs::rename(&temporary, &target.path).map_err(|error| {
-                    let _ = std::fs::remove_file(&temporary);
-                    write_error(shown, error.kind())
-                })
+            Destination::Source { expected } => {
+                self.replace_if_unchanged(path, expected, &temporary, target, cx)
             }
+        });
+        if published.is_err() {
+            let _ = std::fs::remove_file(&temporary);
         }
+        published
+    }
+
+    fn replace_if_unchanged(
+        &self,
+        path: &str,
+        expected: &Sha256Digest,
+        temporary: &Path,
+        target: &Target,
+        cx: &mut Context,
+    ) -> Result<(), ToolError> {
+        let shown = target.shown.as_str();
+        let folder = target.path.parent().unwrap_or(Path::new("."));
+        let _lock = FolderLock::take(folder, shown, cx)?;
+        let current = Sha256Digest::of(&self.read_file(path, cx)?);
+        if current != *expected {
+            return Err(stale(path, expected, &current));
+        }
+        std::fs::rename(temporary, &target.path).map_err(|error| write_error(shown, error.kind()))
     }
 }
 
@@ -495,7 +500,7 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
 
 #[cold]
 #[inline(never)]
-fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
+pub(super) fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
     let reason = match kind {
         io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
         io::ErrorKind::PermissionDenied => "permission denied",
@@ -708,6 +713,85 @@ mod tests {
         let (failed, repeated) = structured(&server, "edit", args);
         assert!(failed, "{repeated}");
         assert_eq!(refusal(&repeated).0, "E_ADDRESS_STALE");
+        assert_eq!(names(&root), ["a.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_edits_in_place_keep_each_reported_change() {
+        const WORKERS: usize = 4;
+        const EDITS: usize = 12;
+        let root = temp_root("edit-concurrent");
+        let file = root.join("log.md");
+        std::fs::write(&file, "# Log\n\nEND\n").unwrap();
+        let start = std::sync::Barrier::new(WORKERS);
+        std::thread::scope(|scope| {
+            for worker in 0..WORKERS {
+                let (root, file, start) = (&root, &file, &start);
+                scope.spawn(move || {
+                    let server = writer(root);
+                    start.wait();
+                    for number in 0..EDITS {
+                        loop {
+                            let hash = sha256(&std::fs::read(file).unwrap());
+                            let args = json!({"path": "log.md", "old": "END", "new": format!("w{worker}-{number}.\nEND"),
+                                "in_place": true, "expect_sha256": hash});
+                            let (failed, reply) = structured(&server, "edit", args);
+                            if !failed {
+                                break;
+                            }
+                            assert_eq!(refusal(&reply).0, "E_ADDRESS_STALE", "{reply}");
+                        }
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lost: Vec<String> = (0..WORKERS * EDITS)
+            .map(|index| format!("w{}-{}.", index / EDITS, index % EDITS))
+            .filter(|change| text.lines().filter(|line| line == change).count() != 1)
+            .collect();
+        assert_eq!(lost, Vec::<String>::new(), "{text}");
+        assert_eq!(names(&root), ["log.md"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn of_concurrent_edits_of_one_revision_one_edit_succeeds() {
+        const WORKERS: usize = 4;
+        let root = temp_root("edit-one-revision");
+        let file = root.join("a.md");
+        let hash = sha256(TEXT.as_bytes());
+        for round in 0..10 {
+            std::fs::write(&file, TEXT).unwrap();
+            let start = std::sync::Barrier::new(WORKERS);
+            let written: Vec<String> = std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..WORKERS)
+                    .map(|worker| {
+                        let (root, start, hash) = (&root, &start, &hash);
+                        scope.spawn(move || {
+                            let server = writer(root);
+                            let new = format!("{worker}{worker}");
+                            let args = json!({"path": "a.md", "old": "30", "new": new,
+                                "in_place": true, "expect_sha256": hash});
+                            start.wait();
+                            let (failed, reply) = structured(&server, "edit", args);
+                            assert!(!failed || refusal(&reply).0 == "E_ADDRESS_STALE", "{reply}");
+                            (!failed).then(|| TEXT.replace("30", &new))
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .filter_map(|worker| worker.join().unwrap())
+                    .collect()
+            });
+            assert_eq!(
+                written,
+                [std::fs::read_to_string(&file).unwrap()],
+                "{round}"
+            );
+        }
         assert_eq!(names(&root), ["a.md"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
