@@ -7,6 +7,9 @@
 #
 # Run with --help for all options. The script needs only a POSIX shell,
 # curl or wget, tar, and sha256sum, shasum or openssl.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  emulate sh
+fi
 set -eu
 
 # The shell reads the braces to the end before it runs a command, so a
@@ -126,14 +129,40 @@ done
 
 nl=$(printf '\n_')
 nl=${nl%_}
+cr=$(printf '\r')
+given_dir="$install_dir"
 # shellcheck disable=SC2088
 case "$install_dir" in
-  *"$nl"*) fail "the install folder must not hold a line break." ;;
+  /*) ;;
   "~" | "~/"*)
     [ -n "${HOME:-}" ] || fail "no install folder. Set HOME or use --dir DIR."
     install_dir="$HOME${install_dir#"~"}"
+    given_dir="$install_dir"
+    ;;
+  *)
+    # In a removed folder, zsh sets PWD to a dot.
+    case "${PWD:-}" in
+      /*) install_dir="$PWD/$install_dir" ;;
+      *) fail "the current folder does not exist. Use an absolute folder with --dir DIR." ;;
+    esac
     ;;
 esac
+case "$install_dir" in
+  *"$nl"* | *"$cr"*) fail "the install folder must not hold a line break." ;;
+esac
+
+rest="$install_dir/"
+install_dir=""
+while [ -n "$rest" ]; do
+  part="${rest%%/*}"
+  rest="${rest#*/}"
+  case "$part" in
+    "" | .) ;;
+    ..) install_dir="${install_dir%/*}" ;;
+    *) install_dir="$install_dir/$part" ;;
+  esac
+done
+install_dir="${install_dir:-/}"
 
 has() {
   command -v "$1" >/dev/null 2>&1
@@ -185,13 +214,32 @@ wget_download() {
   fi
 }
 
+# With `--retry`, curl 8.14.1 of macOS exits 0 after a failure that it does not
+# retry, such as HTTP 404, so this loop does the retries.
+curl_download() {
+  for delay in 1 2 4 ""; do
+    rc=0
+    http_code=$(curl -fsSL -w '%{http_code}' "$@") || rc=$?
+    case "$rc:$http_code" in
+      28:* | 22:408 | 22:429 | 22:50[0234]) ;;
+      *) return "$rc" ;;
+    esac
+    [ -z "$delay" ] || sleep "$delay"
+  done
+  return "$rc"
+}
+
 # Writes the body of URL $1 to the file $2.
 download() {
   if has curl; then
     case "$1" in
-      https://*) curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" ;;
-      *) curl -fsSL --retry 3 -o "$2" "$1" ;;
-    esac
+      https://*) curl_download --proto '=https' --tlsv1.2 -o "$2" "$1" ;;
+      *) curl_download -o "$2" "$1" ;;
+    esac || return
+    if [ ! -s "$2" ]; then
+      printf '%s\n' "$1 is empty." >&2
+      return 1
+    fi
   elif has wget; then
     wget_download "$1" "$2"
   else
@@ -329,6 +377,8 @@ remove_path_from_profile() {
   grep -Fq '# Added by weavon installer' "$candidate" 2>/dev/null || return 1
   export_line=$(posix_path_line "$install_dir")
   fish_line=$(fish_path_line "$install_dir")
+  export_line_0_3_1=$(posix_path_line "$given_dir")
+  fish_line_0_3_1=$(fish_path_line "$given_dir")
   if [ ! -w "$candidate" ]; then
     note "$candidate is read-only, so the installer did not remove the PATH entry."
     return 1
@@ -341,17 +391,20 @@ remove_path_from_profile() {
   if WEAVON_MARKER='# Added by weavon installer' \
     WEAVON_LINE1="$export_line" \
     WEAVON_LINE2="$fish_line" \
+    WEAVON_LINE3="$export_line_0_3_1" \
+    WEAVON_LINE4="$fish_line_0_3_1" \
     awk '
       BEGIN {
         marker = ENVIRON["WEAVON_MARKER"]
-        line1 = ENVIRON["WEAVON_LINE1"]
-        line2 = ENVIRON["WEAVON_LINE2"]
+        for (i = 1; i <= 4; i++) {
+          path_lines[ENVIRON["WEAVON_LINE" i]] = 1
+        }
         pending = 0
         removed = 0
       }
       {
         if (pending) {
-          if ($0 == line1 || $0 == line2) {
+          if ($0 in path_lines) {
             pending = 0
             removed = 1
             next
