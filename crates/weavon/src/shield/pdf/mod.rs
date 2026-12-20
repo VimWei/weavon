@@ -18,14 +18,17 @@ use std::rc::Rc;
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
 use lex::{
-    Comment, Dict, Lexer, Object, binary_comment_offset, get, is_version, object_header,
-    text_string,
+    Comment, Dict, Lexer, MAX_UNCLOSED, Object, binary_comment_offset, get, is_version,
+    object_header, text_string,
 };
 
 use super::cache::Cache;
-use super::markup;
+use super::markup::{self, Words};
 use super::rules::{self, Rule};
 use super::{ShieldSeverity, Sink, Site, find};
+
+const ACTIVE_ACTIONS: Words =
+    Words("JavaScript Launch GoToR GoToE SubmitForm ImportData RichMediaExecute SetOCGState");
 
 const ANNOTATION_HIDDEN: usize = 2;
 const ANNOTATION_NO_VIEW: usize = 32;
@@ -77,6 +80,25 @@ impl CommentLines {
         if offset > self.at {
             self.at = offset;
             self.comment = false;
+        }
+    }
+}
+
+#[inline(never)]
+fn push_dictionaries<'o>(
+    found: &mut Vec<(u32, &'o Object, &'o Dict)>,
+    number: u32,
+    object: &'o Object,
+) {
+    let mut stack = vec![object];
+    while let Some(object) = stack.pop() {
+        match object {
+            Object::Dict(dict) | Object::Stream(dict, _, _) => {
+                stack.extend(dict.iter().map(|(_, value)| value));
+                found.push((number, object, dict));
+            }
+            Object::Array(items) => stack.extend(items),
+            _ => {}
         }
     }
 }
@@ -228,9 +250,14 @@ impl<'a> Document<'a> {
             }
             let mut lexer = document.room.lexer(bytes, at, document.max_depth);
             let object = lexer.object().unwrap_or(Object::Null);
-            let end = find_from(bytes, lexer.at, b"endobj")
-                .filter(|&end| end <= lexer.at + 64)
-                .map_or(lexer.at, |end| end + 6);
+            let mut end = lexer.at;
+            while bytes.get(end).copied().is_some_and(lex::is_white) {
+                end += 1;
+            }
+            let end = match bytes.get(end..end + 6) {
+                Some(b"endobj") => end + 6,
+                _ => lexer.at,
+            };
             document.room.settle(&lexer);
             document.comments.append(&mut lexer.comments);
             document.ranges.push((start, end));
@@ -431,6 +458,18 @@ impl<'a> Document<'a> {
                 }
             }
             self.room.too_deep |= header.too_deep;
+            let mut lexer = self.room.lexer(&data, 0, self.max_depth);
+            lexer.unclosed_left = Some(MAX_UNCLOSED);
+            lexer.skip_to_end();
+            self.room.settle(&lexer);
+            let comments: Vec<_> = lexer.comments.iter().map(|&(_, text)| text).collect();
+            let comments = comments.join(&b'\n');
+            check(
+                sink,
+                rules::PDF_COMMENT,
+                &site,
+                &String::from_utf8_lossy(&comments),
+            );
             if repeated {
                 sink.note(&site, Message::ObjectStreamOffset);
             }
@@ -561,22 +600,11 @@ impl<'a> Document<'a> {
     #[inline(never)]
     fn dictionaries(&self) -> Vec<(u32, &Object, &Dict)> {
         let mut found = Vec::new();
-        let mut stack = Vec::new();
         for &index in self.order.iter().map(|(_, index)| index).chain(&self.older) {
             let Revision {
                 number, ref object, ..
             } = *self.revisions.at(index);
-            stack.push(object);
-            while let Some(object) = stack.pop() {
-                match object {
-                    Object::Dict(dict) | Object::Stream(dict, _, _) => {
-                        stack.extend(dict.iter().map(|(_, value)| value));
-                        found.push((number, object, dict));
-                    }
-                    Object::Array(items) => stack.extend(items),
-                    _ => {}
-                }
-            }
+            push_dictionaries(&mut found, number, object);
         }
         found
     }
@@ -592,12 +620,7 @@ impl<'a> Document<'a> {
         let script = self.value(dict, "JS");
         let kind = match script {
             Some(_) => Some("JavaScript"),
-            None => action.filter(|name| {
-                matches!(
-                    *name,
-                    "JavaScript" | "Launch" | "GoToR" | "SubmitForm" | "ImportData"
-                )
-            }),
+            None => action.filter(|name| ACTIVE_ACTIONS.contains(name)),
         };
         if let Some(name) = kind {
             let snippet = match script {
@@ -606,7 +629,12 @@ impl<'a> Document<'a> {
             };
             sink.push(
                 rules::PDF_ACTIVE,
-                ShieldSeverity::High,
+                // A normal document has this action to show or hide a layer.
+                if name == "SetOCGState" {
+                    ShieldSeverity::Low
+                } else {
+                    ShieldSeverity::High
+                },
                 site,
                 &snippet,
                 weavon_ast::join_text!(
@@ -738,7 +766,7 @@ impl<'a> Document<'a> {
     fn file_comments(&self, sink: &mut Sink<'_>) {
         let binary_line = binary_comment_offset(self.bytes);
         let site = Site::part("comments");
-        let mut read = |comments: &[Comment<'_>]| {
+        let read = |sink: &mut Sink<'_>, comments: &[Comment<'_>]| {
             for &(offset, comment) in comments {
                 let text = String::from_utf8_lossy(comment);
                 let marker = is_version(text.trim_end())
@@ -752,7 +780,7 @@ impl<'a> Document<'a> {
                 }
             }
         };
-        read(&self.comments);
+        read(sink, &self.comments);
         let mut full = false;
         let mut start = 0;
         for &(end, next) in self
@@ -760,18 +788,19 @@ impl<'a> Document<'a> {
             .iter()
             .chain(&[(self.bytes.len(), self.bytes.len())])
         {
-            let mut lexer = Lexer::new(
-                self.bytes.get(..end).unwrap_or(self.bytes),
-                start,
-                self.max_depth,
-            );
-            while lexer.at < end {
-                lexer.skip_white();
-                if lexer.token().is_none() {
-                    break;
+            let bytes = self.bytes.get(..end).unwrap_or(self.bytes);
+            let mut lexer = Lexer::new(bytes, start, self.max_depth);
+            lexer.unclosed_left = Some(MAX_UNCLOSED);
+            while let Some(token) = lexer.token() {
+                if let lex::Token::Object(object) = token {
+                    let mut found = Vec::new();
+                    push_dictionaries(&mut found, 0, &object);
+                    for (_, _, dict) in found {
+                        self.dictionary(sink, &Site::default(), dict);
+                    }
                 }
             }
-            read(&lexer.comments);
+            read(sink, &lexer.comments);
             full |= lexer.full;
             start = next;
         }

@@ -28,6 +28,9 @@ const MAX_EXCESS_TEXT: usize = 16 << 20;
 
 const FREE_ENTRY_TEXT: usize = 4;
 
+/// The fewest codes without text that give a note.
+const MIN_UNMAPPED: usize = 8;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Font {
     pub(super) wide: bool,
@@ -61,6 +64,9 @@ impl Font {
         for code in self.codes(bytes) {
             match self.map.get(&code) {
                 Some(text) => {
+                    if entries.unmapped_score < MIN_UNMAPPED && !text.trim().is_empty() {
+                        entries.unmapped_score /= 2;
+                    }
                     let excess = entries.excess_text + text.len().saturating_sub(FREE_ENTRY_TEXT);
                     if excess > MAX_EXCESS_TEXT {
                         entries.full = true;
@@ -70,7 +76,9 @@ impl Font {
                     }
                 }
                 None if self.wide && self.unicode_codes => out.extend(char::from_u32(code)),
-                None if self.wide => {}
+                None if self.wide => {
+                    entries.unmapped(code);
+                }
                 None => out.push(crate::shield::windows_1252(u8::try_from(code).unwrap_or(0))),
             }
             let Some(total) = advance else { continue };
@@ -97,13 +105,35 @@ pub(super) struct Entries {
     excess_text: usize,
     full: bool,
     capped: bool,
+    /// Rises with each code without text. A code with text halves a value below
+    /// [`MIN_UNMAPPED`], so a symbol here and there does not add up.
+    unmapped_score: usize,
+    /// The last three codes without text, the newest first and without repeats.
+    last_unmapped: [Option<u32>; 3],
+    unread: bool,
 }
 
 impl Entries {
+    /// One code or two codes in turn, many times, are a leader line and not a
+    /// text.
+    fn unmapped(&mut self, code: u32) {
+        let code = Some(code);
+        let [first, second, third] = self.last_unmapped;
+        if code == first {
+            return;
+        }
+        self.unmapped_score += usize::from(code != second || first != third);
+        self.last_unmapped = [code, first, second];
+    }
+
     pub(super) fn report(&mut self, sink: &mut Sink<'_>, site: &Site) {
         if self.full && !self.capped {
             self.capped = true;
             sink.note(site, super::Message::FontLimit);
+        }
+        if self.unmapped_score >= MIN_UNMAPPED && !self.unread {
+            self.unread = true;
+            sink.note(site, super::Message::UnmappedText);
         }
     }
 }
