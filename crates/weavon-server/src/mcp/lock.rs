@@ -10,10 +10,12 @@ use super::tools::ToolError;
 
 const LOCK_FILE: &str = ".wv.lock";
 const FIRST_PAUSE: Duration = Duration::from_millis(1);
-const LONGEST_PAUSE: Duration = Duration::from_millis(16);
-const RETRIES: u32 = 32;
+const LONGEST_PAUSE: Duration =
+    Duration::from_millis(if BUSY_FILES_ARE_SIMULATED { 1 } else { 16 });
+pub(super) const RETRIES: u32 = 32;
 const ERROR_SHARING_VIOLATION: i32 = 32;
-pub(super) const FILES_CAN_BE_BUSY: bool = cfg!(any(windows, test));
+const BUSY_FILES_ARE_SIMULATED: bool = cfg!(all(test, not(windows)));
+const FILES_CAN_BE_BUSY: bool = cfg!(windows) || BUSY_FILES_ARE_SIMULATED;
 
 pub(super) struct Busy(bool);
 
@@ -21,11 +23,20 @@ impl Busy {
     pub(super) fn note(&mut self, error: &io::Error) {
         const ERROR_LOCK_VIOLATION: i32 = 33;
         self.0 = FILES_CAN_BE_BUSY
-            && (error.kind() == io::ErrorKind::PermissionDenied
-                || matches!(
-                    error.raw_os_error(),
-                    Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
-                ));
+            && error.raw_os_error().is_some_and(|code| {
+                error.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(code, ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+            });
+    }
+
+    pub(super) fn note_host(&mut self, error: &io::Error, path: &str, cx: &mut Context) {
+        self.note(error);
+        if FILES_CAN_BE_BUSY
+            && error.kind() == io::ErrorKind::PermissionDenied
+            && error.raw_os_error().is_none()
+        {
+            self.0 = cx.host().path_kind(path, true).is_ok();
+        }
     }
 }
 
@@ -34,22 +45,29 @@ impl Busy {
 /// retries has a limit.
 pub(super) fn retry<T>(
     cx: &mut Context,
+    attempt: impl FnMut(&mut Context, &mut Busy) -> Result<T, ToolError>,
+) -> Result<T, ToolError> {
+    retry_within(&mut { RETRIES }, cx, attempt)
+}
+
+pub(super) fn retry_within<T>(
+    retries_left: &mut u32,
+    cx: &mut Context,
     mut attempt: impl FnMut(&mut Context, &mut Busy) -> Result<T, ToolError>,
 ) -> Result<T, ToolError> {
     if !FILES_CAN_BE_BUSY {
         return attempt(cx, &mut Busy(false));
     }
     let mut pause = FIRST_PAUSE;
-    let mut retries = 0;
     loop {
         let mut busy = Busy(false);
         let done = attempt(cx, &mut busy);
-        if done.is_ok() || !busy.0 || retries == RETRIES {
+        if done.is_ok() || !busy.0 || *retries_left == 0 {
             return done;
         }
         cx.check_deadline()?;
         back_off(&mut pause);
-        retries += 1;
+        *retries_left -= 1;
     }
 }
 
@@ -152,6 +170,17 @@ impl Drop for FolderLock {
 }
 
 #[cfg(test)]
+pub(super) fn access_denied() -> io::Error {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const EACCES: i32 = 13;
+    io::Error::from_raw_os_error(if cfg!(windows) {
+        ERROR_ACCESS_DENIED
+    } else {
+        EACCES
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use std::time::Instant;
 
@@ -178,22 +207,24 @@ mod tests {
 
     #[test]
     fn only_a_busy_file_gets_a_limited_number_of_retries() {
-        let attempts = |kind: io::ErrorKind, cx: &mut Context| {
+        let attempts = |error: io::Error, cx: &mut Context| {
             let mut attempts = 0;
             let refused = retry(cx, |_, busy| -> Result<(), ToolError> {
                 attempts += 1;
-                busy.note(&kind.into());
-                Err(write_error("a.md", kind))
+                busy.note(&error);
+                Err(write_error("a.md", error.kind()))
             });
             (attempts, format!("{:?}", refused.unwrap_err()))
         };
-        let (count, error) = attempts(io::ErrorKind::NotFound, &mut Context::pure());
+        let (count, error) = attempts(io::ErrorKind::NotFound.into(), &mut Context::pure());
         assert_eq!(count, 1);
         assert!(error.contains("E_IO"), "{error}");
-        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut Context::pure());
+        let (count, _) = attempts(io::ErrorKind::PermissionDenied.into(), &mut Context::pure());
+        assert_eq!(count, 1);
+        let (count, error) = attempts(access_denied(), &mut Context::pure());
         assert!(count > 1);
         assert!(error.contains("permission denied"), "{error}");
-        let (count, error) = attempts(io::ErrorKind::PermissionDenied, &mut late());
+        let (count, error) = attempts(access_denied(), &mut late());
         assert_eq!(count, 1);
         assert!(error.contains("E_TIMEOUT"), "{error}");
     }

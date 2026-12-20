@@ -11,6 +11,7 @@ use weavon_core::shared::stringify_blocks;
 use weavon_core::{FormatId, PathKind};
 
 use super::handlers::{input_format, io_error};
+use super::lock::{RETRIES, retry_within};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer};
 use crate::rpc::quote as q;
@@ -24,7 +25,7 @@ pub(super) fn comma_member(key: &str, value: Option<&str>) -> String {
     value.map_or_else(String::new, |value| format!(r#","{key}":{}"#, q(value)))
 }
 
-fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
+pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
     input_format(a, bytes, Some(path))
         .is_ok_and(|format| FormatId::from_name(&format) == Some(FormatId::Docx))
 }
@@ -138,6 +139,7 @@ impl McpServer {
         let mut matches = Vec::new();
         let mut truncated = false;
         let mut revision = String::new();
+        let mut retries_left = RETRIES;
         'files: while let Some(file) = pending.pop() {
             cx.check_deadline()?;
             if !single {
@@ -161,7 +163,10 @@ impl McpServer {
                     _ => continue,
                 }
             }
-            let bytes = match self.read_file(&file, cx) {
+            let read = retry_within(&mut retries_left, cx, |cx, busy| {
+                self.try_read_file(&file, cx, busy)
+            });
+            let bytes = match read {
                 Ok(bytes) => bytes,
                 Err(error) if single => return Err(error),
                 Err(_) => continue,
@@ -343,10 +348,18 @@ pub(super) fn parse_bytes(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use serde_json::{Value, json};
+    use weavon_ast::Text;
     use weavon_core::revision::Sha256Digest;
+    use weavon_core::{CapabilityPolicy, Host, PolicyHost};
 
     use super::*;
+    use crate::mcp::lock::access_denied;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
     fn server(root: &std::path::Path) -> McpServer {
@@ -375,6 +388,136 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[derive(Default)]
+    struct BusyHost {
+        busy: u32,
+        unresolved: u32,
+        names: Vec<Text>,
+        reads: HashMap<String, u32>,
+        total: Arc<AtomicU32>,
+    }
+
+    impl Host for BusyHost {
+        fn read_file_limited(&mut self, path: &str, _: usize) -> io::Result<Vec<u8>> {
+            self.total.fetch_add(1, Ordering::Relaxed);
+            let reads = self.reads.entry(path.to_owned()).or_default();
+            *reads += 1;
+            if *reads <= self.busy || path.contains("locked") {
+                return Err(access_denied());
+            }
+            Ok(b"Terms\n".to_vec())
+        }
+
+        fn path_kind(&mut self, path: &str, _: bool) -> io::Result<PathKind> {
+            Ok(if path.ends_with(".md") {
+                PathKind::File
+            } else {
+                PathKind::Directory
+            })
+        }
+
+        fn list_directory(&mut self, _: &str) -> io::Result<Vec<Text>> {
+            Ok(self.names.clone())
+        }
+
+        fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
+            if self.unresolved == 0 || !path.ends_with(".md") {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            self.unresolved -= 1;
+            Err(access_denied())
+        }
+    }
+
+    fn call_with_busy_files(
+        tool: &str,
+        args: &str,
+        host: BusyHost,
+    ) -> (Result<String, String>, u32) {
+        let total = host.total.clone();
+        let root = temp_root("busy-files");
+        let server = server(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let policy = CapabilityPolicy::deny_all().allow_read_root(server.root.as_deref().unwrap());
+        let mut cx = Context::new(Box::new(PolicyHost::new(host, policy)));
+        let tape = crate::rpc::parse(args.as_bytes()).unwrap();
+        let args = Args(Some(tape.root()));
+        let out = match tool {
+            "find" => server.find(args, &mut cx),
+            "inspect" => server.inspect(args, &mut cx),
+            "read" => server.read_part(args, &mut cx),
+            "check" => server.check(args, &mut cx),
+            _ => unreachable!("{tool}"),
+        };
+        let out = match out {
+            Ok(Out::Members(members)) => Ok(members),
+            Ok(_) => unreachable!("{tool}"),
+            Err(error) => Err(format!("{error:?}")),
+        };
+        (out, total.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn each_tool_that_reads_a_file_waits_for_a_busy_file() {
+        for (tool, expected) in [
+            ("find", r#""address":"a.md#b1""#),
+            ("inspect", r#""address":"a.md#b1""#),
+            ("read", r#""text":"Terms"#),
+            ("check", r#""findings":[]"#),
+        ] {
+            let args = if tool == "find" {
+                r#"{"path":"a.md","query":"terms"}"#
+            } else {
+                r#"{"path":"a.md"}"#
+            };
+            let host = BusyHost {
+                busy: 2,
+                ..BusyHost::default()
+            };
+            let (out, reads) = call_with_busy_files(tool, args, host);
+            let out = out.unwrap();
+            assert!(out.contains(expected), "{tool}: {out}");
+            assert_eq!(reads, 3, "{tool}");
+        }
+        let locked = r#"{"path":"locked.md"}"#;
+        let (refused, _) = call_with_busy_files("read", locked, BusyHost::default());
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("permission denied"), "{refused}");
+        let outside = r#"{"path":"../locked.md"}"#;
+        let (refused, reads) = call_with_busy_files("read", outside, BusyHost::default());
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("outside the workspace root"), "{refused}");
+        assert_eq!(reads, 0);
+    }
+
+    #[test]
+    fn a_read_waits_for_a_file_that_is_busy_while_the_host_resolves_its_path() {
+        let host = BusyHost {
+            unresolved: 1,
+            ..BusyHost::default()
+        };
+        let (out, reads) = call_with_busy_files("read", r#"{"path":"a.md"}"#, host);
+        let out = out.unwrap();
+        assert!(out.contains(r#""text":"Terms"#), "{out}");
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn find_in_a_folder_shares_the_retries_between_the_files() {
+        let names = (0..100)
+            .map(|number| format!("locked-{number:02}.md").into())
+            .chain(["terms.md".into()])
+            .collect();
+        let host = BusyHost {
+            names,
+            ..BusyHost::default()
+        };
+        let (found, reads) = call_with_busy_files("find", r#"{"path":".","query":"terms"}"#, host);
+        let found = found.unwrap();
+        assert!(found.contains(r#""address":"terms.md#b1""#), "{found}");
+        assert_eq!(reads, 101 + RETRIES);
     }
 
     #[test]

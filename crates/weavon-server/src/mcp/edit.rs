@@ -9,12 +9,25 @@ use weavon::Context;
 use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
-use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, parse_bytes};
+use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::{io_error, leaves_root, outside_root};
-use super::lock::{Busy, FILES_CAN_BE_BUSY, FolderLock, retry};
+use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, too_large};
 use crate::rpc::quote as q;
+
+#[cfg(feature = "office-edit")]
+mod docx;
+
+#[cfg(feature = "office-edit")]
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files and DOCX files only";
+#[cfg(not(feature = "office-edit"))]
+const NOT_EDITABLE: &str = "edit changes UTF-8 text files only";
+
+struct Edited {
+    bytes: Vec<u8>,
+    changes_json: String,
+}
 
 enum Destination {
     NewFile(String),
@@ -65,107 +78,28 @@ impl McpServer {
                 Destination::NewFile(output.map_or_else(|| edited_name(path), str::to_owned))
             }
         };
-        let bytes = retry(cx, |cx, busy| self.read_current(path, cx, busy))?;
+        let bytes = self.read_file(path, cx)?;
         let current = Sha256Digest::of(&bytes);
         if let Some(expected) = expected
             && expected != current
         {
             return Err(stale(path, &expected, &current));
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| ToolError::option("edit changes UTF-8 text files only"))?;
         let target = self.target(path, &destination, cx)?;
-        let replace_all = a.flag("replace_all");
-        let parsed = parse_bytes(Some(path), &bytes, a, cx);
-        let (parsed, range) = if let Some(address) = a.str("address") {
-            if expected.is_none() {
-                return Err(ToolError::option("`address` needs `expect_sha256`"));
-            }
-            let analysis = a.need("analysis_id")?;
-            let doc = parsed?;
-            if doc.revision().analysis.segmentation_version != analysis {
-                return Err(ToolError::new(
-                    "E_ADDRESS_STALE",
-                    "The block analysis changed. Read the file again.",
-                )
-                .untrusted());
-            }
-            let index = doc.resolve_block(address)?;
-            let range = doc
-                .block_range(index)
-                .ok_or_else(|| ToolError::option("This block has no source range."))?;
-            (Some(doc), raw_range(text, range))
-        } else {
-            if a.str("analysis_id").is_some() {
-                return Err(ToolError::option("`analysis_id` needs `address`"));
-            }
-            (parsed.ok(), 0..text.len())
-        };
-        let scope = a.str("address").unwrap_or(path);
-        let selection = text
-            .get(range.clone())
-            .ok_or_else(|| ToolError::option("The source range is invalid."))?;
-        let replaced = match selection.matches(old).count() {
-            0 => {
-                return Err(ToolError::new(
-                    "E_NO_MATCH",
-                    weavon_data::concat2(scope, " does not hold `old`"),
-                ));
-            }
-            count if count > 1 && !replace_all => return Err(ambiguous(scope, count)),
-            count => count,
-        };
-        let (max_input, max_output) = (cx.limits.max_input_size, cx.limits.max_output_size);
-        let limit = |what| ToolError::limit(too_large(what, max_output, max_input));
-        let fits = |size: usize| u64::try_from(size).is_ok_and(|size| size <= max_output);
-        let size = new
-            .len()
-            .checked_mul(replaced)
-            .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
-            .filter(|&size| fits(size))
-            .ok_or_else(|| limit("edited file"))?;
-        let mut edited = String::with_capacity(size);
-        let mut changes = String::new();
-        let mut cursor = DecodeCursor::new(text);
-        let mut copied = 0;
-        for (number, (offset, _)) in selection.match_indices(old).enumerate() {
-            let offset = offset + range.start;
-            if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                cx.check_deadline()?;
-            }
-            edited.push_str(text.at(copied..offset));
-            edited.push_str(new);
-            copied = offset + old.len();
-            let Place {
-                line,
-                decoded_offset,
-            } = cursor.advance(offset);
-            let address = parsed.as_ref().and_then(|p| {
-                p.block_at(decoded_offset)
-                    .and_then(|index| p.address(index))
-            });
-            if number > 0 {
-                changes.push(',');
-            }
-            changes.push_str(&format!(
-                r#"{{"line":{line}{}}}"#,
-                comma_member("address", address.as_deref())
-            ));
-            if !fits(changes.len()) {
-                return Err(limit("list of changes"));
-            }
-        }
-        edited.push_str(text.at(copied..));
-        let result = Sha256Digest::of(edited.as_bytes());
+        let Edited {
+            bytes: edited,
+            changes_json,
+        } = replace(path, &bytes, old, new, a, cx)?;
+        let result = Sha256Digest::of(&edited);
         if !dry_run {
-            self.publish(path, &destination, &target, edited.as_bytes(), cx)?;
+            self.publish(path, &destination, &target, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
         Ok(Out::Members(format!(
-            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes}]"#,
+            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes_json}]"#,
             q(output),
             matches!(destination, Destination::Source { .. }),
         )))
@@ -222,7 +156,7 @@ impl McpServer {
                     )));
                 }
                 (_, Err(error)) => {
-                    busy.note(&error);
+                    busy.note_host(&error, &target.to_string_lossy(), cx);
                     return Err(write_error(shown, error.kind()));
                 }
             }
@@ -293,7 +227,7 @@ impl McpServer {
         let folder = target.path.parent().unwrap_or(Path::new("."));
         let _lock = FolderLock::take(folder, shown, cx)?;
         retry(cx, |cx, busy| {
-            let current = Sha256Digest::of(&self.read_current(path, cx, busy)?);
+            let current = Sha256Digest::of(&self.try_read_file(path, cx, busy)?);
             if current != *expected {
                 return Err(stale(path, expected, &current));
             }
@@ -303,26 +237,105 @@ impl McpServer {
             })
         })
     }
+}
 
-    fn read_current(
-        &self,
-        path: &str,
-        cx: &mut Context,
-        busy: &mut Busy,
-    ) -> Result<Vec<u8>, ToolError> {
-        if !FILES_CAN_BE_BUSY {
-            return self.read_file(path, cx);
-        }
-        let full = self.full_path(path)?;
-        let limit = cx.limits.max_input_size;
-        let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
-        cx.host()
-            .read_file_limited(&full, max_input)
-            .map_err(|error| {
-                busy.note(&error);
-                io_error(path, error.kind(), limit)
-            })
+fn replace(
+    path: &str,
+    bytes: &[u8],
+    old: &str,
+    new: &str,
+    a: Args<'_>,
+    cx: &mut Context,
+) -> Result<Edited, ToolError> {
+    if is_docx(a, bytes, path) {
+        #[cfg(feature = "office-edit")]
+        return docx::replace(path, bytes, old, new, a, cx);
+        #[cfg(not(feature = "office-edit"))]
+        return Err(ToolError::option(
+            "a DOCX edit needs a build with the office-edit feature",
+        ));
     }
+    let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
+    let parsed = parse_bytes(Some(path), bytes, a, cx);
+    let (parsed, range) = if let Some(address) = a.str("address") {
+        if a.str("expect_sha256").is_none() {
+            return Err(ToolError::option("`address` needs `expect_sha256`"));
+        }
+        let analysis = a.need("analysis_id")?;
+        let doc = parsed?;
+        if doc.revision().analysis.segmentation_version != analysis {
+            return Err(ToolError::new(
+                "E_ADDRESS_STALE",
+                "The block analysis changed. Read the file again.",
+            )
+            .untrusted());
+        }
+        let index = doc.resolve_block(address)?;
+        let range = doc
+            .block_range(index)
+            .ok_or_else(|| ToolError::option("This block has no source range."))?;
+        (Some(doc), raw_range(text, range))
+    } else {
+        if a.str("analysis_id").is_some() {
+            return Err(ToolError::option("`analysis_id` needs `address`"));
+        }
+        (parsed.ok(), 0..text.len())
+    };
+    let scope = a.str("address").unwrap_or(path);
+    let selection = text
+        .get(range.clone())
+        .ok_or_else(|| ToolError::option("The source range is invalid."))?;
+    let replaced = match selection.matches(old).count() {
+        0 => return Err(no_match(scope)),
+        count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
+        count => count,
+    };
+    let size = new
+        .len()
+        .checked_mul(replaced)
+        .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
+        .filter(|&size| fits(size, cx))
+        .ok_or_else(|| over_limit("edited file", cx))?;
+    let mut edited = String::with_capacity(size);
+    let mut changes = String::new();
+    let mut cursor = DecodeCursor::new(text);
+    let mut copied = 0;
+    for (number, (offset, _)) in selection.match_indices(old).enumerate() {
+        let offset = offset + range.start;
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        edited.push_str(text.at(copied..offset));
+        edited.push_str(new);
+        copied = offset + old.len();
+        let Place {
+            line,
+            decoded_offset,
+        } = cursor.advance(offset);
+        let address = parsed.as_ref().and_then(|p| {
+            p.block_at(decoded_offset)
+                .and_then(|index| p.address(index))
+        });
+        if number > 0 {
+            changes.push(',');
+        }
+        changes.push_str(&format!(
+            r#"{{"line":{line}{}}}"#,
+            comma_member("address", address.as_deref())
+        ));
+        if !fits(changes.len(), cx) {
+            return Err(over_limit("list of changes", cx));
+        }
+    }
+    edited.push_str(text.at(copied..));
+    Ok(Edited {
+        bytes: edited.into_bytes(),
+        changes_json: changes,
+    })
+}
+
+fn fits(size: usize, cx: &Context) -> bool {
+    u64::try_from(size).is_ok_and(|size| size <= cx.limits.max_output_size)
 }
 
 /// Makes the new file `target` a hard link to `temporary`, then removes
@@ -503,6 +516,25 @@ fn edited_name(path: &str) -> String {
 
 #[cold]
 #[inline(never)]
+fn over_limit(what: &str, cx: &Context) -> ToolError {
+    ToolError::limit(too_large(
+        what,
+        cx.limits.max_output_size,
+        cx.limits.max_input_size,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+fn no_match(scope: &str) -> ToolError {
+    ToolError::new(
+        "E_NO_MATCH",
+        weavon_data::concat2(scope, " does not hold `old`"),
+    )
+}
+
+#[cold]
+#[inline(never)]
 fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
@@ -555,9 +587,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::mcp::lock::access_denied;
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
-    fn writer(root: &std::path::Path) -> McpServer {
+    pub(super) fn writer(root: &std::path::Path) -> McpServer {
         McpServer::new(McpConfig {
             root: Some(root.to_path_buf()),
             allow_write: true,
@@ -566,11 +599,11 @@ mod tests {
         .unwrap()
     }
 
-    fn sha256(bytes: &[u8]) -> String {
+    pub(super) fn sha256(bytes: &[u8]) -> String {
         Sha256Digest::of(bytes).to_string()
     }
 
-    fn names(root: &std::path::Path) -> Vec<String> {
+    pub(super) fn names(root: &std::path::Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -579,7 +612,7 @@ mod tests {
         names
     }
 
-    fn refusal(root: &Value) -> (&str, &str) {
+    pub(super) fn refusal(root: &Value) -> (&str, &str) {
         let diagnostic = &root["diagnostics"][0];
         (
             diagnostic["code"].as_str().unwrap(),
@@ -588,6 +621,38 @@ mod tests {
     }
 
     const TEXT: &str = "# Terms\n\nPay in 30 days.\n";
+
+    #[test]
+    fn an_edit_of_a_file_that_is_not_editable_names_what_edit_changes() {
+        let root = temp_root("edit-binary");
+        let server = writer(&root);
+        for name in ["a.docx", "a.png"] {
+            std::fs::write(root.join(name), b"\x89 30").unwrap();
+        }
+        std::fs::write(root.join("text.DOCX"), "Pay in 30 days.").unwrap();
+        let refused = |path: &str| {
+            let args = json!({"path": path, "old": "30", "new": "60"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{refused}");
+            let (code, message) = refusal(&refused);
+            (code.to_owned(), message.to_owned())
+        };
+        let (code, message) = refused("a.png");
+        assert_eq!(code, "E_OPTION");
+        assert!(message.contains("UTF-8 text files"), "{message}");
+        assert!(!message.contains("office-edit"), "{message}");
+        for docx in ["a.docx", "text.DOCX"] {
+            let (code, message) = refused(docx);
+            if cfg!(feature = "office-edit") {
+                assert_eq!(code, "E_PARSE", "{message}");
+            } else {
+                assert_eq!(code, "E_OPTION");
+                assert!(message.contains("office-edit"), "{message}");
+            }
+        }
+        assert_eq!(names(&root), ["a.docx", "a.png", "text.DOCX"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn an_edit_writes_a_checked_copy_and_does_not_replace_a_file() {
@@ -847,15 +912,15 @@ mod tests {
         let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
         let busy_once: Rename = |from, to| {
             if std::fs::remove_file(to.with_file_name("busy")).is_ok() {
-                return Err(io::ErrorKind::PermissionDenied.into());
+                return Err(access_denied());
             }
             std::fs::rename(from, to)
         };
         let changed_while_busy: Rename = |_, to| {
             std::fs::write(to, "changed")?;
-            Err(io::ErrorKind::PermissionDenied.into())
+            Err(access_denied())
         };
-        let always_busy: Rename = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+        let always_busy: Rename = |_, _| Err(access_denied());
         for (rename, refusal, text) in [
             (busy_once, None, "new"),
             (changed_while_busy, Some("E_ADDRESS_STALE"), "changed"),
