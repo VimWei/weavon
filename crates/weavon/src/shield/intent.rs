@@ -1,6 +1,7 @@
 use crate::shield::tables::Message;
 use weavon_ast::slicing::EditExt as _;
 
+mod address;
 mod kind;
 
 use std::ops::Range;
@@ -11,6 +12,7 @@ use super::rules::{self, Rule};
 use super::tables::{self, Pattern};
 use super::{ShieldSeverity, Sink, Site, unicode};
 
+use address::{address_directive, query_directive, starts_as_address};
 pub(crate) use kind::Kind;
 
 const CUE_WINDOW: usize = 200;
@@ -200,7 +202,7 @@ fn encoded_directive(
     {
         return Some(("percent-encoding", directive));
     }
-    if let Some(directive) = query_directive(text) {
+    if let Some(directive) = query_directive(text).or_else(|| address_directive(text)) {
         return Some(("percent-encoding", directive));
     }
     let text = decoded.as_deref().unwrap_or(text);
@@ -357,34 +359,6 @@ fn percent_decoded(text: &str) -> Option<String> {
     }
     let out = out.replace(char::REPLACEMENT_CHARACTER, "");
     (out != text).then_some(out)
-}
-
-fn starts_as_address(word: &str) -> bool {
-    let unescaped = |part: &str, mark| part.split('%').next().is_some_and(|s| s.contains(mark));
-    unescaped(word, "://")
-        || word.split_once('?').is_some_and(|(path, query)| {
-            path.starts_with('/') || (!path.contains('%') && unescaped(query, "="))
-        })
-}
-
-/// Reads each `name=value` with an escape. A link to a search for the words of an
-/// attack is usual, so an override without an action does not count.
-fn query_directive(text: &str) -> Option<Directive> {
-    for field in text.split(|c: char| matches!(c, '?' | '&' | '#') || c.is_whitespace()) {
-        if let Some((_, value)) = field.split_once('=')
-            && value.contains(['%', '+'])
-        {
-            let value = weavon_core::shared::percent_decode(&value.replace('+', " "));
-            let directive = visible_directive(multilingual(), &value);
-            if directive
-                .as_ref()
-                .is_some_and(|found| found.kind != Kind::Override)
-            {
-                return directive;
-            }
-        }
-    }
-    None
 }
 
 /// Returns the value of a digit that holds `bits` bits: a hexadecimal, a

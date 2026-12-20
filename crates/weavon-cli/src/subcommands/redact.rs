@@ -17,31 +17,34 @@ use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
+use weavon::cache::{BatchCache, CachedHost};
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
     image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,
 };
 use weavon::{
-    CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId, FormatSpec, MediaItem,
-    NetworkPolicy, ReaderOptions, Result, Writer, WriterOptions, formats,
+    CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
+    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, Result, ScopedNativeHost, Writer,
+    WriterOptions, formats,
 };
 use weavon_archive::media::{
     base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
-    mime_from_extension,
+    image_size_and_mime, mime_from_extension,
 };
 use weavon_archive::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load_bytes, note, note_diagnostics, read_bytes, refuse_output_over_input,
-    write_output,
+    LoadOptions, load_bytes, note, note_diagnostics, note_diagnostics_from, read_bytes,
+    refuse_output_over_input, write_output,
 };
 pub use docx::deep_scrub_docx;
 use docx::{
     DC_NS, OmittedKind, OmittedParts, WML_FORBIDDEN_COMMENTS, WML_FORBIDDEN_REVISIONS,
-    decode_xml_bytes, harvest_input_sensitive_artifacts, is_app_metadata, is_core_metadata,
-    is_ns_element, is_wml_element, open_package, part_names, read_part,
+    decode_xml_bytes, harvest_input_sensitive_artifacts, has_jpeg_png_or_gif_signature,
+    is_app_metadata, is_core_metadata, is_ns_element, is_wml_element, open_package, part_names,
+    read_part,
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
@@ -189,7 +192,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let spec = FormatSpec::parse(format);
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
+    let mut reads = CapabilityPolicy::deny_all();
+    if let Some(folder) = input_folder(&input) {
+        reads = reads.allow_read_root(folder.to_string_lossy());
+    }
+    let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
+    context.replace_host(Box::new(host));
+    let noted = context.diagnostics().len();
     let bytes = redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?;
+    if !json_on_stderr {
+        note_diagnostics_from(&context, noted);
+    }
     let output_file = output.as_deref().filter(|path| *path != "-");
     let verification = if verify {
         let mut staged = match output_file {
@@ -458,13 +471,18 @@ fn write_metadata(
     Ok(())
 }
 
-fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
-    let base = Path::new(input)
-        .parent()
+fn input_folder(input: &str) -> Option<&Path> {
+    if input == "-" {
+        return None;
+    }
+    let folder = Path::new(input).parent();
+    folder
         .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()
-        .ok();
+        .or(Some(Path::new(".")))
+}
+
+fn load_images(doc: &mut Pandoc, input: &str, context: &mut Context) {
+    let base = input_folder(input).and_then(|folder| folder.canonicalize().ok());
     let mut total: u64 = context
         .media
         .iter()
@@ -585,7 +603,11 @@ fn embed_images(doc: &mut Pandoc, context: &Context) {
 
 fn unchecked_images(media: &weavon::MediaBag) -> usize {
     let unchecked = |item: &weavon::MediaItem| {
-        item.mime_type != "image/svg+xml" && scrub_image_metadata(&item.contents).is_none()
+        if item.mime_type == "image/svg+xml" {
+            verify::has_unchecked_data_image(&item.contents)
+        } else {
+            scrub_image_metadata(&item.contents).is_none()
+        }
     };
     media.iter().filter(|(_, item)| unchecked(item)).count()
 }
