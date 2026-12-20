@@ -58,6 +58,9 @@ pub(super) enum Token<'a> {
     Keyword(&'a str),
 }
 
+/// The most collection items and comments that one lexer keeps.
+pub(super) const MAX_ITEMS: usize = 1 << 19;
+
 /// A comment and the offset of its first byte after `%`.
 pub(super) type Comment<'a> = (usize, &'a [u8]);
 
@@ -69,8 +72,11 @@ pub(super) struct Lexer<'a> {
     /// Tells if an array or a dictionary nests deeper than `max_depth`, so
     /// the lexer read it as `null`.
     pub(super) too_deep: bool,
+    /// The furthest offset that the lexer read to find the end of an object.
+    pub(super) reached: usize,
     /// The collection items and the comments that the lexer can still keep.
     pub(super) items_left: usize,
+    pub(super) full: bool,
 }
 
 pub(super) fn is_white(byte: u8) -> bool {
@@ -85,6 +91,7 @@ pub(super) fn is_delimiter(byte: u8) -> bool {
 }
 
 impl<'a> Lexer<'a> {
+    #[inline(never)]
     pub(super) fn new(bytes: &'a [u8], at: usize, max_depth: usize) -> Self {
         Lexer {
             bytes,
@@ -92,14 +99,17 @@ impl<'a> Lexer<'a> {
             max_depth,
             comments: Vec::new(),
             too_deep: false,
-            items_left: usize::MAX,
+            reached: at,
+            items_left: MAX_ITEMS,
+            full: false,
         }
     }
 
     fn take_item(&mut self) -> bool {
-        let keep = self.items_left > 0;
-        self.items_left = self.items_left.saturating_sub(1);
-        keep
+        let left = self.items_left.checked_sub(1);
+        self.full |= left.is_none();
+        self.items_left = left.unwrap_or(0);
+        left.is_some()
     }
 
     fn peek(&self) -> Option<u8> {
@@ -312,9 +322,10 @@ impl<'a> Lexer<'a> {
             }
         }
         if !dictionary {
+            items.shrink_to_fit();
             return Object::Array(items);
         }
-        let mut dict = Dict::new();
+        let mut dict = Dict::with_capacity(items.len() / 2);
         let mut items = items.into_iter();
         while let Some(key) = items.next() {
             if let (Object::Name(key), Some(value)) = (key, items.next()) {
@@ -329,31 +340,45 @@ impl<'a> Lexer<'a> {
             return None;
         };
         let before = self.at;
-        match first {
-            Object::Dict(dict) => match self.token() {
-                Some(Token::Keyword("stream")) => Some(self.stream(dict)),
-                _ => {
-                    self.at = before;
-                    Some(Object::Dict(dict))
+        let object = match first {
+            Object::Dict(dict) => {
+                if self.next_word() == b"stream" {
+                    return Some(self.stream(dict));
                 }
-            },
-            Object::Number(number) => {
-                let reference = match (self.token(), self.token()) {
-                    (Some(Token::Object(Object::Number(_))), Some(Token::Keyword("R"))) => {
-                        whole(number).and_then(|number| u32::try_from(number).ok())
-                    }
-                    _ => None,
-                };
-                match reference {
-                    Some(number) => Some(Object::Ref(number)),
-                    None => {
-                        self.at = before;
-                        Some(Object::Number(number))
-                    }
-                }
+                Object::Dict(dict)
             }
-            other => Some(other),
+            Object::Number(number) => {
+                if self.next_number().is_some()
+                    && self.next_word() == b"R"
+                    && let Some(number) = whole(number).and_then(|n| u32::try_from(n).ok())
+                {
+                    return Some(Object::Ref(number));
+                }
+                Object::Number(number)
+            }
+            other => other,
+        };
+        self.reached = self.at;
+        self.at = before;
+        Some(object)
+    }
+
+    #[inline(never)]
+    pub(super) fn next_float(&mut self) -> Option<f64> {
+        match self.token()? {
+            Token::Object(Object::Number(value)) => Some(value),
+            _ => None,
         }
+    }
+
+    pub(super) fn next_word(&mut self) -> &'a [u8] {
+        self.skip_white();
+        self.word()
+    }
+
+    pub(super) fn next_number(&mut self) -> Option<usize> {
+        let word = std::str::from_utf8(self.next_word()).ok()?;
+        word.parse::<u32>().ok().map(|number| number as usize)
     }
 
     fn stream(&mut self, dict: Dict) -> Object {

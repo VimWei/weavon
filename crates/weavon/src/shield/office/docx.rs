@@ -56,10 +56,11 @@ fn run_look(properties: Option<&XmlElement>) -> Look {
                     .map(|half_points| half_points as f32 / 2.0 <= TINY_POINTS);
             },
             "color" => {
-                look.color =
-                    value.map(|value| parse_hex(value).map_or(Shade::Unknown, Shade::Known));
+                look.color = theme_color(element, "themeColor", "themeTint", "themeShade").or(
+                    value.map(|value| parse_hex(value).map_or(Shade::Unknown, Shade::Known)),
+                );
             },
-            "shd" => look.fill = element.attr_local("fill").and_then(parse_hex).or(look.fill),
+            "shd" => look.fill = fill(element).or(look.fill),
             "highlight" => look.fill = value.and_then(highlight).or(look.fill),
             _ => {}
         }
@@ -67,8 +68,31 @@ fn run_look(properties: Option<&XmlElement>) -> Look {
     look
 }
 
+/// Returns the color that the attribute `name` of `element` gives for the
+/// page or the text of the usual theme. A tint makes the black text lighter,
+/// and a shade makes the white page darker. The color of another name depends
+/// on the theme, so the value next to it gives the color.
+fn theme_color(element: &XmlElement, name: &str, tint: &str, shade: &str) -> Option<Shade> {
+    let level = |name| {
+        let level = u8::from_str_radix(element.attr_local(name)?, 16).ok()?;
+        Some(f32::from(level) / 255.0)
+    };
+    let gray = weavon_ast::match_name! { element.attr_local(name)?,
+        "background1" | "light1" => level(shade).unwrap_or(1.0),
+        "text1" | "dark1" => 1.0 - level(tint).unwrap_or(1.0),
+        _ => return None,
+    };
+    Some(Shade::Known(Rgb::new(gray, gray, gray)))
+}
+
+fn fill(shading: &XmlElement) -> Option<Rgb> {
+    theme_color(shading, "themeFill", "themeFillTint", "themeFillShade")
+        .and_then(Shade::known)
+        .or_else(|| parse_hex(shading.attr_local("fill")?))
+}
+
 fn shading(properties: Option<&XmlElement>) -> Option<Rgb> {
-    parse_hex(properties?.child_local("shd")?.attr_local("fill")?)
+    fill(properties?.child_local("shd")?)
 }
 
 fn styles(sink: &mut Sink<'_>, package: &mut Package<'_>, main: &str) -> Styles {

@@ -3,11 +3,14 @@
 use weavon::Result;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
+use crate::envelope::Facts;
+
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, is_stdin, load_bytes, native_context, note_diagnostics, read_bytes,
-    refuse_output_over_input, write_output,
+    LoadOptions, is_stdin, native_context, note_diagnostics, read_bytes, refuse_output_over_input,
+    write_output,
 };
+use super::extract::load_scanned;
 
 const KNOWN: &str = "from max-tokens overlap main-content clean base-url output envelope help";
 
@@ -66,20 +69,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let input = input.filter(|path| !is_stdin(Some(path)));
     refuse_output_over_input(input.as_deref().unwrap_or("-"), output.as_deref())?;
     let bytes = read_bytes(input.as_deref(), &mut context)?;
-    let envelope = envelope
-        .then(|| crate::envelope::meta([(bytes.as_slice(), input.as_deref().unwrap_or_default())]));
-    let loaded = load_bytes(
-        &bytes,
-        input.as_deref().unwrap_or_default(),
-        &load_options,
-        &mut context,
-    )?;
+    let name = input.as_deref().unwrap_or_default();
+    let mut facts = envelope.then(|| Facts::of_input(&bytes, name));
+    let (doc, _) = load_scanned(&bytes, name, &load_options, facts.as_mut(), &mut context)?;
     drop(bytes);
     note_diagnostics(&context);
-    let chunks = chunk_document(&loaded.doc, &chunk_options, &mut context)?;
+    let chunks = chunk_document(&doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
-    if let Some(meta) = envelope {
-        jsonl = crate::envelope::wrap(&jsonl, meta, input.as_deref())?;
+    if let Some(facts) = facts {
+        jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input.as_deref())?;
     }
     write_output(output.as_deref(), jsonl.as_bytes())?;
     Ok(0)
