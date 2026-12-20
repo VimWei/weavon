@@ -859,7 +859,7 @@ fn draw_classes(
     for (index, ((cls, &center), m)) in classes.iter().zip(centers).zip(metrics).enumerate() {
         budget.step()?;
         let style = styles.get(index).unwrap_or(&Style::EMPTY);
-        paint::draw_class_box(svg, cls, center, m, style, theme);
+        paint::draw_class_box(svg, cls, center, m, style, theme.neo_color(index), theme);
     }
     Ok(())
 }

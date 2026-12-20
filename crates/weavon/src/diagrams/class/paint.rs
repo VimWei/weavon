@@ -53,14 +53,19 @@ pub(super) fn draw_class_box(
     (cx, cy): (f64, f64),
     m: &ClassMetrics,
     style: &Style,
+    neo: Option<(&'static str, &'static str)>,
     theme: &Theme,
 ) {
     let left = cx - m.width / 2.0;
     let top = cy - m.height / 2.0;
-    let fill = style.get(Property::Fill).unwrap_or(theme.node_fill);
-    let background = style.get(Property::Fill).unwrap_or(theme.background);
+    let (outer_fill, header_fill, neo_stroke) = match neo {
+        Some((fill, stroke)) => (fill, fill, Some(stroke)),
+        None => (theme.background, theme.node_fill, None),
+    };
+    let fill = style.get(Property::Fill).unwrap_or(header_fill);
+    let background = style.get(Property::Fill).unwrap_or(outer_fill);
     let paint = Paint {
-        stroke: style.get(Property::Stroke),
+        stroke: style.get(Property::Stroke).or(neo_stroke),
         stroke_width: style.get(Property::StrokeWidth),
         dasharray: style.get(Property::Dasharray),
         opacity: style.get(Property::Opacity),
@@ -73,7 +78,10 @@ pub(super) fn draw_class_box(
             && style.get(Property::Dasharray).is_none()
             && style.get(Property::Opacity).is_none()
         {
-            svg.line((left, y), (left + m.width, y), false);
+            match neo_stroke {
+                Some(stroke) => svg.line_styled((left, y), (left + m.width, y), stroke, false),
+                None => svg.line((left, y), (left + m.width, y), false),
+            }
         } else {
             svg.polyline_painted(
                 &[(left, y), (left + m.width, y)],

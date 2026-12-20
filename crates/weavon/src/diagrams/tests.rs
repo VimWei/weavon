@@ -8,6 +8,7 @@ mod budget_cases;
 mod config_cases;
 mod dot_cases;
 mod gantt_cases;
+mod neo_cases;
 mod span_cases;
 mod style_cases;
 
