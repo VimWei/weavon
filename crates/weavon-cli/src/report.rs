@@ -1,9 +1,9 @@
-use weavon::{Error, Result};
+use weavon::{DiagnosticFormat, Error, Result};
 
 use crate::{help, stderr};
 
 /// Selects the JSON output of native commands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JsonMode {
     /// Keep the default output and error format.
     #[default]
@@ -19,37 +19,60 @@ impl JsonMode {
         self != Self::Off
     }
 
-    pub(crate) fn take(args: &mut Vec<String>) -> Self {
+    pub(crate) fn requested(args: &[String]) -> bool {
+        Self::take(&mut args.to_vec()).is_ok_and(Self::enabled)
+    }
+
+    pub(crate) fn dispatch(program: &str, explicit: bool, args: &mut Vec<String>) -> Option<i32> {
+        match Self::take(args) {
+            Ok(Self::Off) => None,
+            Ok(json) => Some(
+                json.run(program, explicit, std::mem::take(args))
+                    .unwrap_or_else(|error| exit(&error)),
+            ),
+            Err(error) => Some(crate::exit_code(Err(error), None)),
+        }
+    }
+
+    pub(crate) fn take(args: &mut Vec<String>) -> Result<Self> {
+        let mut mode = Self::Off;
         if !args
             .iter()
-            .any(|arg| matches!(arg.as_str(), "--json" | "--error-format=json"))
+            .any(|arg| arg == "--json" || arg.starts_with("--error-format"))
         {
-            return Self::Off;
+            return Ok(mode);
         }
-        let mut mode = Self::Off;
-        let mut value = false;
-        let mut options = true;
-        args.retain(|arg| {
-            if !options || std::mem::take(&mut value) {
-                return true;
+        let mut words = std::mem::take(args).into_iter();
+        let mut usage = None;
+        while let Some(arg) = words.next() {
+            if arg == "--json" {
+                mode = Self::Output;
+                continue;
             }
-            match arg.as_str() {
-                "--" => options = false,
-                "--json" => {
-                    mode = Self::Output;
-                    return false;
+            let format = match arg.strip_prefix("--error-format") {
+                Some("") => Some(words.next().unwrap_or_default()),
+                Some(value) => value.strip_prefix('=').map(str::to_owned),
+                None => None,
+            };
+            if let Some(format) = format {
+                if DiagnosticFormat::parse(&format) == Some(DiagnosticFormat::Json) {
+                    mode = mode.max(Self::Errors);
+                } else if format != "text" {
+                    return Err(crate::opt_err("Use text or json with --error-format."));
                 }
-                "--error-format=json" => {
-                    if mode == Self::Off {
-                        mode = Self::Errors;
-                    }
-                    return false;
-                }
-                _ => value = crate::opts::requires_value(arg),
+                continue;
             }
-            true
-        });
-        mode
+            let usage = usage.get_or_insert_with(|| help::usage(&arg));
+            let value = help::takes_value(usage, &arg);
+            let last = arg == "--";
+            args.push(arg);
+            if value {
+                args.extend(words.next());
+            } else if last {
+                args.extend(words.by_ref());
+            }
+        }
+        Ok(mode)
     }
 
     pub(crate) fn run(self, program: &str, explicit: bool, mut args: Vec<String>) -> Result<i32> {
