@@ -197,16 +197,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
     context.replace_host(Box::new(host));
     let noted = context.diagnostics().len();
-    let bytes = if spec.name == FormatId::Pdf && input_bytes.starts_with(b"%PDF-") {
-        pdf_in_place(
-            input_bytes,
-            &rule,
-            &outcome.redacted_tokens,
-            scrubs_metadata,
-        )?
-    } else {
-        redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
-    };
+    let bytes =
+        if spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some() {
+            pdf_in_place(
+                input_bytes,
+                &rule,
+                &outcome.redacted_tokens,
+                scrubs_metadata,
+            )?
+        } else {
+            redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
+        };
     if !json_on_stderr {
         note_diagnostics_from(&context, noted);
     }
