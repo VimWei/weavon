@@ -1957,3 +1957,21 @@ fn a_large_body_renders_as_in_one_piece() {
         }
     }
 }
+
+#[test]
+fn a_zip_entry_name_stays_in_the_folder_of_the_archive() {
+    for name in ["word/document.xml", "a/b.c", "media/image1.png"] {
+        assert!(is_relative_entry_name(name.as_bytes()), "{name}");
+    }
+    for name in [
+        &b"/etc/passwd"[..],
+        b"../a.xml",
+        b"word/../../a.xml",
+        b"word\\document.xml",
+        b"C:a.xml",
+        b"word/document.xml\0.png",
+        b"\0",
+    ] {
+        assert!(!is_relative_entry_name(name), "{name:?}");
+    }
+}
