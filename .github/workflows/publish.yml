@@ -212,8 +212,8 @@ jobs:
           if addition not in text:
               pyproject.write_text(text.replace(marker, marker + addition, 1), encoding="utf-8")
           PY
-          python -m pip install --upgrade build "wheel<0.46" twine
-          python -m build --wheel bindings/python --outdir dist
+          python -m pip install --require-hashes --only-binary :all: -r tools/publish/python-build-requirements.txt
+          python -m build --no-isolation --wheel bindings/python --outdir dist
           python -m wheel tags --remove --platform-tag "$PLATFORM_TAG" dist/*.whl
           ls -la dist/
       # The gate checks the wheel: tag, files, libraries, twine, a clean install.
@@ -298,8 +298,8 @@ jobs:
           if addition not in text:
               pyproject.write_text(text.replace(marker, marker + addition, 1), encoding="utf-8")
           PY
-          python -m pip install --upgrade build "wheel<0.46" twine
-          python -m build --wheel bindings/python --outdir dist
+          python -m pip install --require-hashes --only-binary :all: -r tools/publish/python-build-requirements.txt
+          python -m build --no-isolation --wheel bindings/python --outdir dist
           python -m wheel tags --remove --platform-tag "$PLATFORM_TAG" dist/*.whl
           ls -la dist/
       # The gate checks the wheel: tag, files, libraries, twine, a clean install.
@@ -353,8 +353,8 @@ jobs:
           if addition not in text:
               pyproject.write_text(text.replace(marker, marker + addition, 1), encoding="utf-8")
           PY
-          python -m pip install --upgrade build twine
-          python -m build --sdist bindings/python --outdir dist
+          python -m pip install --require-hashes --only-binary :all: -r tools/publish/python-build-requirements.txt
+          python -m build --no-isolation --sdist bindings/python --outdir dist
           ls -la dist/
       - name: Run the unified PyPI gate
         env:
@@ -388,17 +388,15 @@ jobs:
           packages-dir: dist
           skip-existing: true
 
-  publish-npm:
+  build-npm:
     needs: [verify-version]
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.npm) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_NPM == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: npm
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -419,7 +417,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
       # The licence files are added only in this job, so the repository does
       # not hold duplicate notice files. package.json already lists the module.
       - name: Add the licence files to the package
@@ -430,15 +427,48 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B scripts/gate.py --profile publish-npm
-      # Trusted Publishing needs npm 11.5.1 or later. Node 22 comes with npm 10.
-      - name: Install npm 11
-        run: npm install --global npm@11.21.3
-      - name: Publish to npm with provenance
+      - name: Pack the checked package
         working-directory: bindings/node
+        run: |
+          mkdir -p ../../npm-package
+          npm pack --ignore-scripts --pack-destination ../../npm-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package
+          path: npm-package/*.tgz
+          if-no-files-found: error
+
+  publish-npm:
+    needs: [verify-version, build-npm]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.npm) ||
+      (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.PUBLISH_NPM == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: npm-package
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # Node 24.24.0 comes with npm 11.21.3. Trusted Publishing needs npm 11.5.1 or later.
+          node-version: 24.24.0
+          registry-url: https://registry.npmjs.org
+      - name: Publish to npm with provenance
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          flags=(--provenance --access public)
+          tarballs=(./npm-package/*.tgz)
+          if [[ ${#tarballs[@]} -ne 1 || ! -f "${tarballs[0]}" ]]; then
+            echo "Expected 1 checked package in npm-package/, found ${tarballs[*]}."
+            exit 1
+          fi
+          tarball="${tarballs[0]}"
+          flags=(--provenance --access public --ignore-scripts)
           if [[ "$DRY_RUN" == true ]]; then
             flags+=(--dry-run)
           fi
@@ -451,12 +481,12 @@ jobs:
               mv "${NPM_CONFIG_USERCONFIG}.tmp" "$NPM_CONFIG_USERCONFIG"
             fi
           fi
-          version=$(node -p "require('./package.json').version")
+          version=$(tar -xOzf "$tarball" package/package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).version)')
           if [[ "$DRY_RUN" != true ]] && published=$(npm view "weavon@$version" version --registry=https://registry.npmjs.org 2>/dev/null) && [[ "$published" == "$version" ]]; then
             echo "weavon@$version is already on npm. The publish step skips it."
             exit 0
           fi
-          npm publish "${flags[@]}"
+          npm publish "$tarball" "${flags[@]}"
 
   publish-crates:
     needs: [verify-version]
@@ -570,9 +600,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B scripts/gate.py --profile publish-vscode
+      - name: Install vsce from the lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/publish
       - name: Package the extension
         working-directory: plugins/vscode
-        run: npx --yes @vscode/vsce@3.6.0 package --out weavon.vsix
+        run: ../../tools/publish/node_modules/.bin/vsce package --out weavon.vsix
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: weavon-vscode
@@ -588,5 +620,5 @@ jobs:
           elif [[ -z "$VSCE_PAT" ]]; then
             echo "VSCE_PAT is not set. The extension is in the weavon-vscode artifact."
           else
-            npx --yes @vscode/vsce@3.6.0 publish --packagePath weavon.vsix
+            ../../tools/publish/node_modules/.bin/vsce publish --packagePath weavon.vsix
           fi

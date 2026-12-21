@@ -127,6 +127,7 @@ first.
 | `tools/commonmark-spec/` | External CommonMark 0.31.2 specification runner |
 | `tools/bench/` | Performance benchmark runner that compares Weavon with Pandoc |
 | `tools/validate/` | Converts the corpus of `inputs.txt` (`corpus.py`), runs veraPDF and EPUBCheck on the outputs (`verapdf_check.py`), and checks the rendered PDF pages for missing glyphs and changed pages (`visual_gate.py`). The `Validate` workflow runs it. |
+| `tools/publish/` | The pinned tools of `.github/workflows/publish.yml`. `python-build-requirements.txt` pins the Python build tools with SHA-256 hashes. Its first lines name the command that writes it from `python-build-requirements.in`. `package-lock.json` pins the `vsce` program that packages and publishes the VS Code extension. |
 | `tools/nix/` | Nix definition that runs `cargo test --workspace` in a Linux Nix build sandbox, which has no `/usr/bin`. The `nix-sandbox-tests` gate check and `.github/workflows/nix.yml` run it. |
 | `tools/fonts/` | Advance-width comparison of each Office font with its open font ([`README.md`](../tools/fonts/README.md)) |
 | `tools/harness-verdicts/` | Determinism checker that compares parallel harness runs |
@@ -144,7 +145,8 @@ first.
 | `tools/icc_gen.py` | Writes the small sRGB ICC profile that the PDF writer embeds |
 | `tools/changelog/join.py` | Joins the fragments of `changelog.d/` into the `[Unreleased]` text of `CHANGELOG.md` (`--check` prints the text, `--release VERSION` writes the version section) |
 | `tools/issues_tidy.py` | Moves closed rows of `ISSUES.md` to the closed table and sorts each table (`--check` only reports) |
-| `tools/check_adrs.py` | Checks the index and the required sections of the decision records in `docs/adr/` |
+| `tools/check_adrs.py` | Checks the index, the required sections, and the dated snapshots of the decision records in `docs/adr/` |
+| `tools/hygiene_claims.py` | The `repo-hygiene` rules `default-features` and `inventory-claims`. They find text that calls a default Cargo feature opt-in, and documents that the C header, the WebAssembly types, or the VS Code extension contradict |
 | `tools/adr/check_crates.py` | Compares the crate rows and layers of `docs/adr/0006-crates.md` with `cargo metadata` |
 
 ### Commands

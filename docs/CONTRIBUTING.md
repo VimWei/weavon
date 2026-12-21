@@ -59,7 +59,7 @@ Each check reports `PASS`, `FAIL`, or `SKIP` with the reason. A skip is a failur
 
 The pinned versions of `cargo-deny`, `cargo-audit` and `cargo-semver-checks` are `PINNED_TOOLS` in `scripts/gate.py`. Each `taiki-e/install-action` step installs only the pinned tools that the gate calls of its job use. To update a pin, change it in `PINNED_TOOLS` and in each `tool:` input that names the tool. The workflow audit fails until both agree.
 
-The `cargo-semver-checks` check compares the public API of `weavon`, `weavon-ast`, `weavon-core` and `weavon-c` with their 0.3.0 release on crates.io. A breaking change fails the check. The `semver` job of `ci.yml` runs it beside the `check` job, and the `release` and `publish` profiles run it before a release.
+The `cargo-semver-checks` check compares the public API of `weavon`, `weavon-ast`, `weavon-core` and `weavon-c` with their 0.3.1 release on crates.io. A breaking change fails the check. The `semver` job of `ci.yml` runs it beside the `check` job, and the `release` and `publish` profiles run it before a release.
 
 A test does not assert on a wall-clock time, because a loaded machine makes it fail on correct code. Assert on a deterministic measure, for example a step count, and put a real time limit inside `if std::env::var_os("WEAVON_TIMING").is_some() { ... }`. The `wallclock-tests` check finds a time limit outside that block. `scripts/gate.sh --profile timing` runs `tools/timing_tests.py`. It sets `WEAVON_TIMING`, runs each guarded test one at a time, and runs a failed test 2 more times. A guarded test that does not run is a failure. The workflow `timing.yml` runs this profile on each push to `main` and once each day. It is not a required check.
 
@@ -67,7 +67,7 @@ A test does not assert on a wall-clock time, because a loaded machine makes it f
 
 On Linux with Nix, `scripts/gate.sh --check nix-sandbox-tests` runs `nix-build tools/nix`. That build takes Rust and the test tools from a pinned Nixpkgs, takes the crates from `Cargo.lock`, and runs `cargo test --workspace` in the Nix build sandbox, which has no `/usr/bin`. The workflow `nix.yml` runs this check only when a maintainer starts it. It is not a required check.
 
-The macOS runners are the slowest part of CI. The macOS job of `ci.yml` starts only after the `check` job passes on the same commit, and a new push to a pull request cancels the older run of that pull request. Each commit of `main` gets its own run, so each merged commit has a macOS result. A pull request that changes only files in `docs/`, `site/` or `changelog.d/` does not run the Rust checks of the `platform` profile, because no Rust check reads these files. The `check` job still runs them on Linux. When no hosted runner takes a CI job, the workflow `ci-retry.yml` re-runs the failed jobs, at most 2 times. It does not re-run a job that failed for another reason or that a person or a newer push cancelled.
+The `platform` job of `ci.yml` runs on Linux, macOS and Windows at the same time as the `check` job, so a pull request gets all results in one pass. A new push to a pull request cancels the older run of that pull request. Each commit of `main` gets its own run, so each merged commit has a macOS result. A pull request that changes only files in `docs/`, `site/` or `changelog.d/` does not run the Rust checks of the `platform` profile, because no Rust check reads these files. The `check` job still runs them on Linux. When no hosted runner takes a CI job, the workflow `ci-retry.yml` re-runs the failed jobs, at most 2 times. It does not re-run a job that failed for another reason or that a person or a newer push cancelled.
 
 ## Engineering standards
 
@@ -171,13 +171,16 @@ Each crate keeps its fuzz targets in `crates/CRATE/fuzz/`. Follow the layout of 
 
 Only maintainers make a release. A tag `vX.Y.Z` on `main` starts three workflows. `release.yml` builds the archives and the GitHub Release, `publish.yml` publishes the crates and the Python, Node.js, and VS Code packages, and `docker.yml` builds the container image.
 
-1. Set the new version in the manifests. The `verify-version` job of `release.yml` and `publish.yml` stops when one of them is different from the tag.
+1. Set the new version in these files. The `verify-version` job of `release.yml` and `publish.yml` runs the gate check `release-manifests`, which stops when one of them is different from the tag.
    - `Cargo.toml` (`[workspace.package]` and each `weavon-*` line in `[workspace.dependencies]`)
-   - `bindings/python/pyproject.toml` and `bindings/python/native/Cargo.toml`
+   - `bindings/python/pyproject.toml`, `bindings/python/native/Cargo.toml`, and `__version__` in `bindings/python/weavon/__init__.py`
    - `bindings/node/package.json` and `bindings/node/native/Cargo.toml`
    - `plugins/vscode/package.json`
-2. Set the same version in the files that no job checks. These are `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`.
-   Do not change `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
+   - `CITATION.cff`, the `WEAVON_VERSION` default in `Dockerfile`, and the `version` default in `action.yml`
+   - The `release_tag` defaults in `.github/workflows/benchmarks.yml`
+   - `devcontainer-feature/weavon/devcontainer-feature.json` and `devcontainer-feature/weavon/install.sh`
+   - `packaging/mcp/server.json` and `packaging/mcp/docker-catalog.yaml`
+2. Do not change the other manifests of `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
 3. Run `python3 tools/changelog/join.py --release X.Y.Z`. The tool writes the fragments of `changelog.d/` and the `[Unreleased]` lines of `CHANGELOG.md` as the section of the new version, and deletes the fragments. Then add the link reference for the version.
 4. Run `python3 -B tools/site/build_site.py --update-facts` to update the fact spans of the documents, then run `python3 -B tools/site/build_site.py` to refresh the generated site files. Then run `python3 -B tools/site/build_site.py --check` to confirm every manifest, document, and site page agrees with the new version and facts.
    The benchmark numbers, their labels, and the benchmark data file in `site/data/` keep the version that the result files measured. That is the `weavon.version` of the result files, so it stays the previous release until step 6.

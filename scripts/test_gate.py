@@ -416,11 +416,75 @@ class WorkflowAuditTests(GateTestCase):
         reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace("@sha256:daedec8e", "@sha256:"))
         self.assertIn("pin the container 'quay.io/pypa/manylinux_2_28_aarch64:", reason)
 
+    def test_planted_fault_python_install_without_hashes_fails(self) -> None:
+        pinned = "python -m pip install --require-hashes --only-binary :all: -r tools/publish/python-build-requirements.txt"
+        for unpinned in ("python -m pip install --upgrade build twine", pinned + " && pip install twine"):
+            with self.subTest(unpinned=unpinned):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(pinned, unpinned, 1))
+                self.assertIn("install Python packages with `pip install --require-hashes -r FILE`", reason)
+
+    def test_planted_fault_npx_or_npm_exec_in_a_run_step_fails(self) -> None:
+        local = "../../tools/publish/node_modules/.bin/vsce package"
+        for command in ("npx --yes @vscode/vsce@3.6.0 package", "npm exec --yes @vscode/vsce@3.6.0 package", "npm x @vscode/vsce@3.6.0 package"):
+            with self.subTest(command=command):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(local, command, 1))
+                self.assertIn("install npm programs with `npm ci` from a lockfile, not with npx or npm exec", reason)
+
     def test_the_job_that_publishes_to_pypi_runs_no_script(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
         job = data["jobs"]["publish-pypi"]
         self.assertEqual(job["permissions"], {"id-token": "write"})
         self.assertEqual([step for step in job["steps"] if "run" in step], [])
+
+    def test_dependabot_proposes_the_action_pins_in_one_monthly_group(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+        [actions] = [entry for entry in data["updates"] if entry["package-ecosystem"] == "github-actions"]
+        self.assertEqual(actions["directory"], "/")
+        self.assertEqual(actions["schedule"], {"interval": "monthly"})
+        self.assertEqual(actions["groups"], {"github-actions": {"patterns": ["*"]}})
+
+    def test_the_job_that_publishes_to_npm_uploads_only_the_checked_package(self) -> None:
+        data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.PUBLISH).read_text(encoding="utf-8"))
+        build, publish = data["jobs"]["build-npm"], data["jobs"]["publish-npm"]
+        self.assertEqual(build["permissions"], {"contents": "read"})
+        self.assertNotIn("environment", build)
+        upload = next(step for step in build["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"], {"name": "npm-package", "path": "npm-package/*.tgz", "if-no-files-found": "error"})
+        self.assertEqual(publish["permissions"], {"id-token": "write"})
+        self.assertEqual(publish["needs"], ["verify-version", "build-npm"])
+        self.assertEqual(publish["environment"], "npm")
+        self.assertEqual(
+            [step.get("uses", "").partition("@")[0] or step["name"] for step in publish["steps"]],
+            ["actions/download-artifact", "actions/setup-node", "Publish to npm with provenance"],
+        )
+        self.assertEqual(publish["steps"][0]["with"]["name"], "npm-package")
+        self.assertEqual(publish["steps"][1]["with"]["node-version"], "24.24.0", "Node 24.24.0 comes with npm 11.21.3 for Trusted Publishing")
+
+    def test_planted_fault_token_job_that_builds_or_gets_write_access_fails(self) -> None:
+        checkout = (
+            "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n"
+            "        with:\n          persist-credentials: false\n"
+        )
+        for job, first in (
+            ("publish-npm", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: npm-package\n"),
+            ("publish-pypi", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: python-dist\n"),
+        ):
+            with self.subTest(job=job):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, checkout + first, 1))
+                self.assertIn(f"job {job!r} step", reason)
+                self.assertIn("a job with `id-token: write` must not check out or build the repository", reason)
+        token = "    environment: npm\n    permissions:\n      id-token: write\n"
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(token, token + "      packages: write\n", 1))
+        self.assertIn("job 'publish-npm': a job with `id-token: write` must have no other write access", reason)
+        reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(token, "    environment: npm\n    permissions: write-all\n", 1))
+        self.assertIn("job 'publish-npm': a job with `id-token: write` must have no other write access", reason)
+
+    def test_planted_fault_token_job_that_installs_a_package_fails(self) -> None:
+        first = "          tarballs=(./npm-package/*.tgz)\n"
+        for install in ("npm install --global --ignore-scripts npm@11.21.3", "python -m pip install --require-hashes -r requirements.txt"):
+            with self.subTest(install=install):
+                reason = self._audit_with(gate.workflow_audit.PUBLISH, lambda t: t.replace(first, f"          {install}\n" + first, 1))
+                self.assertIn("job 'publish-npm' step 'Publish to npm with provenance': a job with `id-token: write` must not install packages", reason)
 
     def test_community_guard_runs_the_default_branch_script_with_least_privilege(self) -> None:
         data = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / gate.workflow_audit.GUARD).read_text(encoding="utf-8"))
@@ -453,10 +517,11 @@ class WorkflowAuditTests(GateTestCase):
         for name in ("platform", "musl", "plugin-packs", "dist-check", "msrv", "semver", "bindings"):
             with self.subTest(job=name):
                 condition = jobs[name]["if"]
-                self.assertIn("!cancelled()", condition)
-                self.assertIn("needs.changes.result != 'success' || needs.changes.outputs.rust != 'false'", condition)
-                self.assertEqual("needs.check.result == 'success'" in condition, name == "platform")
-                self.assertEqual(jobs[name]["needs"], ["changes", "check"] if name == "platform" else "changes")
+                self.assertEqual(
+                    condition,
+                    "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}",
+                )
+                self.assertEqual(jobs[name]["needs"], "changes")
 
     def test_rust_job_paths(self) -> None:
         for paths in [
@@ -519,14 +584,9 @@ class WorkflowAuditTests(GateTestCase):
                 )
                 self.assertEqual(selected, expected)
 
-    def test_planted_fault_macos_job_that_does_not_wait_for_check_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    needs: [changes, check]\n", "", 1))
-        self.assertIn("a macOS job must have `needs: [check]`", reason)
-        reason = self._audit_with(
-            ".github/workflows/ci.yml",
-            lambda t: t.replace("needs.check.result == 'success'", "github.event_name == 'push'", 1),
-        )
-        self.assertIn("a macOS job must not have `if:`", reason)
+    def test_planted_fault_platform_job_with_another_condition_fails(self) -> None:
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("${{ !cancelled() && (", "${{ github.event_name == 'push' && (", 1))
+        self.assertIn("the job of the required gate call '--profile platform' must not have `if:`", reason)
 
     def test_planted_fault_windows_run_step_without_bash_fails(self) -> None:
         reason = self._audit_with(
@@ -609,6 +669,11 @@ jobs:
             reason = gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="release"))
             reason = self.assertFails(reason)
             self.assertIn("--generate-notes", reason)
+
+    def test_planted_fault_release_file_replaced_with_clobber_fails(self) -> None:
+        upload = 'gh release upload "$GITHUB_REF_NAME" "${missing[@]}"'
+        reason = self._audit_with(".github/workflows/release.yml", lambda t: t.replace(upload, upload + " --clobber", 1))
+        self.assertIn("must not replace a file of a published release with --clobber", reason)
 
     def test_planted_fault_missing_or_unsafe_pr_concurrency_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-wf-conc-") as tmp:
@@ -770,6 +835,44 @@ class ReleaseManifestsTests(GateTestCase):
             json.dumps({"version": version}),
             encoding="utf-8",
         )
+        current = gate.workspace_version(gate.ROOT)
+        for rel in dict.fromkeys(rel for rel, _ in gate.RELEASE_VERSION_PINS):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            text = (gate.ROOT / rel).read_text(encoding="utf-8")
+            (root / rel).write_text(text.replace(current, version), encoding="utf-8")
+
+    @planted_fault("release-manifests")
+    def test_each_file_that_names_the_release_must_name_the_workspace_version(self) -> None:
+        seeded, stale = "0.3.0", "0.2.9"
+        for rel, form in [
+            ("Dockerfile", "ARG WEAVON_VERSION=v{}"),
+            ("packaging/mcp/server.json", '"identifier": "weavon", "version": "{}"}}'),
+            (".github/workflows/benchmarks.yml", "|| 'v{}' }}}}"),
+        ]:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+                root = Path(tmp)
+                self._seed_manifests(root, seeded)
+                self.assertPasses(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+                text = (root / rel).read_text(encoding="utf-8")
+                self.assertIn(form.format(seeded), text)
+                (root / rel).write_text(text.replace(form.format(seeded), form.format(stale)), encoding="utf-8")
+                reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+                self.assertEqual(reason, f"version mismatch in {rel}: expected '{seeded}', found {stale}")
+
+    def test_a_missing_file_that_names_the_release_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root, "0.3.0")
+            (root / "CITATION.cff").unlink()
+            self.assertEqual(self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci"))), "CITATION.cff is missing")
+
+    def test_a_pin_pattern_that_matches_nothing_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-pin-") as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root, "0.3.0")
+            (root / "action.yml").write_text("inputs:\n  version:\n    default: latest\n", encoding="utf-8")
+            reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root, profile="ci")))
+            self.assertTrue(reason.startswith("action.yml has no release version"), reason)
 
     def test_release_tag_reaches_the_checks_only_through_the_command_line(self) -> None:
         seen: list[str | None] = []
@@ -855,6 +958,35 @@ class ReleaseManifestsTests(GateTestCase):
                     gate.check_release_manifests(gate.GateContext(root=root, profile="publish", tag="v0.3.1"))
                 )
             self.assertNotIn("--allow-prerelease", calls[0])
+
+
+class ReleaseDocsTests(GateTestCase):
+    def _contributing(self) -> str:
+        return (gate.ROOT / gate.CONTRIBUTING).read_text(encoding="utf-8")
+
+    def _check(self, text: str) -> gate.Result:
+        with tempfile.TemporaryDirectory(prefix="weavon-release-docs-") as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / gate.CONTRIBUTING).write_text(text, encoding="utf-8")
+            return gate.check_release_docs(gate.GateContext(root=root, profile="ci"))
+
+    def test_the_repository_guide_agrees_with_the_gate(self) -> None:
+        self.assertPasses(self._check(self._contributing()))
+
+    @planted_fault("release-docs")
+    def test_an_old_semver_baseline_fails(self) -> None:
+        text = self._contributing().replace(f"with their {gate.SEMVER_BASELINE} release", "with their 0.0.1 release")
+        reason = self.assertFails(self._check(text))
+        self.assertIn(f"names the semver baseline 0.0.1, but SEMVER_BASELINE is {gate.SEMVER_BASELINE}", reason)
+
+    def test_a_release_file_that_the_guide_leaves_out_fails(self) -> None:
+        text = self._contributing().replace(" and `packaging/mcp/docker-catalog.yaml`", "")
+        self.assertIn("does not list packaging/mcp/docker-catalog.yaml", self.assertFails(self._check(text)))
+
+    def test_a_file_that_the_check_does_not_read_fails(self) -> None:
+        text = self._contributing().replace("   - `plugins/vscode/package.json`\n", "   - `plugins/vscode/package.json`\n   - `packaging/scoop/weavon.json`\n")
+        self.assertIn("lists packaging/scoop/weavon.json, which the release-manifests check", self.assertFails(self._check(text)))
 
 
 class ReleaseNotesTests(GateTestCase):
