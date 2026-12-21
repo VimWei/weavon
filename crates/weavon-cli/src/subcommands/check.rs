@@ -29,13 +29,23 @@ const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
 const PDF: u8 = 8;
 const INJECTION: u8 = 16;
-const CHECKS: [(&str, u8); 5] = [
-    ("lint", LINT),
+const CHECKS: [(&str, u8); 6] = [
     ("audit", AUDIT),
     ("fonts", FONTS),
-    ("pdf", PDF),
     ("injection", INJECTION),
+    ("lint", LINT),
+    ("pdf", PDF),
+    ("all", LINT | AUDIT | FONTS | PDF | INJECTION),
 ];
+
+/// The names of the checks in `checks`, in alphabetical order.
+fn check_names(checks: u8) -> Vec<&'static str> {
+    CHECKS
+        .iter()
+        .filter(|(_, bit)| bit.count_ones() == 1 && checks & bit != 0)
+        .map(|(name, _)| *name)
+        .collect()
+}
 
 const ERROR: u8 = 1;
 const WARNING: u8 = 2;
@@ -180,7 +190,7 @@ fn parse_checks(value: &str) -> CliResult<u8> {
             option_error(weavon::ast::join_text!(
                 "weavon check: unknown --checks value '",
                 value,
-                "'. Give a comma list of lint, audit, fonts, pdf and injection."
+                "'. Give a comma list of lint, audit, fonts, pdf and injection, or all."
             ))
         })
         .map_err(Into::into)
@@ -304,7 +314,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         && input
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"));
-    let checks = checks.unwrap_or(if pdf_input { PDF } else { FONTS });
+    let shared_stdin = stdin && checks.is_none();
+    let checks = checks.unwrap_or(if pdf_input { PDF } else { FONTS } | INJECTION);
     let to_pdf = *settings.to.get_or_insert_with(|| "pdf".to_owned()) == FormatId::Pdf;
     let converts = checks & (AUDIT | FONTS) != 0 || checks & PDF != 0 && !pdf_input;
     if checks & PDF != 0 && !pdf_input && !to_pdf {
@@ -313,7 +324,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         ));
     }
     let readers = [checks & LINT != 0, converts, checks & INJECTION != 0];
-    if stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
+    if stdin && !shared_stdin && readers.into_iter().filter(|reads| *reads).count() > 1 {
         return Err(crate::opt_err(
             "weavon check: these checks read standard input more than one time. Give the document as FILE.",
         ));
@@ -325,8 +336,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     {
         return Err(crate::opt_err("The signing key cannot be the input file."));
     }
-    let snapshot = bundle
-        .is_some()
+    let snapshot = (bundle.is_some() || shared_stdin)
         .then(|| evidence::snapshot(&input))
         .transpose()?;
     let (mut diagnostics, mut sources) = if checks & LINT != 0 {
@@ -378,8 +388,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         diagnostics: (checks & !AUDIT != 0).then_some((diagnostics, sources)),
         loss: conversion.loss,
     };
+    let names = check_names(checks);
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
-        evidence::write(path, signing_key, &input, &bytes, &report)?;
+        evidence::write(path, signing_key, &input, &bytes, &report, &names)?;
+    }
+    if format == DiagnosticFormat::Human
+        && report.loss.is_none()
+        && report
+            .diagnostics
+            .as_ref()
+            .is_some_and(|(d, _)| d.is_empty())
+    {
+        let text = weavon::ast::join_text!("No findings (checked: ", names.join(", "), ").\n");
+        crate::write_stdout(text.as_bytes())?;
+        return Ok(0);
     }
     report.write(format, fail_on)
 }

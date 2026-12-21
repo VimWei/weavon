@@ -22,14 +22,22 @@ fn safe_name(name: &str) -> bool {
     name.len() <= 255 && !name.contains("..") && weavon::is_safe_media_segment(name)
 }
 
-fn record(name: &str, source: &[u8], report: &Report, timestamp: i64) -> String {
+fn record(name: &str, source: &[u8], report: &Report, checks: &[&str], timestamp: i64) -> String {
     let mut json = JsonWriter::new();
     json.object(|out| {
         out.field_str("schema", SCHEMA)
             .field_u64("version", 1)
+            .field_str("tool_version", weavon::WEAVON_VERSION)
             .field_str("source", name)
             .field_str("sha256", &weavon::shared::sha256_hex(source))
             .field_i64("timestamp", timestamp);
+        out.field("checks", |out| {
+            out.array(|out| {
+                for check in checks {
+                    out.item_str(check);
+                }
+            });
+        });
         let findings = report.findings(DiagnosticFormat::Json);
         out.field_raw("findings", findings.as_deref().unwrap_or("[]").trim_end());
         if let Some(audit) = report.audit(DiagnosticFormat::Json) {
@@ -99,6 +107,7 @@ pub(super) fn write(
     input: &str,
     source: &[u8],
     report: &Report,
+    checks: &[&str],
 ) -> Result<()> {
     let name = Path::new(input)
         .file_name()
@@ -116,7 +125,7 @@ pub(super) fn write(
             })?,
         None => weavon::NativeHost.current_time().unix_seconds,
     };
-    let record = record(name, source, report, timestamp);
+    let record = record(name, source, report, checks, timestamp);
     if record.len() > MAX_RECORD
         || JsonTape::parse_with_max_values(record.as_bytes(), MAX_VALUES).is_err()
     {
@@ -185,7 +194,19 @@ fn verify_bytes(bytes: &[u8]) -> Option<PublicKey> {
     if let Some(loss) = audit {
         loss.as_object()?;
     }
-    (root.len() == 6 + usize::from(audit.is_some())
+    let checks = root.lookup("checks");
+    if let Some(checks) = checks {
+        checks.as_array()?;
+        if !checks.items().all(|check| check.as_str().is_some()) {
+            return None;
+        }
+    }
+    let tool = root.lookup("tool_version");
+    if let Some(tool) = tool {
+        tool.as_str()?;
+    }
+    let optional = [audit, checks, tool].iter().filter(|v| v.is_some()).count();
+    (root.len() == 6 + optional
         && root.lookup("schema")?.as_str()? == SCHEMA
         && root.lookup("version")?.as_u64()? == 1
         && root.lookup("source")?.as_str()? == name
@@ -339,7 +360,7 @@ mod tests {
     fn check_evidence_rejects_a_change_at_every_byte_and_after_the_end() {
         let key = SigningKey::from_seed([7; 32]);
         let source = b"Hello.\r\n";
-        let body = record("a.md", source, &empty_report(), 0);
+        let body = record("a.md", source, &empty_report(), &[], 0);
         let mut bytes = signed("a.md", source, body.as_bytes(), &key);
         assert_eq!(verify_bytes(&bytes), Some(key.public_key()));
         for at in 0..bytes.len() {
@@ -354,7 +375,7 @@ mod tests {
     #[test]
     fn check_evidence_requires_the_digest_name_and_signature_even_with_valid_zip_checksums() {
         let key = SigningKey::from_seed([8; 32]);
-        let body = record("a.md", b"abc", &empty_report(), 0);
+        let body = record("a.md", b"abc", &empty_report(), &[], 0);
         let body = body.as_bytes();
         let valid = signed("a.md", b"abc", body, &key);
         assert_eq!(verify_bytes(&valid), Some(key.public_key()));
@@ -372,7 +393,7 @@ mod tests {
             ("a..md", "a..md"),
             ("NUL", "NUL"),
         ] {
-            let body = record(name, b"abc", &empty_report(), 0);
+            let body = record(name, b"abc", &empty_report(), &[], 0);
             let signature = key.sign_with_domain(DOMAIN, body.as_bytes());
             let mut zip = archive(
                 written,
@@ -403,7 +424,7 @@ mod tests {
     -> std::result::Result<(), weavon_archive::zip::ArchiveError> {
         let key = SigningKey::from_seed([9; 32]);
         let source = vec![0; 2 << 20];
-        let body = record("a.md", &source, &empty_report(), 0);
+        let body = record("a.md", &source, &empty_report(), &[], 0);
         let valid = signed("a.md", &source, body.as_bytes(), &key);
         let zip = Archive::open(&valid, ArchiveLimits::default())?;
         let seal = zip.raw_entry(2)?.data();
