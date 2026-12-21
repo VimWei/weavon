@@ -90,9 +90,10 @@ fn streams_past_the_total_stop_the_check_and_the_redaction() {
 }
 
 /// A page that draws form 10, where each form of `levels` draws the next
-/// form two times. With `shift`, one copy moves and the other grows, so
-/// each path through the forms has its own matrix.
-fn form_fan_out(levels: u32, shift: bool) -> Vec<u8> {
+/// form two times and the last form shows `leaf`. With `shift`, one copy
+/// moves and the other grows, so each path through the forms has its own
+/// matrix.
+fn form_fan_out(levels: u32, shift: bool, leaf: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
         .object(
@@ -113,10 +114,11 @@ fn form_fan_out(levels: u32, shift: bool) -> Vec<u8> {
         true => b"q 1 0 0 1 1 0 cm /N Do Q q 2 0 0 2 0 0 cm /N Do Q",
         false => b"/N Do /N Do",
     };
+    let leaf = format!("BT /F1 1 Tf ({leaf}) Tj ET");
     for level in 0..levels {
         let num = 10 + level;
         let (data, xobjects) = match level + 1 == levels {
-            true => (&b"BT /F1 1 Tf (x) Tj ET"[..], String::new()),
+            true => (leaf.as_bytes(), String::new()),
             false => (twice, format!("/XObject <</N {} 0 R>>", num + 1)),
         };
         pdf.stream(
@@ -139,7 +141,7 @@ fn forms_that_draw_each_other_many_times_stop_at_the_content_limit() {
         ..no_repair()
     };
     for shift in [false, true] {
-        let bytes = form_fan_out(25, shift);
+        let bytes = form_fan_out(25, shift, "x");
         let found = verify_redaction(
             &SliceSource(bytes.as_slice()),
             &[text_target(TERM)],
@@ -150,7 +152,7 @@ fn forms_that_draw_each_other_many_times_stop_at_the_content_limit() {
             "{found:?}"
         );
     }
-    let bytes = form_fan_out(25, true);
+    let bytes = form_fan_out(25, true, "x");
     let source = SliceSource(bytes.as_slice());
     let doc = CosDoc::open(&source, limits.clone()).unwrap();
     let options = RedactOptions::default();
@@ -159,11 +161,71 @@ fn forms_that_draw_each_other_many_times_stop_at_the_content_limit() {
         matches!(result, Err(CosError::Limit(Limit::ContentOps))),
         "{result:?}"
     );
-    let small = form_fan_out(10, true);
+    let small = form_fan_out(10, true, "x");
     let found =
         verify_redaction(&SliceSource(small.as_slice()), &[text_target(TERM)], limits).unwrap();
     assert!(found.clean, "{found:?}");
     assert_eq!(CosLimits::default().max_content_ops, 1 << 19);
+}
+
+#[test]
+fn each_draw_of_a_redacted_form_counts_against_the_content_limit() {
+    let limits = CosLimits {
+        max_content_ops: 1 << 10,
+        ..no_repair()
+    };
+    for shift in [false, true] {
+        let bytes = form_fan_out(16, shift, TERM);
+        let source = SliceSource(bytes.as_slice());
+        let doc = CosDoc::open(&source, limits.clone()).unwrap();
+        let options = RedactOptions::default();
+        let result = redact_pdf(&doc, &[text_target(TERM)], &options, &mut Vec::new());
+        assert!(
+            matches!(result, Err(CosError::Limit(Limit::ContentOps))),
+            "shift {shift}: {result:?}"
+        );
+    }
+    let (out, _) = redacted(
+        &form_fan_out(4, false, TERM),
+        &[text_target(TERM)],
+        &RedactOptions::default(),
+    );
+    let found =
+        verify_redaction(&SliceSource(out.as_slice()), &[text_target(TERM)], limits).unwrap();
+    assert!(found.clean, "{found:?}");
+}
+
+#[test]
+fn the_glyphs_of_each_form_run_count_against_the_content_limit() {
+    let limits = CosLimits {
+        max_content_ops: 1 << 14,
+        ..no_repair()
+    };
+    let leaf = "x".repeat(1000);
+    for shift in [false, true] {
+        let bytes = form_fan_out(8, shift, &leaf);
+        let found = verify_redaction(
+            &SliceSource(bytes.as_slice()),
+            &[text_target(TERM)],
+            limits.clone(),
+        );
+        assert!(
+            matches!(found, Err(CosError::Limit(Limit::ContentOps))),
+            "shift {shift}: {found:?}"
+        );
+        let source = SliceSource(bytes.as_slice());
+        let doc = CosDoc::open(&source, limits.clone()).unwrap();
+        let options = RedactOptions::default();
+        let result = redact_pdf(&doc, &[text_target(TERM)], &options, &mut Vec::new());
+        assert!(
+            matches!(result, Err(CosError::Limit(Limit::ContentOps))),
+            "shift {shift}: {result:?}"
+        );
+    }
+    let small = form_fan_out(3, true, &leaf);
+    let found =
+        verify_redaction(&SliceSource(small.as_slice()), &[text_target(TERM)], limits).unwrap();
+    assert!(found.clean, "{found:?}");
 }
 
 #[test]
