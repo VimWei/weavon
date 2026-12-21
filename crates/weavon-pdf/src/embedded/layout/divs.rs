@@ -38,8 +38,9 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
             "style" => decls.extend(css::declarations(value)),
             "dir" => decls.push(("direction".to_owned(), value.to_string())),
             "color" | "background" | "background-color" | "border" | "border-color"
-            | "border-width" | "padding" | "border-radius" | "width" | "gap" | "column-gap"
-            | "row-gap" => {
+            | "border-width" | "border-style" | "border-top" | "border-right" | "border-bottom"
+            | "border-left" | "padding" | "padding-top" | "padding-right" | "padding-bottom"
+            | "padding-left" | "border-radius" | "width" | "gap" | "column-gap" | "row-gap" => {
                 decls.push((lower.into_string(), value.to_string()));
             },
             _ => {}
@@ -50,10 +51,12 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
     }
     DivStyle {
         fill: rule.fill.flatten(),
-        border: rule.resolved_border(CODE_BORDER),
+        borders: rule.resolved_borders(CODE_BORDER),
         border_radius: rule.border_radius.unwrap_or(0.0).clamp(0.0, 36.0),
-        pad_y: rule.pad_y,
-        pad_x: rule.pad_x,
+        pad_top: rule.pad_top,
+        pad_right: rule.pad_right,
+        pad_bottom: rule.pad_bottom,
+        pad_left: rule.pad_left,
         margin_top: rule.margin_top.map(|sz| sz.resolve(body_size)),
         margin_bottom: rule.margin_bottom.map(|sz| sz.resolve(body_size)),
         text: DivTextStyle::of(&rule),
@@ -101,24 +104,66 @@ impl<'d> Layout<'d, '_> {
         div_style_with_base(base, attr, self.s.font_size)
     }
 
-    /// Applies a CSS `page` property. The name starts a page group at the
-    /// current position, which is the page where the box begins.
-    ///
-    /// The page opened with the rules of the name before it. When the box
-    /// starts the page, the flow moves to the top of the named page, so its
-    /// size and top margin place the first line.
-    pub(super) fn start_page_group(&mut self, page: Option<&Option<String>>) {
-        if let Some(Some(name)) = page {
-            let at_start = self.frames.is_empty() && self.at_physical_page_top();
-            let old_top = self.top();
-            self.page_names.start(self.page, name);
-            if at_start {
-                let dy = self.top() - old_top;
-                self.y += dy;
-                self.col_top += dy;
-                self.page_top += dy;
+    /// Applies a CSS `page` property. A name other than the name of the
+    /// current page starts a new page with that name. Returns the name that
+    /// [`Self::end_page_group`] restores after the box. A box that follows a
+    /// box with the same name keeps the name that the first box restores.
+    pub(super) fn start_page_group(
+        &mut self,
+        page: Option<&Option<String>>,
+    ) -> Result<Option<Option<String>>> {
+        let Some(Some(name)) = page else {
+            return Ok(None);
+        };
+        let pending = self.page_after.take();
+        let carried = pending.is_some();
+        let before = pending.unwrap_or_else(|| self.page_names.name(self.page).map(str::to_owned));
+        let switched = self.switch_page_name(Some(name))?;
+        Ok((switched || carried).then_some(before))
+    }
+
+    /// Restores the page name of `before` from the next block on.
+    pub(super) fn end_page_group(&mut self, before: Option<Option<String>>) {
+        if before.is_some() {
+            self.page_after = before;
+        }
+    }
+
+    /// Gives the page name that the last named box restores to the page of
+    /// `block`. A block with a name of its own takes the restore with that
+    /// name in [`Self::start_page_group`].
+    pub(super) fn restore_page_name(&mut self, block: &Block) -> Result<()> {
+        if !matches!(self.block_page_property(block), Some(Some(_)))
+            && let Some(name) = self.page_after.take()
+        {
+            self.switch_page_name(name.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Moves the flow to a page with `name`. A page that has content ends
+    /// first, because the size of a page cannot change below its content.
+    /// The flow then moves to the top of the named page, so its size and
+    /// top margin place the first line. Returns `false` when the name does
+    /// not change, or when the flow is inside a frame that cannot end here.
+    fn switch_page_name(&mut self, name: Option<&str>) -> Result<bool> {
+        if self.page_names.name(self.page) == name || !self.frames.is_empty() {
+            return Ok(false);
+        }
+        if !self.at_physical_page_top() {
+            self.new_physical_page()?;
+            self.pending_gap = 0.0;
+            if !self.at_physical_page_top() {
+                return Ok(false);
             }
         }
+        let old_top = self.top();
+        self.page_names.start(self.page, name);
+        let dy = self.top() - old_top;
+        self.y += dy;
+        self.col_top += dy;
+        self.page_top += dy;
+        Ok(true)
     }
 
     pub(super) fn record_string_set(&mut self, name: &str, page: usize, value: &str) {
@@ -356,7 +401,7 @@ impl<'d> Layout<'d, '_> {
         if let Some(d) = pushed_dir {
             self.dir_stack.push(d);
         }
-        self.start_page_group(style.page.as_ref());
+        let page_before = self.start_page_group(style.page.as_ref())?;
         let res = if let Some(callout) = Callout::from_block(&Block::div(attr.clone(), Vec::new()))
         {
             let prev = self.push_ancestors(attr);
@@ -379,6 +424,7 @@ impl<'d> Layout<'d, '_> {
             self.pop_ancestors(prev);
             res.map(|_| ())
         };
+        self.end_page_group(page_before);
         if pushed_dir.is_some() {
             self.dir_stack.pop();
         }
@@ -398,10 +444,11 @@ impl<'d> Layout<'d, '_> {
         if let Some(d) = pushed_dir {
             self.dir_stack.push(d);
         }
-        self.start_page_group(style.page.as_ref());
+        let page_before = self.start_page_group(style.page.as_ref())?;
         let prev = self.push_ancestors(attr);
         let res = self.styled_div_with(attr, &style, children, x, w, depth, false);
         self.pop_ancestors(prev);
+        self.end_page_group(page_before);
         if pushed_dir.is_some() {
             self.dir_stack.pop();
         }
@@ -441,14 +488,15 @@ impl<'d> Layout<'d, '_> {
         pushed: usize,
     ) -> Result<(f64, f64, bool)> {
         let (cx, cw, framed) = if style.has_box() {
-            let (pad_y, pad_x) = style.resolved_padding();
-            let hpad = pad_x.min((w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0) / 2.0);
-            let min_height = min_height_override.unwrap_or_else(|| 2.0 * pad_y + self.body_lh());
+            let (padding, cw) = style.content_padding(w);
+            let min_height =
+                min_height_override.unwrap_or_else(|| padding.vertical() + self.body_lh());
             if let Err(err) = self.begin_frame(
                 FrameKind::Box {
                     fill: style.fill,
-                    border: style.border,
-                    pad_y,
+                    borders: style.borders,
+                    pad_top: padding.top,
+                    pad_bottom: padding.bottom,
                     radius: style.border_radius,
                 },
                 x,
@@ -458,7 +506,7 @@ impl<'d> Layout<'d, '_> {
                 self.mods.truncate(self.mods.len().saturating_sub(pushed));
                 return Err(err);
             }
-            (x + hpad, (w - 2.0 * hpad).max(1.0), true)
+            (x + padding.left, cw, true)
         } else {
             (x, w, false)
         };
@@ -477,7 +525,7 @@ impl<'d> Layout<'d, '_> {
         let outer_frames = std::mem::take(&mut self.frames);
         let prev_frame_z = self.frame_z;
         let prev_outer_pad = self.outer_frame_pad;
-        let detached_pad: f64 = outer_frames.iter().map(|f| f.kind.padding()).sum();
+        let detached_pad: f64 = outer_frames.iter().map(|f| f.kind.pad_top()).sum();
         self.frame_z += outer_frames.len();
         self.outer_frame_pad = prev_outer_pad + detached_pad;
         (start_pos, outer_frames, prev_frame_z, prev_outer_pad)
@@ -524,16 +572,21 @@ impl<'d> Layout<'d, '_> {
         let start_page = self.page;
         let start_col = self.col;
         let (cx, cw, framed) = self.open_div_box(attr, style, x, w, None, pushed)?;
-        if let Some(name) = &style.string_set {
-            let text = stringify_blocks(children);
-            self.record_string_set(name, self.page_index(), &text);
+        if let Some(set) = &style.string_set {
+            let page = self.page_index();
+            if let Some(literal) = &set.literal {
+                self.record_string_set(&set.name, page, literal);
+            } else {
+                let text = stringify_blocks(children);
+                self.record_string_set(&set.name, page, &text);
+            }
         }
         let result = self.blocks(children, cx, cw, depth + 1);
         let mut deferred = None;
         if framed {
             self.pending_gap = 0.0;
             if let Some(frame) = self.frames.pop() {
-                self.y -= frame.kind.padding();
+                self.y -= frame.kind.pad_bottom();
                 if defer_box_frame && self.page == start_page && self.col == start_col {
                     deferred = Some(frame);
                 } else {

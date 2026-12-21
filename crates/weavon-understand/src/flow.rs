@@ -1,4 +1,4 @@
-use weavon_ast::{Attr, Block};
+use weavon_ast::{Attr, Block, SortCold as _};
 use weavon_core::{Context, Result};
 use weavon_pages::{DocumentSummary, Rect};
 
@@ -109,7 +109,7 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
         .map(|line| line.map(Element::Text))
         .collect::<Result<Vec<_>>>()?;
     items.extend(others);
-    items.sort_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
+    items.sort_cold_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut drafts = Vec::new();
     let mut run = Vec::new();
     for item in items {
@@ -146,7 +146,7 @@ impl Geometry {
             .iter()
             .map(|line| line.bbox.x0().round() as i64)
             .collect();
-        starts.sort_unstable();
+        starts.sort_cold();
         let mut left = starts.first().copied().unwrap_or(0);
         let mut best = 0;
         for chunk in starts.chunk_by(|a, b| a == b) {
@@ -159,7 +159,7 @@ impl Geometry {
             .windows(2)
             .map(|pair| (pair[1].bbox.y0() - pair[0].bbox.y1()).max(0.0))
             .collect();
-        gaps.sort_by(f32::total_cmp);
+        gaps.sort_cold_by(f32::total_cmp);
         Self {
             left: left as f32,
             right: lines
@@ -531,7 +531,7 @@ fn code_text(lines: &[TextLine<'_>]) -> String {
         })
         .filter(|width| *width > 0.0)
         .collect();
-    widths.sort_by(f32::total_cmp);
+    widths.sort_cold_by(f32::total_cmp);
     let Some(&advance) = widths.get(widths.len() / 2) else {
         return line_text(lines);
     };
@@ -540,7 +540,7 @@ fn code_text(lines: &[TextLine<'_>]) -> String {
         .map(|pair| pair[1].bbox.y0() - pair[0].bbox.y0())
         .filter(|pitch| *pitch > 0.0)
         .collect();
-    pitches.sort_by(f32::total_cmp);
+    pitches.sort_cold_by(f32::total_cmp);
     let pitch = pitches.first().copied();
     let left = lines
         .iter()

@@ -24,7 +24,7 @@ mod edit {
         Err(weavon::Error::Option(USAGE.into()))
     }
 }
-mod extract;
+pub(crate) mod extract;
 mod fmt;
 mod font_archive;
 mod git_setup;
@@ -285,6 +285,9 @@ pub(crate) fn run_with_mode(
         let usage = job.map_or_else(|| command.usage(), |job| index::usage(job).into());
         crate::write_stdout(usage.as_bytes())?;
         return Ok(0);
+    }
+    if command != Subcommand::Extract {
+        extract::use_installed_ocr();
     }
     if let Some(job) = job {
         return index::run(job, arguments);

@@ -513,3 +513,154 @@ fn each_subcommand_keeps_the_mode_of_the_file_it_replaces() {
     }
     assert!(changed.is_empty(), "{changed:#?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn preflight_writes_each_png_only_to_a_new_or_a_regular_file() {
+    use std::os::unix::fs::{FileTypeExt as _, symlink};
+
+    let work = Work::new("preflight");
+    work.write("page.md", b"# Title\n\nOne.\n\n\\newpage\n\nTwo.\n");
+    work.write("target.png", b"kept");
+    std::fs::create_dir(work.path("real")).expect("the folder is made");
+    std::fs::create_dir(work.path("folder.png")).expect("the folder is made");
+    symlink("real", work.path("linkdir")).expect("the link is made");
+    symlink("target.png", work.path("link.png")).expect("the link is made");
+    nix::unistd::mkfifo(&work.path("fifo.png"), nix::sys::stat::Mode::S_IRWXU)
+        .expect("the FIFO is made");
+    let before = names(&work.0);
+    let mut accepted = Vec::new();
+    let mut refused = |args: &[&str]| {
+        let out = work.run(args);
+        let made = work.path("newdir").exists();
+        if out.status.code() != Some(6) || !out.stdout.is_empty() || made {
+            accepted.push(format!("{args:?} {:?} {}", out.status.code(), stderr(&out)));
+        }
+        if made {
+            std::fs::remove_dir_all(work.path("newdir")).expect("the folder is removed");
+        }
+    };
+    for overlay in [
+        "linkdir",
+        "newdir/../linkdir",
+        "link.png",
+        "fifo.png",
+        "folder.png",
+    ] {
+        refused(&["check", "--preflight", "--overlay", overlay, "page.md"]);
+    }
+    for output in [
+        "link.png",
+        "fifo.png",
+        "folder.png",
+        "linkdir/out.png",
+        "newdir/../linkdir/out.png",
+    ] {
+        refused(&["page.md", "-o", output]);
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+    assert_eq!(names(&work.0), before);
+    assert!(names(&work.path("real")).is_empty());
+    assert!(names(&work.path("folder.png")).is_empty());
+    assert_eq!(work.read("target.png"), b"kept");
+    for name in ["linkdir", "link.png"] {
+        let metadata = std::fs::symlink_metadata(work.path(name)).expect("the link stays");
+        assert!(metadata.is_symlink(), "{name}");
+    }
+    let fifo = std::fs::symlink_metadata(work.path("fifo.png")).expect("the FIFO stays");
+    assert!(fifo.file_type().is_fifo());
+}
+
+#[cfg(unix)]
+#[test]
+fn preflight_checks_each_page_file_before_it_writes_one() {
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new("preflight-pages");
+    work.write("page.md", b"# Title\n\nOne.\n\n\\newpage\n\nTwo.\n");
+    work.write("target.png", b"kept");
+    std::fs::create_dir(work.path("real")).expect("the folder is made");
+    for link in ["real/page-2.png", "real/page-2.png.json"] {
+        symlink("../target.png", work.path(link)).expect("the link is made");
+        let out = work.run(&["check", "--preflight", "--overlay", "real", "page.md"]);
+        assert_eq!(out.status.code(), Some(6), "{link}: {}", stderr(&out));
+        assert!(stderr(&out).contains(link), "{link}: {}", stderr(&out));
+        assert_eq!(names(&work.path("real")).len(), 1, "{link}");
+        std::fs::remove_file(work.path(link)).expect("the link is removed");
+    }
+    symlink("target.png", work.path("out-2.png")).expect("the link is made");
+    let out = work.run(&["page.md", "-o", "out.png"]);
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert!(stderr(&out).contains("out-2.png"), "{}", stderr(&out));
+    assert!(!work.path("out.png").exists());
+    assert_eq!(work.read("target.png"), b"kept");
+    std::fs::remove_file(work.path("out-2.png")).expect("the link is removed");
+
+    work.write("out.png", b"old");
+    let out = work.run(&["page.md", "-o", "out.png"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    for name in ["out.png", "out-2.png"] {
+        assert!(work.read(name).starts_with(b"\x89PNG"), "{name}");
+    }
+    let out = work.run(&["check", "--preflight", "--overlay", "real", "page.md"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        names(&work.path("real")),
+        [
+            "page-1.png",
+            "page-1.png.json",
+            "page-2.png",
+            "page-2.png.json"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_below_a_file_that_is_not_a_folder_stops_before_it_writes() {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let work = Work::new("file-parent");
+    work.write("doc.md", DOC);
+    work.write("new.md", b"# Title\n\nChanged.\n");
+    work.write("page.md", b"# Title\n\nOne.\n");
+    work.write("afile", b"kept");
+    nix::unistd::mkfifo(&work.path("fifo_dir"), nix::sys::stat::Mode::S_IRWXU)
+        .expect("the FIFO is made");
+    let before = names(&work.0);
+    let mut commands: Vec<Vec<&str>> = SUBCOMMANDS.iter().map(|command| command.to_vec()).collect();
+    commands.push(vec!["extract", "doc.md"]);
+    let mut runs: Vec<Vec<&str>> = Vec::new();
+    for parent in ["afile", "fifo_dir"] {
+        let outputs: &[&str] = match parent {
+            "afile" => &["afile/out.md", "afile/sub/out.md"],
+            _ => &["fifo_dir/out.md", "fifo_dir/sub/out.md"],
+        };
+        for command in &commands {
+            for output in outputs {
+                runs.push([&command[..], &["-o", output]].concat());
+            }
+        }
+        runs.push(vec!["check", "--preflight", "--overlay", parent, "page.md"]);
+    }
+    runs.push(vec!["page.md", "-o", "afile/out.png"]);
+    runs.push(vec!["page.md", "-o", "fifo_dir/out.png"]);
+    let mut accepted = Vec::new();
+    for args in &runs {
+        let out = work.run(args);
+        let parent = if args.iter().any(|arg| arg.starts_with("afile")) {
+            "afile is not a folder"
+        } else {
+            "fifo_dir is not a folder"
+        };
+        if out.status.code() != Some(6) || !out.stdout.is_empty() || !stderr(&out).contains(parent)
+        {
+            accepted.push(format!("{args:?} {:?} {}", out.status.code(), stderr(&out)));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+    assert_eq!(names(&work.0), before);
+    assert_eq!(work.read("afile"), b"kept");
+    let fifo = std::fs::symlink_metadata(work.path("fifo_dir")).expect("the FIFO stays");
+    assert!(fifo.file_type().is_fifo());
+}

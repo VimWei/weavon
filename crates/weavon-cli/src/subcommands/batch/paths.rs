@@ -278,8 +278,7 @@ pub(super) fn check_metadata_css(
     meta: &mut weavon::ast::Meta,
     key: &str,
     resource_path: &[weavon::ast::Text],
-    project_root: &Path,
-    asset_roots: &[PathBuf],
+    roots: &[&Path],
 ) -> Result<()> {
     for item in normalized_css(meta, key) {
         let css = stringify_meta(item);
@@ -289,9 +288,10 @@ pub(super) fn check_metadata_css(
         }
         for path in local_candidates(css, resource_path) {
             if let Ok(real) = path.canonicalize()
-                && !asset_roots.iter().any(|root| real.starts_with(root))
+                && !roots.iter().any(|root| real.starts_with(root))
+                && let Some(root) = roots.first()
             {
-                ensure_within_root(project_root, &path, key, css)?;
+                ensure_within_root(root, &path, key, css)?;
             }
         }
     }

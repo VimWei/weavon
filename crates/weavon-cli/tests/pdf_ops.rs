@@ -81,7 +81,8 @@ fn pdf_info_reports_the_revision_and_never_writes() {
     let bytes = work.read("input.pdf");
     let hash = sha256_hex(&bytes);
     let expected = format!(
-        "PDF 1.7\nPages: 1\nBytes: {}\nSHA-256: {hash}\n",
+        "PDF 1.7\nPages: 1\nBytes: {}\nSHA-256: {hash}\nTitle: Tagged pages\n\
+         Creator: Weavon\nProducer: Weavon Embedded PDF Engine\n",
         bytes.len()
     );
     assert_eq!(work.ok(&["pdf", "info", "input.pdf"]), expected);
@@ -128,6 +129,27 @@ fn pdf_info_reports_the_revision_and_never_writes() {
     assert_eq!(
         work.ok(&["--compat=pandoc", "-f", "markdown", "-t", "plain", "pdf"]),
         "Ordinary input\n"
+    );
+}
+
+/// Regression: `pdf info` did not show the document information.
+#[test]
+fn pdf_info_shows_the_document_information() {
+    let work = Work::new("info-fields");
+    work.write("r.md", b"---\ntitle: Report\nauthor: Ada\n---\n\nText.\n");
+    work.ok(&["r.md", "-o", "r.pdf"]);
+    let info = work.ok(&["pdf", "info", "r.pdf"]);
+    assert!(info.starts_with("PDF 1."), "{info}");
+    assert!(
+        info.ends_with(
+            "Title: Report\nAuthor: Ada\nCreator: Weavon\nProducer: Weavon Embedded PDF Engine\n"
+        ),
+        "{info}"
+    );
+    let json = work.ok(&["pdf", "info", "r.pdf", "--json"]);
+    assert!(
+        json.contains(r#""info":{"Title":"Report","Author":"Ada","#),
+        "{json}"
     );
 }
 
@@ -450,14 +472,15 @@ fn a_stamp_keeps_a_pdfua_file_valid_and_poppler_reads_its_text() {
         "stamp",
         "input.pdf",
         "--text",
-        "Draft 中",
+        "Draft \u{10FFFD}",
         "-o",
         "stamped.pdf",
     ];
     assert_eq!(
         error(&work, &args, 4),
-        "The stamp font has no glyph for '中'.\n"
+        "No installed font has a glyph for each character of the stamp text. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it.\n"
     );
+    assert!(!work.0.join("stamped.pdf").exists());
 }
 
 #[cfg(feature = "pdf-edit")]
@@ -609,6 +632,11 @@ fn info_writes_the_facts_as_json() {
             "pages": 1,
             "bytes": data.len(),
             "sha256": sha256_hex(&data),
+            "info": {
+                "Title": "Tagged pages",
+                "Creator": "Weavon",
+                "Producer": "Weavon Embedded PDF Engine",
+            },
         })
     );
 }

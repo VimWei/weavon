@@ -3,7 +3,8 @@ use std::path::Path;
 use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::{Error, Result};
 use weavon_cos::{
-    CosError, LeakPlace, ObjRef, Rect, RedactTarget, RedactionReport, verify_redaction,
+    CosDoc, CosError, Dict, IncrementalWriter, LeakPlace, ObjRef, Object, Rect, RedactOptions,
+    RedactTarget, RedactionReport, redact_pdf, verify_redaction,
 };
 
 use super::MAX_BYTES;
@@ -50,6 +51,77 @@ fn region(text: &str) -> Option<RedactTarget> {
         page: page.trim().parse().ok()?,
         rect: Rect::new(x0, y0, x1, y1)?,
     })
+}
+
+fn damaged(error: CosError) -> Error {
+    match error {
+        CosError::Malformed { .. } => failed(format_args!(
+            "{error}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf"
+        )),
+        error => failed(error),
+    }
+}
+
+/// Removes each term from the pages and the strings of a PDF and keeps the
+/// layout, the images and the form fields. With `scrub_metadata`, the
+/// document information and the XMP metadata of the catalog go too.
+pub(crate) fn redact_in_place(
+    input: Vec<u8>,
+    terms: &[String],
+    ignore_case: bool,
+    scrub_metadata: bool,
+) -> Result<Vec<u8>> {
+    let mut source = SliceSource(input);
+    if scrub_metadata {
+        let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
+        let bytes = without_metadata(&doc).map_err(failed)?;
+        source = SliceSource(bytes);
+    }
+    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
+    let targets: Vec<RedactTarget> = terms
+        .iter()
+        .filter(|term| !term.trim().is_empty())
+        .map(|term| RedactTarget::Text {
+            text: term.clone(),
+            ignore_case,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let stats = redact_pdf(&doc, &targets, &RedactOptions::default(), &mut out).map_err(failed)?;
+    if stats.unchecked != 0 {
+        return Err(failed(
+            "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
+        ));
+    }
+    Ok(out)
+}
+
+fn without_metadata(doc: &CosDoc<'_>) -> std::result::Result<Vec<u8>, CosError> {
+    let mut writer = IncrementalWriter::new(doc)?;
+    match doc.trailer().get(b"Info") {
+        Some(Object::Ref(r)) => writer.set_object(*r, Object::Dict(Dict::new())),
+        Some(_) => {
+            let r = writer.add_object(Object::Dict(Dict::new()));
+            writer.set_info_ref(r);
+        }
+        None => {}
+    }
+    if let Some(Object::Ref(root)) = doc.trailer().get(b"Root")
+        && let Some(mut catalog) = doc
+            .get_object(*root)?
+            .as_object()
+            .and_then(Object::as_dict)
+            .cloned()
+        && let Some(metadata) = catalog.remove(b"Metadata")
+    {
+        if let Object::Ref(r) = metadata {
+            writer.free_object(r);
+        }
+        writer.set_object(*root, Object::Dict(catalog));
+    }
+    let mut out = Vec::new();
+    writer.write_to(&mut out)?;
+    Ok(out)
 }
 
 pub(super) fn check(args: &[String]) -> Result<i32> {

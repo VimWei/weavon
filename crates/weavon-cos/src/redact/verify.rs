@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
-use weavon_core::byte_source::{ByteSource, SliceSource};
+use weavon_core::byte_source::ByteSource;
 
 use crate::content::{self, Item};
 use crate::cursor::read_range;
@@ -8,7 +9,7 @@ use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
 use crate::error::{CosError, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
-use crate::limits::{CosLimits, Limit};
+use crate::limits::{CosLimits, FormWork, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
@@ -16,9 +17,11 @@ use crate::page_edit::{content_refs, join_content};
 use crate::pages::Page;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{GlyphData, RedactTarget, cmap_text, glyph_data, image_text};
+use crate::redact::{
+    GlyphData, RedactTarget, cmap_text, glyph_data, image_text, inline_image, readable,
+};
 use crate::repair;
-use crate::stream::{self, Codec};
+use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
 
@@ -164,6 +167,8 @@ pub fn verify_redaction(
         earlier: false,
         newest: BTreeMap::new(),
         walked: BTreeSet::new(),
+        work: FormWork::default(),
+        forms: HashMap::new(),
     };
     let doc = CosDoc::open(source, limits)?;
     check.pages(&doc)?;
@@ -256,7 +261,11 @@ struct Check<'p> {
     earlier: bool,
     newest: BTreeMap<ObjRef, Option<Object>>,
     walked: BTreeSet<u64>,
+    work: FormWork,
+    forms: HashMap<ObjRef, Option<Form>>,
 }
+
+type Form = (Rc<[u8]>, Option<Dict>);
 
 impl Check<'_> {
     fn leak(&mut self, pattern: usize, place: LeakPlace) -> bool {
@@ -335,9 +344,7 @@ impl Check<'_> {
             self.unchecked.insert(r);
             return Ok(());
         }
-        if live && self.glyph_data.programs.contains(&r) {
-            return Ok(());
-        }
+        let program = live && self.glyph_data.programs.contains(&r);
         let is_map = live && self.glyph_data.maps.contains(&r);
         let Some((data, codec)) = readable(doc.decode_to_codec(stream))? else {
             self.unchecked.insert(r);
@@ -345,6 +352,7 @@ impl Check<'_> {
         };
         self.data(r, &data, &codec, is_map);
         if codec.is_empty()
+            && !program
             && !attached
             && !self.walked.contains(&stream.data_offset)
             && content::shows_text(&data, doc.limits())?
@@ -482,6 +490,8 @@ impl Check<'_> {
         page: &Page,
         areas: &[(usize, Bounds)],
     ) -> Result<()> {
+        self.work = FormWork::default();
+        self.forms.clear();
         let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
         let refs = content_refs(overlay, page.dict.get(b"Contents"))?;
         let mut data = Vec::new();
@@ -545,6 +555,8 @@ impl Check<'_> {
         data: &[u8],
         resources: &Dict,
     ) -> Result<()> {
+        self.work = FormWork::default();
+        self.forms.clear();
         let stack = &mut vec![r];
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
         self.page_text(&shown.glyphs, &[r]);
@@ -565,6 +577,23 @@ impl Check<'_> {
             self.unchecked.insert(r);
         }
         Ok(data)
+    }
+
+    /// The content and the own resources of a form, read one time for each
+    /// page.
+    fn form(&mut self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Option<Form>> {
+        if let Some(form) = self.forms.get(&r) {
+            return Ok(form.clone());
+        }
+        let mut form = None;
+        if let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))?
+            && let Some(data) = self.content(overlay, r, &stream)?
+        {
+            let own = overlay.dict(stream.dict.get(b"Resources"))?;
+            form = Some((Rc::from(data), own));
+        }
+        self.forms.insert(r, form.clone());
+        Ok(form)
     }
 
     fn shown_at(&self, owners: &[ObjRef]) -> LeakPlace {
@@ -614,9 +643,19 @@ impl Check<'_> {
             self.unchecked.extend(owners);
             return Ok(Shown::default());
         };
+        if !stack.is_empty() {
+            overlay
+                .limits()
+                .run_forms(&mut self.work, items.len() as u64, 0)?;
+        }
         self.marked_content(&items, owners);
-        self.inline_images(&items, owners, overlay.limits())?;
+        self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
+        if !stack.is_empty() {
+            overlay
+                .limits()
+                .run_forms(&mut self.work, 0, found.glyphs.len() as u64)?;
+        }
         let mut painted: Vec<Bounds> = found
             .marks
             .values()
@@ -641,15 +680,10 @@ impl Check<'_> {
                 self.unchecked.insert(*r);
                 continue;
             }
-            let Some((_, stream)) = overlay.stream(Some(&Object::Ref(*r)))? else {
+            let Some((form, own)) = self.form(overlay, *r)? else {
                 continue;
             };
-            let Some(form) = self.content(overlay, *r, &stream)? else {
-                continue;
-            };
-            let own = overlay
-                .dict(stream.dict.get(b"Resources"))?
-                .unwrap_or_else(|| resources.clone());
+            let own = own.unwrap_or_else(|| resources.clone());
             stack.push(*r);
             let inner = self.glyphs(overlay, &form, &[*r], &own, *ctm, stack)?;
             stack.pop();
@@ -663,38 +697,19 @@ impl Check<'_> {
         })
     }
 
-    fn inline_images(
-        &mut self,
-        items: &[Item],
-        owners: &[ObjRef],
-        limits: &CosLimits,
-    ) -> Result<()> {
+    fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {
         let Some(&r) = owners.first().filter(|_| !self.patterns.is_empty()) else {
             return Ok(());
         };
+        let mut images = Vec::new();
         for item in items {
-            let Item::Image { dict, data } = item else {
-                continue;
-            };
-            let mut filters = Dict::new();
-            for (short, key) in [(&b"F"[..], "Filter"), (b"DP", "DecodeParms")] {
-                if let Some(value) = dict.get(short).or_else(|| dict.get(key.as_bytes())) {
-                    filters.insert(key, value.clone());
-                }
+            if let Item::Image { dict, data } = item {
+                images.push(inline_image(dict, data, doc)?);
             }
-            let direct = &mut |value: &Object| Ok(value.clone());
-            let Some((steps, codec)) =
-                skip_damage(stream::split_at_image_codec(&filters, 0, direct))?
-            else {
-                continue;
-            };
-            if codec.is_empty() || steps.is_empty() {
-                continue;
-            }
-            let source = SliceSource(data.as_slice());
-            let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
-            match readable(decoded)? {
-                Some(data) => self.data(r, &data, &codec, false),
+        }
+        for image in images {
+            match image {
+                Some((data, codec)) => self.data(r, &data, &codec, false),
                 None => {
                     self.unchecked.insert(r);
                 }
@@ -720,14 +735,6 @@ impl Check<'_> {
                 }
             }
         }
-    }
-}
-
-fn readable<T>(result: Result<T>) -> Result<Option<T>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => Err(error),
-        Err(_) => Ok(None),
     }
 }
 

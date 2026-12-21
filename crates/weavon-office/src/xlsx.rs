@@ -7,18 +7,19 @@ use weavon_archive::xml::XmlElement;
 use weavon_ast::{
     Attr, Block, Cell, Inline, Pandoc, Row, SortCold as _, Target, json::show_double,
 };
-use weavon_core::{BinaryReader, Context, ReaderOptions, locator};
+use weavon_core::{BinaryReader, Context, FormatId, ReaderOptions, locator};
 
 use crate::package::{Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table};
 
 mod book;
 mod format;
+mod rich_text;
 mod worksheet;
 
 pub use book::sheet_cells;
 
 use book::{Book, SheetRef};
-use format::{Font, NumFmtKind, font_styles, format_excel_date_time, format_excel_general};
+use format::{Font, NumFmtKind, font_styles, format_excel_general, format_excel_styled_number};
 use worksheet::{
     extract_sheet_rows_inner, extract_sheet_values_inner, finalize_occupied, lookup_shared_string,
     parse_excel_bool,
@@ -155,15 +156,36 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                     if let (Some(position), Some(rel)) = (position, relationship)
                         && rel.external
                         && rel_kind(rel, "hyperlink")
-                        && link.attr_unqualified("location").is_none_or(str::is_empty)
                         && rel.target.split_once("://").is_some_and(|(scheme, rest)| {
                             !rest.is_empty()
                                 && (scheme.eq_ignore_ascii_case("https")
                                     || scheme.eq_ignore_ascii_case("http"))
                         })
                     {
-                        let title = link.attr_unqualified("tooltip").unwrap_or_default();
-                        links.insert(position, (rel.target.as_str(), title));
+                        let location = link.attr_unqualified("location").unwrap_or_default();
+                        let fragment = location.strip_prefix('#').unwrap_or(location);
+                        if !location.is_empty() {
+                            let path = rel.target.split('?').next().unwrap_or_default();
+                            let html = path
+                                .split_once("://")
+                                .and_then(|(_, rest)| rest.split_once('/'))
+                                .and_then(|(_, path)| path.rsplit_once('.'))
+                                .is_some_and(|(_, ext)| {
+                                    ext.eq_ignore_ascii_case(FormatId::Html.as_str())
+                                        || ext.eq_ignore_ascii_case("htm")
+                                });
+                            if !html || rel.target.contains('#') || fragment.is_empty() {
+                                continue;
+                            }
+                        }
+                        links.insert(
+                            position,
+                            CellLink {
+                                url: rel.target.as_str(),
+                                title: link.attr_unqualified("tooltip").unwrap_or_default(),
+                                fragment,
+                            },
+                        );
                     }
                 }
             }
@@ -208,6 +230,32 @@ fn shared_text(element: &XmlElement, ns: &str) -> String {
 }
 
 type CellPos = (usize, usize);
+
+struct CellLink<'a> {
+    url: &'a str,
+    title: &'a str,
+    fragment: &'a str,
+}
+
+impl CellLink<'_> {
+    fn target(&self, package: &Package<'_>, remaining_text: &mut u64) -> Result<Target> {
+        let bytes = self.url.len().saturating_add(self.title.len());
+        let bytes = if self.fragment.is_empty() {
+            bytes
+        } else {
+            bytes.saturating_add(self.fragment.len()).saturating_add(1)
+        };
+        *remaining_text = remaining_text
+            .checked_sub(bytes as u64)
+            .ok_or_else(|| package.error("Cell link exceeds the output limit"))?;
+        let url = if self.fragment.is_empty() {
+            weavon_core::shared::text_from(self.url)
+        } else {
+            weavon_core::shared::text_owned(weavon_data::concat3(self.url, "#", self.fragment))
+        };
+        Ok(Target::new(url, self.title))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct MergeRect {
@@ -315,7 +363,7 @@ fn sheet_table(
     book: &mut Book<'_>,
     root: &XmlElement,
     data: &XmlElement,
-    links: &HashMap<(usize, usize), (&str, &str)>,
+    links: &HashMap<CellPos, CellLink<'_>>,
     remaining_cells: &mut usize,
 ) -> Result<Option<Block>> {
     let occupied = occupied_cells(data, &book.ns);
@@ -348,9 +396,11 @@ fn sheet_table(
     let mut contents: Vec<((usize, usize), Vec<Inline>)> = Vec::new();
     for ((row, col), cell) in occupied {
         let mut inlines = book.cell_inlines(cell)?;
-        let has_text = inlines
-            .iter()
-            .any(|inline| matches!(inline, Inline::Str(_)));
+        let has_text = inlines.iter().any(|inline| match inline {
+            Inline::Str(_) => true,
+            Inline::Strikeout(items) => items.iter().any(|item| matches!(item, Inline::Str(_))),
+            _ => false,
+        });
         if has_text {
             last_nonempty = last_nonempty.max(row);
         }
@@ -363,16 +413,9 @@ fn sheet_table(
             }
         }
         if !inlines.is_empty() {
-            if has_text && let Some(&(url, title)) = links.get(&(row, col)) {
-                book.remaining_text = book
-                    .remaining_text
-                    .checked_sub(url.len().saturating_add(title.len()) as u64)
-                    .ok_or_else(|| book.package.error("Cell link exceeds the output limit"))?;
-                inlines = vec![Inline::link(
-                    Attr::default(),
-                    inlines,
-                    Target::new(url, title),
-                )];
+            if has_text && let Some(link) = links.get(&(row, col)) {
+                let target = link.target(&book.package, &mut book.remaining_text)?;
+                inlines = vec![Inline::link(Attr::default(), inlines, target)];
             }
             contents.push(((row, col), inlines));
         }
@@ -475,15 +518,16 @@ fn inline_string(
     cell: &XmlElement,
     ns: &str,
     remaining_text: &mut u64,
+    native: bool,
 ) -> Result<Vec<Inline>> {
     let Some(item) = cell.child(ns, "is") else {
         return Ok(Vec::new());
     };
-    let text = SharedText::from(shared_text(item, ns));
+    let text = SharedText::from_item(item, ns, native);
     *remaining_text = remaining_text
         .checked_sub(text.bytes)
         .ok_or_else(|| package.error("Cell text exceeds the output limit"))?;
-    Ok(text_inlines(&text.text))
+    Ok(text.inlines(native))
 }
 
 /// Returns the inlines of a boolean cell (`t="b"`): `TRUE` or `FALSE`, as
@@ -502,7 +546,8 @@ fn read_value(
     value: &str,
     strings: &[SharedText],
     remaining_text: &mut u64,
-    native: bool,
+    native_values: bool,
+    native_breaks: bool,
 ) -> Result<Vec<Inline>> {
     let cell_type = cell.attr_unqualified("t");
     if cell_type == Some("s") {
@@ -510,18 +555,18 @@ fn read_value(
             *remaining_text = remaining_text
                 .checked_sub(shared.bytes)
                 .ok_or_else(|| package.error("Shared strings exceed the output limit"))?;
-            Ok(text_inlines(&shared.text))
+            Ok(shared.inlines(native_breaks))
         } else {
             Ok(Vec::new())
         }
-    } else if (!native || cell_type != Some("str"))
+    } else if (!native_values || cell_type != Some("str"))
         && let Some(number) = read_double(value)
     {
         Ok(vec![Inline::Str(weavon_core::shared::text_owned(
             show_double(number),
         ))])
     } else {
-        Ok(text_inlines(value))
+        Ok(cell_text_inlines(value, native_breaks))
     }
 }
 
@@ -621,16 +666,52 @@ fn read_double(value: &str) -> Option<f64> {
 struct SharedText {
     text: String,
     bytes: u64,
+    struck: Option<Box<[Inline]>>,
 }
 
-impl From<String> for SharedText {
-    fn from(text: String) -> Self {
+impl SharedText {
+    fn from_item(item: &XmlElement, ns: &str, native: bool) -> Self {
+        let mut text = Self::new(shared_text(item, ns), native);
+        if native && let Some(inlines) = rich_text::struck_inlines(item, ns) {
+            let count = inlines.len().saturating_add(
+                inlines
+                    .iter()
+                    .map(|inline| match inline {
+                        Inline::Strikeout(items) => items.len(),
+                        _ => 0,
+                    })
+                    .sum::<usize>(),
+            );
+            text.bytes = text
+                .text
+                .len()
+                .saturating_add(count.saturating_mul(std::mem::size_of::<Inline>()))
+                as u64;
+            text.struck = Some(inlines.into_boxed_slice());
+        }
+        text
+    }
+
+    fn inlines(&self, native_breaks: bool) -> Vec<Inline> {
+        self.struck.as_deref().map_or_else(
+            || cell_text_inlines(&self.text, native_breaks),
+            <[Inline]>::to_vec,
+        )
+    }
+}
+
+impl SharedText {
+    fn new(text: String, native: bool) -> Self {
         let mut count = 0;
-        split_text(&text, |_| count += 1);
+        split_text(&text, native, |_| count += 1);
         let bytes = text
             .len()
             .saturating_add(count * std::mem::size_of::<Inline>()) as u64;
-        Self { text, bytes }
+        Self {
+            text,
+            bytes,
+            struck: None,
+        }
     }
 }
 
@@ -641,20 +722,27 @@ enum TextPart<'a> {
 }
 
 fn text_inlines(text: &str) -> Vec<Inline> {
+    cell_text_inlines(text, false)
+}
+
+fn cell_text_inlines(text: &str, native: bool) -> Vec<Inline> {
     let mut result = Vec::new();
-    split_text(text, |part| {
+    split_text(text, native, |part| {
         result.push(match part {
             TextPart::Word(word) => Inline::Str(weavon_core::shared::text_from(word)),
             TextPart::Space => Inline::Space,
+            TextPart::Break if native => Inline::LineBreak,
             TextPart::Break => Inline::SoftBreak,
         })
     });
     result
 }
 
-fn split_text<'a>(text: &'a str, mut emit: impl FnMut(TextPart<'a>)) {
+fn split_text<'a>(text: &'a str, native: bool, mut emit: impl FnMut(TextPart<'a>)) {
     let mut word_start = 0;
     let mut whitespace = None;
+    let mut previous_cr = false;
+    let pending = |part: &TextPart<'_>| !native || !matches!(part, TextPart::Break);
     for (index, ch) in text.char_indices() {
         let separator = match ch {
             '\r' | '\n' => Some(TextPart::Break),
@@ -667,16 +755,25 @@ fn split_text<'a>(text: &'a str, mut emit: impl FnMut(TextPart<'a>)) {
                     text, word_start, index,
                 )));
             }
+            // Emit each authored line break, counting CRLF as one.
+            if !pending(&separator) && (ch != '\n' || !previous_cr) {
+                emit(TextPart::Break);
+            }
             if whitespace.is_none() || matches!(separator, TextPart::Break) {
                 whitespace = Some(separator);
             }
         } else if let Some(separator) = whitespace.take() {
-            emit(separator);
+            if pending(&separator) {
+                emit(separator);
+            }
             word_start = index;
         }
+        previous_cr = ch == '\r';
     }
     if let Some(separator) = whitespace {
-        emit(separator);
+        if pending(&separator) {
+            emit(separator);
+        }
     } else if word_start < text.len() {
         emit(TextPart::Word(weavon_core::shared::str_from(
             text, word_start,
@@ -721,12 +818,105 @@ mod tests {
             ("xl/worksheets/sheet1.xml", sheet_xml.to_owned()),
         ];
         for (name, body) in parts {
-            zip.write_deflated(name, body.as_bytes()).unwrap();
+            if !extra_parts.iter().any(|(part, _)| *part == name) {
+                zip.write_deflated(name, body.as_bytes()).unwrap();
+            }
         }
         for &(name, body) in extra_parts {
             zip.write_deflated(name, body.as_bytes()).unwrap();
         }
         zip.finish().unwrap()
+    }
+
+    #[test]
+    fn native_xlsx_keeps_line_breaks_within_cells() {
+        use weavon_core::CompatMode;
+        let sheet = format!(
+            r#"<worksheet xmlns="{S}"><sheetData>
+<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Morning&#10;Afternoon</t></is></c><c r="C1" t="s"><v>1</v></c></row>
+</sheetData></worksheet>"#
+        );
+        let strings = "<si><t>First&#13;&#10;&#10;Second</t></si><si><t>Plain text</t></si>";
+        let bytes = build_workbook_with_strings(&sheet, strings);
+        let native = read_xlsx_table(&bytes, &mut Context::pure().with_compat(CompatMode::Native))
+            .unwrap()
+            .unwrap();
+        let compat = read_xlsx_table(&bytes, &mut Context::pure())
+            .unwrap()
+            .unwrap();
+        let expected = |line: Inline, blank: bool| {
+            let mut inlines = vec![Inline::Str("First".into()), line.clone()];
+            if blank {
+                inlines.push(line);
+            }
+            inlines.push(Inline::Str("Second".into()));
+            vec![Block::Plain(inlines)]
+        };
+        assert_eq!(
+            native.head.rows[0].cells[0].content,
+            expected(Inline::LineBreak, true)
+        );
+        assert_eq!(
+            compat.head.rows[0].cells[0].content,
+            expected(Inline::SoftBreak, false)
+        );
+        assert_eq!(
+            native.head.rows[0].cells[1].content,
+            [Block::Plain(vec![
+                Inline::Str("Morning".into()),
+                Inline::LineBreak,
+                Inline::Str("Afternoon".into())
+            ])]
+        );
+        assert_eq!(cell_text(&native.head.rows[0].cells[2]), "Plain text");
+        assert_eq!(native.head.rows[0].cells[2], compat.head.rows[0].cells[2]);
+    }
+
+    #[test]
+    fn native_xlsx_preserves_struck_runs_in_cell_text() {
+        let rich = r#"<r><t xml:space="preserve">Replace </t></r>
+<r><rPr><strike/></rPr><t>ceiling fan</t></r>
+<r><rPr><strike val="0"/></rPr><t xml:space="preserve"> wall switch</t></r>"#;
+        let sheet = format!(
+            r#"<worksheet xmlns="{S}"><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>Inline</t></is></c><c r="B1" t="inlineStr"><is><t>Shared</t></is></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is>{rich}</is></c><c r="B2" t="s"><v>0</v></c></row>
+<row r="3"><c r="A3" t="inlineStr"><is><r><rPr><strike val="1"/></rPr><t>Cancelled</t></r></is></c></row>
+</sheetData></worksheet>"#
+        );
+        let strings = format!("<sst xmlns=\"{S}\"><si>{rich}</si></sst>");
+        let rels = format!(
+            r#"<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="{R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{R}/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#
+        );
+        let bytes = build_workbook_with_parts(
+            &sheet,
+            &[
+                ("xl/_rels/workbook.xml.rels", &rels),
+                ("xl/sharedStrings.xml", &strings),
+            ],
+        );
+        let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let table = read_xlsx_table(&bytes, &mut native).unwrap().unwrap();
+        let body = &table.bodies[0].body;
+        assert_eq!(body.len(), 2);
+        let expected = vec![
+            Inline::Str("Replace".into()),
+            Inline::Space,
+            Inline::Strikeout(text_inlines("ceiling fan")),
+            Inline::Space,
+            Inline::Str("wall".into()),
+            Inline::Space,
+            Inline::Str("switch".into()),
+        ];
+        for cell in &body[0].cells {
+            assert_eq!(cell.content, [Block::Plain(expected.clone())]);
+        }
+        assert_eq!(
+            body[1].cells[0].content,
+            [Block::Plain(vec![Inline::Strikeout(text_inlines(
+                "Cancelled"
+            ))])]
+        );
     }
 
     #[test]
@@ -766,6 +956,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn native_xlsx_preserves_the_location_of_an_external_web_link() {
+        let sheet = format!(
+            r#"<worksheet xmlns="{S}" xmlns:r="{R}"><sheetData>
+<row r="1"><c r="A1" t="str"><v>Reference</v></c></row>
+<row r="2"><c r="A2" t="str"><v>Calibration guide</v></c></row>
+</sheetData><hyperlinks><hyperlink ref="A2" r:id="rId1" location="calibration" tooltip="Calibration"/></hyperlinks></worksheet>"#
+        );
+        let rels = format!(
+            r#"<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="{R}/hyperlink" Target="https://example.com/manual.html" TargetMode="External"/></Relationships>"#
+        );
+        let bytes =
+            build_workbook_with_parts(&sheet, &[("xl/worksheets/_rels/sheet1.xml.rels", &rels)]);
+        let table = read_xlsx_table(
+            &bytes,
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap()
+        .unwrap();
+        let [Block::Plain(inlines)] = table.bodies[0].body[0].cells[0].content.as_slice() else {
+            panic!("expected label");
+        };
+        assert_eq!(weavon_core::shared::stringify(inlines), "Calibration guide");
+        assert!(matches!(inlines.as_slice(), [Inline::Link(link)]
+            if link.2.url == "https://example.com/manual.html#calibration"
+                && link.2.title == "Calibration"));
     }
 
     fn cell_text(cell: &Cell) -> String {

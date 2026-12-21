@@ -13,6 +13,7 @@ Options:
       --clean             Remove markup from the document.
       --main-content      Extract the main article of an HTML page.
       --envelope          Wrap the output in an untrusted-document envelope.
+                          JSON and chunks output get its one-line JSON form.
       --allow-network     Permit HTTP and HTTPS input.
       --timeout SECS      Time limit in seconds (default: 30).
       --ocr CMD           Run CMD for each scanned PDF page. CMD reads a one-page PDF of

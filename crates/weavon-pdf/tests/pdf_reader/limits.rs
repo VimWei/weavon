@@ -230,6 +230,57 @@ fn c1_h1_long_names_are_shared() {
 }
 
 #[test]
+fn a_cut_cmap_gives_one_warning_for_the_document() {
+    let cut_warnings = |context: &Context| {
+        context
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.code == PAGE_TRUNCATED_DIAGNOSTIC_CODE
+                    && diagnostic.message.contains("CMap")
+            })
+            .count()
+    };
+    let content = b"BT /F1 12 Tf 72 700 Td <01> Tj ET";
+    let normal = filler_cmap("0100", "01FF", "0041");
+    let (doc, context) = read(&cmap_fonts_pdf(content, &[normal]));
+    assert_eq!(block_text(&doc.blocks).trim(), "Z");
+    assert_eq!(cut_warnings(&context), 0);
+
+    // Each CMap has 1.5 MiB of text and keeps 1 MiB, so each one is cut.
+    let cut = filler_cmap("0000", "BFFF", &"0041".repeat(32));
+    let mut content = b"BT 12 TL 72 700 Td ".to_vec();
+    for font in 1..=10 {
+        content.extend(format!("/F{font} 12 Tf <01> Tj T* ").bytes());
+    }
+    content.extend_from_slice(b"ET");
+    let pdf = cmap_fonts_pdf(&content, &vec![cut; 10]);
+    let (_, context) = read(&pdf);
+    assert_eq!(cut_warnings(&context), 1);
+
+    let context = Context::pure();
+    for blocks in [false, true] {
+        let mut pages = weavon_pdf::extract_pdf_pages(&pdf, &context).unwrap();
+        if blocks {
+            for page in pages.page_blocks() {
+                page.unwrap();
+            }
+        } else {
+            for page in pages.by_ref() {
+                page.unwrap();
+            }
+        }
+        let warnings = pages
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.message.contains("CMap"))
+            .collect::<Vec<_>>();
+        assert_eq!(warnings.len(), 1, "blocks {blocks}: {warnings:?}");
+        assert_eq!(warnings[0].code, PAGE_TRUNCATED_DIAGNOSTIC_CODE);
+    }
+}
+
+#[test]
 fn h2_cmap_destinations_and_text_have_limits() {
     // One `bfrange` of 65,535 codes with a 4 KB destination. Each code
     // used to keep the whole destination.

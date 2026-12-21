@@ -6,6 +6,7 @@ use weavon::ast::slicing::SliceExt as _;
 use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
+use super::super::document::{StagedOutputs, check_output_file};
 use super::{
     Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
 };
@@ -222,6 +223,29 @@ fn run(
     if pages.page_count() == 0 {
         return Err(Error::Pdf("The PDF has no pages.".into()).into());
     }
+    let output = output.map(|path| {
+        if sheet && !is_png(&path) {
+            weavon::ast::join_text!(path, "/contact-sheet.png")
+        } else {
+            path
+        }
+    });
+    let needs = if check { "--overlay takes" } else { "-o takes" };
+    if let Some(path) = &output {
+        for number in 1..=if sheet { 1 } else { pages.page_count() } {
+            let (png, sidecar) = files(path, number);
+            for file in std::iter::once(&png).chain(overlay.then_some(&sidecar)) {
+                refuse_output_over_input(&input, Some(file))?;
+                if check && Path::new(file).symlink_metadata().is_ok() {
+                    return Err(crate::opt_err_fmt(format_args!(
+                        "{file} exists. Give --overlay a new name."
+                    ))
+                    .into());
+                }
+                check_output_file(file, needs)?;
+            }
+        }
+    }
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
     let scale = if sheet && output.is_some() {
@@ -230,6 +254,7 @@ fn run(
     } else {
         1
     };
+    let mut outputs = StagedOutputs::default();
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
@@ -268,66 +293,52 @@ fn run(
                 tiles.push(tile);
             } else {
                 save(
-                    &input,
-                    path,
-                    page.number.get(),
+                    &mut outputs,
+                    files(path, page.number.get() as usize),
                     &tile,
                     overlay.then_some(local),
-                    check,
+                    needs,
                 )?;
             }
         }
     }
     if sheet && let Some(path) = output {
         let image = raster::sheet(tiles, &mut findings, scale, overlay)?;
-        let path = if is_png(&path) {
-            path
-        } else {
-            weavon::ast::join_text!(path, "/contact-sheet.png")
-        };
         save(
-            &input,
-            &path,
-            1,
+            &mut outputs,
+            files(&path, 1),
             &image,
             overlay.then_some(&findings),
-            check,
+            needs,
         )?;
     }
+    outputs.commit()?;
     Ok(findings)
 }
 
-fn save(
-    input: &str,
-    path: &str,
-    number: u32,
-    image: &weavon_vector::Rgba8,
-    findings: Option<&[Finding]>,
-    fresh: bool,
-) -> CliResult<()> {
-    let out = if !is_png(path) {
+fn files(path: &str, number: usize) -> (String, String) {
+    let png = if !is_png(path) {
         weavon::ast::join_text!(path, "/page-", number, ".png")
     } else if number == 1 {
         path.to_owned()
     } else {
         weavon::ast::join_text!(path.at(..path.len() - 4), "-", number, ".png")
     };
-    let sidecar = weavon::ast::join_text!(out, ".json");
-    refuse_output_over_input(input, Some(&out))?;
-    refuse_output_over_input(input, findings.map(|_| sidecar.as_str()))?;
-    if fresh
-        && let Some(path) = [&out, &sidecar]
-            .into_iter()
-            .find(|path| Path::new(path).symlink_metadata().is_ok())
-    {
-        return Err(
-            crate::opt_err_fmt(format_args!("{path} exists. Give --overlay a new name.")).into(),
-        );
-    }
+    let sidecar = weavon::ast::join_text!(png, ".json");
+    (png, sidecar)
+}
+
+fn save(
+    outputs: &mut StagedOutputs,
+    (png, sidecar): (String, String),
+    image: &weavon_vector::Rgba8,
+    findings: Option<&[Finding]>,
+    needs: &str,
+) -> CliResult<()> {
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
-    crate::convert::replace_atomically(&out, &bytes)?;
+    outputs.stage(&png, &bytes, needs)?;
     if let Some(items) = findings {
-        crate::convert::replace_atomically(&sidecar, json(items).as_bytes())?;
+        outputs.stage(&sidecar, json(items).as_bytes(), needs)?;
     }
     Ok(())
 }

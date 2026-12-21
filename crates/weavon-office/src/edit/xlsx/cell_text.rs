@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_archive::xml::Splice;
+use weavon_ast::SortCold as _;
 use weavon_core::locator::Cell;
 use weavon_core::revision::EditChange;
 
@@ -193,7 +194,7 @@ fn add_strings(
         .filter(|&item| tree.is(item, Vocab::Spreadsheet, "si"))
         .collect();
     let mut order: Vec<(usize, usize)> = new_index.iter().map(|(&old, &new)| (new, old)).collect();
-    order.sort_unstable();
+    order.sort_cold();
     let mut added = Vec::new();
     for (_, old) in order {
         let item = *items

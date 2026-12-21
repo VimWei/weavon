@@ -287,10 +287,6 @@ impl FieldTree {
         Ok(())
     }
 
-    pub(crate) fn find(&self, name: &str) -> Option<&TerminalField> {
-        self.fields.iter().find(|field| field.name == name)
-    }
-
     /// Returns the `/DA` of the field, or the `/DA` of the form when the
     /// field has none (ISO 32000-1, 12.7.3.3).
     pub(crate) fn default_appearance(&self, field: &TerminalField) -> Vec<u8> {

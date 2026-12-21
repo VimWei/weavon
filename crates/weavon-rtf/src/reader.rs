@@ -42,6 +42,7 @@ impl Default for State {
 #[derive(Clone, Copy, Default)]
 struct Paragraph {
     level: Option<i64>,
+    rtl: bool,
     table: usize,
     list: Option<i64>,
     list_level: usize,
@@ -282,6 +283,7 @@ fn format_enabled(name: &str, value: i64) -> bool {
 #[derive(Default)]
 struct Definitions {
     fonts: Vec<i64>,
+    font_pages: std::collections::BTreeMap<i64, CodePage>,
     styles: Vec<(i64, Style)>,
     resolved: Vec<(i64, Style)>,
     lists: Vec<(i64, Vec<Level>)>,
@@ -426,6 +428,14 @@ impl Parser<'_> {
             }
             _ => Block::Para(items),
         };
+        let block = if output.para.rtl && self.context.compat_mode().is_native() {
+            Block::div(
+                Attr::new("", vec![], vec![("dir".into(), "rtl".into())]),
+                vec![block],
+            )
+        } else {
+            block
+        };
         let level = output.para.list_level;
         let marker = std::mem::take(&mut output.marker);
         let list = output.para.list.and_then(|id| {
@@ -552,10 +562,16 @@ impl Parser<'_> {
                 }
                 Token::Text(text) => self.text(output, state, text, link),
                 Token::Hex(byte) => {
+                    let page = self
+                        .definitions
+                        .font_pages
+                        .get(&state.font)
+                        .copied()
+                        .unwrap_or(state.code_page);
                     self.text(
                         output,
                         state,
-                        state.code_page.decode(byte).encode_utf8(&mut [0; 4]),
+                        page.decode(byte).encode_utf8(&mut [0; 4]),
                         link,
                     );
                 }
@@ -691,6 +707,8 @@ impl Parser<'_> {
                 state.uppercase = false;
             }
             "outlinelevel" => state.para.level = Some(value),
+            "rtlpar" => state.para.rtl = true,
+            "ltrpar" => state.para.rtl = false,
             "ls" => state.para.list = Some(value),
             "ilvl" => state.para.list_level = self.depth(value)?,
             "intbl" | "itap" => {
@@ -748,6 +766,18 @@ impl Parser<'_> {
                 output.flow.row(depth, &mut self.budget)?;
             }
             "tab" => self.text(output, *state, "\t", link),
+            "zwnj" if self.context.compat_mode().is_native() => {
+                self.text(output, *state, "\u{200c}", link)
+            }
+            "zwj" if self.context.compat_mode().is_native() => {
+                self.text(output, *state, "\u{200d}", link)
+            }
+            "ltrmark" if self.context.compat_mode().is_native() => {
+                self.text(output, *state, "\u{200e}", link)
+            }
+            "rtlmark" if self.context.compat_mode().is_native() => {
+                self.text(output, *state, "\u{200f}", link)
+            }
             "emdash" => self.text(output, *state, "—", link),
             "endash" => self.text(output, *state, "–", link),
             "emspace" | "enspace" | "qmspace" => self.text(output, *state, " ", link),

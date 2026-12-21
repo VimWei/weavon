@@ -4,6 +4,8 @@
 
 use std::rc::Rc;
 
+use weavon_ast::SortCold as _;
+
 use crate::shield::cache::Cache;
 use crate::shield::color::Rgb;
 use crate::shield::rules;
@@ -59,11 +61,26 @@ pub(super) struct Text {
     replacement: Vec<String>,
     comments: Vec<String>,
     runs: Vec<Run>,
+    /// The visible runs in reading order, when the content draws them in
+    /// another order.
+    ordered: Option<String>,
 }
 
 impl Text {
     pub(super) fn all(self) -> String {
         [self.visible, self.invisible, self.outside].join("\n")
+    }
+
+    /// Scans the visible text, and the text in reading order when the
+    /// visible text has no finding.
+    pub(super) fn scan_visible(&self, sink: &mut Sink<'_>, site: &Site) {
+        let before = sink.findings.len();
+        visible(sink, site, &self.visible);
+        if let Some(ordered) = &self.ordered
+            && sink.findings.len() == before
+        {
+            visible(sink, site, ordered);
+        }
     }
 
     fn separate(&mut self, separator: &str) {
@@ -180,7 +197,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     drop(data);
     interpreter.occlude();
     let text = interpreter.into_text();
-    visible(sink, site, &text.visible);
+    text.scan_visible(sink, site);
     check(sink, rules::PDF_INVISIBLE, site, &text.invisible);
     check(sink, rules::PDF_OFFPAGE, site, &text.outside);
     for replacement in &text.replacement {
@@ -189,6 +206,33 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
     for comment in &text.comments {
         check(sink, rules::PDF_COMMENT, site, comment);
     }
+}
+
+/// Puts the runs `shown` in reading order, from the top line down and from
+/// left to right in each line. Returns `None` when the content draws the
+/// runs in this order.
+fn reading_order(visible: &str, runs: &[Run], shown: &[usize]) -> Option<String> {
+    let line = |index: usize| -(runs[index].points[0].1 / 2.0).round() as i64;
+    let mut order = shown.to_vec();
+    order.sort_cold_by(|&a, &b| {
+        line(a)
+            .cmp(&line(b))
+            .then(runs[a].points[0].0.total_cmp(&runs[b].points[0].0))
+    });
+    if order == shown {
+        return None;
+    }
+    let mut out = String::with_capacity(visible.len() + order.len());
+    let mut last = None;
+    for index in order {
+        if let Some(last) = last {
+            out.push(if last == line(index) { ' ' } else { '\n' });
+        }
+        last = Some(line(index));
+        let (start, end) = runs[index].range;
+        out.push_str(visible.get(start..end).unwrap_or(""));
+    }
+    Some(out)
 }
 
 #[inline(never)]
@@ -376,7 +420,8 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
     fn occlude(&mut self) {
         let runs = std::mem::take(&mut self.text.runs);
         let mut covered = Vec::new();
-        for run in &runs {
+        let mut shown = Vec::new();
+        for (index, run) in runs.iter().enumerate() {
             let later = self.paints.get(run.paints..).unwrap_or(&[]);
             let mut checked = 0;
             let hit = later.iter().take(self.checks).any(|&(area, paint)| {
@@ -386,8 +431,11 @@ impl<'d, 'a, 's, 'o> Interpreter<'d, 'a, 's, 'o> {
             self.spend(checked, !hit && checked < later.len());
             if hit {
                 covered.push(run.range);
+            } else {
+                shown.push(index);
             }
         }
+        self.text.ordered = reading_order(&self.text.visible, &runs, &shown);
         if covered.is_empty() {
             return;
         }

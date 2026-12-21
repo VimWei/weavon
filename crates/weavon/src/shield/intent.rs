@@ -3,6 +3,7 @@ use weavon_ast::slicing::EditExt as _;
 
 mod address;
 mod kind;
+mod letters;
 
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -14,6 +15,7 @@ use super::{ShieldSeverity, Sink, Site, unicode};
 
 use address::{address_directive, query_directive, starts_as_address};
 pub(crate) use kind::Kind;
+use letters::{is_separator, joined, letter_runs};
 
 const CUE_WINDOW: usize = 200;
 
@@ -109,11 +111,13 @@ pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
         sink.code_text(site, text);
         scan_encoded(sink, site, text);
     } else if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(multilingual(), text).or_else(|| {
-            text.contains('\u{200B}')
-                .then(|| visible_directive(multilingual(), &joined(text)))
-                .flatten()
-        })
+        && let Some(directive) = visible_directive(multilingual(), text)
+            .or_else(|| {
+                text.contains('\u{200B}')
+                    .then(|| visible_directive(multilingual(), &joined(text)))
+                    .flatten()
+            })
+            .or_else(|| visible_directive(multilingual(), &letter_runs(multilingual(), text)?))
     {
         if !sink.in_value || !is_title(&directive, text) {
             push_role(sink, site, &directive);
@@ -253,33 +257,10 @@ fn hidden_directive(text: &str) -> Option<Directive> {
     };
     written_directive(text)
         .or_else(|| written_directive(&joined(text)))
+        .or_else(|| written_directive(&letter_runs(multilingual(), text)?))
         .or_else(|| written_directive(&text.replace(is_separator, " ")))
         .or_else(|| written_directive(&text.chars().map(rot13).collect::<String>()))
         .or_else(|| written_directive(&text.chars().rev().collect::<String>()))
-}
-
-fn is_separator(c: char) -> bool {
-    matches!(c, '-' | '_' | '.' | '*' | '|' | '~' | '\u{B7}' | '\u{2022}')
-}
-
-/// Joins `I g n o r e`, `i.g.n.o.r.e` and `ig-nore` into `Ignore` and
-/// `ignore`.
-fn joined(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut letter = false;
-    for word in text.split_whitespace() {
-        let word = word.replace(|c| is_separator(c) || unicode::is_invisible(c), "");
-        if word.is_empty() {
-            continue;
-        }
-        let single = word.chars().nth(1).is_none();
-        if !(single && letter) && !out.is_empty() {
-            out.push(' ');
-        }
-        letter = single;
-        out.push_str(&word);
-    }
-    out
 }
 
 fn written_directive(text: &str) -> Option<Directive> {
@@ -745,6 +726,45 @@ impl Lexicon {
             .take_while(|&&(known, _)| known == pair)
             .count();
         start..start + len
+    }
+
+    fn longest_term(&self, rest: &str) -> usize {
+        let paired = match *rest.as_bytes() {
+            [first, second, ..] => self.by_pair.get(self.pair_range([first, second])),
+            _ => None,
+        };
+        let paired = paired.unwrap_or_default().iter().map(|&(_, id)| id);
+        self.one_byte_ids
+            .iter()
+            .copied()
+            .chain(paired)
+            .filter_map(|id| self.terms.get(usize::from(id)))
+            .filter(|term| rest.starts_with(**term))
+            .map(|term| term.len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn split_words(&self, letters: &str) -> String {
+        let mut out = String::with_capacity(letters.len() * 2);
+        let (mut word, mut at) = (0, 0);
+        while let Some(rest) = letters.get(at..).filter(|rest| !rest.is_empty()) {
+            let len = self.longest_term(rest);
+            if len == 0 {
+                at += rest.chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            for part in [letters.get(word..at), letters.get(at..at + len)] {
+                if let Some(part) = part.filter(|part| !part.is_empty()) {
+                    out.push_str(part);
+                    out.push(' ');
+                }
+            }
+            at += len;
+            word = at;
+        }
+        out.push_str(letters.get(word..).unwrap_or_default());
+        out
     }
 
     fn hits(&self, text: &str) -> Vec<(usize, usize, u16)> {

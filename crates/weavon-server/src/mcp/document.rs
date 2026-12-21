@@ -1,26 +1,18 @@
-use std::io::ErrorKind;
-use std::path::Path;
-
-use weavon::ast::sort::SortCold as _;
-use weavon::document_tools::{
-    self, AddressedDocument, DEFAULT_TOKENS, ExtractError, locate, revision_json,
-};
+use weavon::document_tools::{self, AddressedDocument, DEFAULT_TOKENS, ExtractError, locate};
 use weavon::lint::lint_document;
-use weavon::parts::{is_ods_format, is_spreadsheet};
+use weavon::parts::{is_ods_file, is_ods_format, is_spreadsheet};
 use weavon::shield::{ShieldInput, ShieldOptions, ShieldSeverity, scan};
-use weavon::{CompatMode, Context, Diagnostic, FileId, Severity, formats};
+use weavon::{
+    CompatMode, Context, Diagnostic, FileId, Severity, SniffConfidence, formats, is_binary_input,
+};
+use weavon_core::FormatId;
 use weavon_core::locator::Locator;
-use weavon_core::shared::stringify_blocks;
-use weavon_core::{FormatId, PathKind};
 
-use super::handlers::{input_format, io_error};
-use super::lock::{RETRIES, retry_within};
+use super::handlers::input_format;
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer};
 use crate::rpc::quote as q;
 
-const DEFAULT_MATCHES: usize = 20;
-const MAX_MATCH_TEXT: usize = 300;
 pub(super) const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
 
 /// Omits a member with no value, by rule 7 of ADR 0003.
@@ -31,21 +23,6 @@ pub(super) fn comma_member(key: &str, value: Option<&str>) -> String {
 pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
     input_format(a, bytes, Some(path))
         .is_ok_and(|format| FormatId::from_name(&format) == Some(FormatId::Docx))
-}
-
-fn match_json(path: &str, line: Option<usize>, text: &str, address: Option<String>) -> String {
-    let text = text.trim();
-    let end = (0..=MAX_MATCH_TEXT.min(text.len()))
-        .rev()
-        .find(|&end| text.is_char_boundary(end))
-        .unwrap_or_default();
-    let line = line.map_or_else(String::new, |line| format!(r#","line":{line}"#));
-    format!(
-        r#"{{"path":{}{line},"text":{}{}}}"#,
-        q(path),
-        q(&text[..end]),
-        comma_member("address", address.as_deref()),
-    )
 }
 
 impl McpServer {
@@ -83,143 +60,6 @@ impl McpServer {
             .extract(address, tokens, false, cx)
             .map_err(|error| refusal(&parsed, error, cx))?;
         Ok(Out::object(&result))
-    }
-
-    pub(super) fn find(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let query = a.need("query")?;
-        if query.is_empty() {
-            return Err(ToolError::option("argument `query` must not be empty"));
-        }
-        let path = a.need("path")?;
-        if Path::new(path).has_root() {
-            return Err(ToolError::option(
-                "argument `path` must be a path in the root, not an absolute path",
-            ));
-        }
-        let path = match path.trim_end_matches(std::path::is_separator) {
-            "" => ".",
-            path => path,
-        };
-        let limit = a.num("limit").unwrap_or(DEFAULT_MATCHES).max(1);
-        let case_sensitive = a.flag("case_sensitive");
-        let fold = |text: &str| {
-            if case_sensitive {
-                text.to_owned()
-            } else {
-                text.to_lowercase()
-            }
-        };
-        let needle = fold(query);
-        let max_input = cx.limits.max_input_size;
-        let single = match cx.host().path_kind(&self.full_path(path)?, false) {
-            Ok(PathKind::Directory) => false,
-            Ok(PathKind::File) => true,
-            kind => {
-                let kind = match kind {
-                    Ok(PathKind::Missing) => ErrorKind::NotFound,
-                    Ok(_) => ErrorKind::InvalidInput,
-                    Err(error) => error.kind(),
-                };
-                return Err(io_error(path, kind, max_input));
-            }
-        };
-        let mut pending = vec![path.to_owned()];
-        let mut matches = Vec::new();
-        let mut truncated = false;
-        let mut revision = String::new();
-        let mut retries_left = RETRIES;
-        'files: while let Some(file) = pending.pop() {
-            cx.check_deadline()?;
-            if !single {
-                let full = self.full_path(&file)?;
-                match cx.host().path_kind(&full, false) {
-                    Ok(PathKind::Directory) => {
-                        let Ok(mut names) = cx.host().list_directory(&full) else {
-                            continue;
-                        };
-                        names.sort_cold();
-                        for name in names.iter().rev().filter(|name| !name.starts_with('.')) {
-                            pending.push(if file == "." {
-                                name.to_string()
-                            } else {
-                                weavon_data::concat3(&file, "/", name)
-                            });
-                        }
-                        continue;
-                    }
-                    Ok(PathKind::File) => {}
-                    _ => continue,
-                }
-            }
-            let read = retry_within(&mut retries_left, cx, |cx, busy| {
-                self.try_read_file(&file, cx, busy)
-            });
-            let bytes = match read {
-                Ok(bytes) => bytes,
-                Err(error) if single => return Err(error),
-                Err(_) => continue,
-            };
-            if single {
-                let source = document_tools::revision(&file, &bytes);
-                revision = weavon_data::concat2(r#","revision":"#, &revision_json(&source));
-            }
-            let Ok(raw) = std::str::from_utf8(&bytes) else {
-                if !is_docx(a, &bytes, &file) {
-                    continue;
-                }
-                let parsed = match parse_bytes(Some(&file), &bytes, a, cx) {
-                    Ok(parsed) => parsed,
-                    Err(error) if single => return Err(error),
-                    Err(_) => continue,
-                };
-                for (index, block) in parsed.document().blocks.iter().enumerate() {
-                    if index % ITEMS_PER_DEADLINE_CHECK == 0 {
-                        cx.check_deadline()?;
-                    }
-                    let text = stringify_blocks(std::slice::from_ref(block));
-                    if !fold(&text).contains(&needle) {
-                        continue;
-                    }
-                    if matches.len() == limit {
-                        truncated = true;
-                        break 'files;
-                    }
-                    matches.push(match_json(&file, None, &text, parsed.address(index)));
-                }
-                continue;
-            };
-            if raw.contains('\0') || !fold(raw).contains(&needle) {
-                continue;
-            }
-            let parsed = parse_bytes(Some(&file), &bytes, a, cx).ok();
-            let text = parsed
-                .as_ref()
-                .and_then(AddressedDocument::text)
-                .unwrap_or(raw);
-            let mut offset = 0;
-            for (number, line) in text.split_inclusive('\n').enumerate() {
-                if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                    cx.check_deadline()?;
-                }
-                let start = offset;
-                offset += line.len();
-                if !fold(line).contains(&needle) {
-                    continue;
-                }
-                if matches.len() == limit {
-                    truncated = true;
-                    break 'files;
-                }
-                let address = parsed
-                    .as_ref()
-                    .and_then(|p| p.block_at(start).and_then(|index| p.address(index)));
-                matches.push(match_json(&file, Some(number + 1), line, address));
-            }
-        }
-        Ok(Out::Members(format!(
-            r#""matches":[{}],"truncated":{truncated}{revision}"#,
-            matches.join(",")
-        )))
     }
 
     pub(super) fn check(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
@@ -335,19 +175,44 @@ pub(crate) fn scan_injection(
     }
 }
 
+/// The first entry of an OpenDocument spreadsheet is the stored file
+/// `mimetype`, after its 30-byte local header.
+const ODS_MIMETYPE: &[u8] = b"mimetypeapplication/vnd.oasis.opendocument.spreadsheet";
+
+/// Returns the format of a PDF file or a ZIP package that its bytes show,
+/// whatever the name of the file, or `None` for other bytes.
+///
+/// # Errors
+///
+/// The refusal of a compound file, for example a `.doc` file.
+pub(super) fn package_format(name: &str, bytes: &[u8]) -> weavon::Result<Option<&'static str>> {
+    if !is_binary_input(bytes) {
+        return Ok(None);
+    }
+    let found = formats::native_content_format(name, bytes)?;
+    Ok(if found.confidence == SniffConfidence::High {
+        Some(found.format)
+    } else if is_ods_file(name) || bytes.get(30..).is_some_and(|b| b.starts_with(ODS_MIMETYPE)) {
+        Some("ods")
+    } else {
+        None
+    })
+}
+
 pub(super) fn parse_bytes(
     name: Option<&str>,
     bytes: &[u8],
     a: Args<'_>,
     cx: &mut Context,
 ) -> Result<AddressedDocument, ToolError> {
+    let package = || {
+        package_format(name.unwrap_or_default(), bytes)
+            .ok()
+            .flatten()
+    };
+    let from = a.str("from").or_else(package);
     Ok(AddressedDocument::read(
-        bytes,
-        name,
-        a.str("from"),
-        false,
-        false,
-        cx,
+        bytes, name, from, false, false, cx,
     )?)
 }
 
@@ -359,12 +224,14 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use serde_json::{Value, json};
+    use std::path::Path;
     use weavon_ast::Text;
     use weavon_core::revision::Sha256Digest;
-    use weavon_core::{CapabilityPolicy, Host, PolicyHost};
+
+    use weavon_core::{CapabilityPolicy, Host, PathKind, PolicyHost};
 
     use super::*;
-    use crate::mcp::lock::access_denied;
+    use crate::mcp::lock::{RETRIES, access_denied};
     use crate::mcp::{MIB, McpConfig, structured, temp_root};
 
     fn server(root: &std::path::Path) -> McpServer {
@@ -557,7 +424,11 @@ mod tests {
         );
         assert_eq!(found["matches"][0]["text"], "First line about cats.");
         assert_eq!(found["matches"][3]["text"], "Some cats.");
-        assert_eq!(found["truncated"], false);
+        assert_eq!(found["truncated"], true);
+        assert_eq!(
+            found["skipped"],
+            json!(["big.md", "binary.md", "latin1.md"])
+        );
         assert_eq!(found["untrusted"], true);
         assert!(found.get("revision").is_none(), "{found}");
 
@@ -781,6 +652,11 @@ mod tests {
             let (failed, read) = structured(&server, "read", args);
             assert!(!failed, "{from}: {read}");
             assert_eq!(read["text"], "Region\tTotal\nNorth\t10", "{from}");
+            let args = json!({"input": input, "from": from, "address": "Summary/B2"});
+            let (failed, cell) = structured(&server, "read", args);
+            assert!(!failed, "{from}: {cell}");
+            assert_eq!(cell["text"], "10", "{from}");
+            assert_eq!(cell["address"], "-#Summary/B2:B2", "{from}");
         }
     }
 

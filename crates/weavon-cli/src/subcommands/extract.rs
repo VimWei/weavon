@@ -55,7 +55,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 if weavon::ast::is_name!(name, "--stream" | "--pages" | "--overlay") =>
             {
                 return Err(crate::opt_err(
-                    "--stream, --pages and --overlay need the `pdf-edit` feature.\nBuild weavon with `cargo install weavon-cli --features pdf-edit`.",
+                    "--stream, --pages and --overlay need the `pdf-edit` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features pdf-edit`.",
                 ));
             }
             Arg::Option(name, value) => weavon::ast::match_name! { name,
@@ -175,7 +175,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     if let Some(facts) = envelope_facts {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, &facts.into_meta(), source)?;
+        let json = format == FormatId::Json || format == "chunks";
+        result = crate::envelope::wrap(&result, &facts.into_meta(), source, json)?;
     }
     write_regular_output(output.as_deref(), result.as_bytes(), "-o takes")?;
     Ok(0)
@@ -422,6 +423,52 @@ impl Host for RemoteHost {
             },
             idle_timeout,
         )
+    }
+}
+
+/// Reads the scanned pages of each later PDF read with the installed OCR
+/// pack. `extract` runs OCR itself, with its options.
+pub(crate) fn use_installed_ocr() {
+    weavon::formats::set_pdf_ocr(|bytes, context| {
+        Box::new(InstalledOcr {
+            bytes,
+            limits: context.limits,
+            deadline: context.deadline(),
+            cancel: context.cancel_token().cloned(),
+            ocr: None,
+        })
+    });
+}
+
+struct InstalledOcr<'a> {
+    bytes: &'a [u8],
+    limits: Limits,
+    deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
+    ocr: Option<Option<Ocr<'a>>>,
+}
+
+impl PdfPageFallback for InstalledOcr<'_> {
+    fn extract_page(&mut self, page: &PdfPageInfo) -> Option<Vec<Block>> {
+        let ocr = self.ocr.get_or_insert_with(|| {
+            Some(Ocr {
+                argv: installed_ocr(false).ok().flatten()?,
+                pages_left: usize::MAX,
+                skipped: 0,
+                bytes: self.bytes,
+                deadline: self
+                    .deadline
+                    .unwrap_or_else(|| Instant::now() + Duration::from_secs(600)),
+                limits: self.limits,
+                cancel: self.cancel.clone(),
+                host: Context::new(NativeHost.boxed()),
+                batch: Vec::new().into_iter(),
+                facts: None,
+                json: false,
+                failure: None,
+            })
+        });
+        ocr.as_mut()?.extract_page(page)
     }
 }
 

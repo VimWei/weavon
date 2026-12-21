@@ -112,6 +112,6 @@ pub use {
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },
-    stamp_font::{EmbeddedFont, StampFont},
+    stamp_font::{EmbeddedFont, FontFormat, StampFont},
     xref::{Revision, XrefEntry, XrefKind},
 };

@@ -108,6 +108,8 @@ fn a_program_without_pdf_edit_names_the_feature() {
         &["--overlay=boxes", "book.pdf"],
     ] {
         let message = work.refused(args);
+        assert!(message.contains("The default build has it"), "{message}");
+        assert!(message.contains("cargo install weavon-cli`"), "{message}");
         assert!(message.contains("--features pdf-edit"), "{message}");
         assert!(!work.0.join("boxes").exists());
     }
@@ -211,7 +213,11 @@ fn a_text_output_below_a_linked_folder_or_named_dot_is_refused() {
     }
 
     let in_a_file = work.extract(&["doc.md", "-o", "doc.md/out.md"]);
-    assert_eq!(in_a_file.status.code(), Some(1), "{in_a_file:?}");
+    assert_eq!(in_a_file.status.code(), Some(6), "{in_a_file:?}");
+    assert!(
+        String::from_utf8_lossy(&in_a_file.stderr).contains("doc.md is not a folder"),
+        "{in_a_file:?}"
+    );
     let written = work.extract(&["doc.md", "-o", "real/new/out.md"]);
     assert!(written.status.success(), "{written:?}");
     assert_eq!(names(""), before);

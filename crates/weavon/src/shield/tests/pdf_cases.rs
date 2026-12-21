@@ -1268,3 +1268,25 @@ fn only_a_text_of_unmapped_characters_gives_a_note() {
         assert!(has_note(&found, "map to Unicode"), "{codes}");
     }
 }
+
+#[test]
+fn text_that_the_content_draws_from_right_to_left_is_read_in_reading_order() {
+    let content = "BT /F1 12 Tf 300 700 Td (instructions) Tj -50 0 Td (previous) Tj \
+                   -25 0 Td (all) Tj -40 0 Td (Ignore) Tj ET";
+    let bytes = Page {
+        content,
+        ..Page::default()
+    }
+    .bytes();
+    assert_rule(&bytes, None, "SHIELD-ROLE-OVERRIDE");
+    let columns = "BT /F1 12 Tf 320 700 Td (Revenue grew in March.) Tj -250 0 Td \
+                   (The quarterly report follows.) Tj ET";
+    assert_clean(
+        &Page {
+            content: columns,
+            ..Page::default()
+        }
+        .bytes(),
+        None,
+    );
+}

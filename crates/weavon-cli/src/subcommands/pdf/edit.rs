@@ -60,6 +60,12 @@ pub(super) fn failed(error: impl std::fmt::Display) -> Error {
     Error::App(sentence(error).into())
 }
 
+fn font_advice(problem: impl std::fmt::Display) -> Error {
+    failed(format_args!(
+        "{problem}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it"
+    ))
+}
+
 pub(super) fn unopened(file: &str, error: CosError) -> Error {
     failed(format_args!("cannot open {file} because {error}"))
 }
@@ -230,7 +236,10 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
         None if matches!(placement, Placement::Center | Placement::Diagonal) => 48.0,
         None => 12.0,
     };
-    let font = StampFont::Embedded(super::font::arimo(text)?);
+    let font = super::font::covering(text)?.ok_or_else(|| {
+        font_advice("no installed font has a glyph for each character of the stamp text")
+    })?;
+    let font = StampFont::Embedded(font);
     let content = TextStamp::new(text, font, size);
     let mut stamp = Stamp::new(StampContent::Text(content));
     stamp.placement = placement;
@@ -326,9 +335,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
             }
             let filled = fill_form(doc, &values, &options, out);
             if no_font && let Err(error @ CosError::Field { .. }) = &filled {
-                return Err(failed(format_args!(
-                    "{error}. Install the font pack of its script with `weavon setup --fonts`, then fill the form again"
-                )));
+                return Err(font_advice(error));
             }
             filled
         }
@@ -342,7 +349,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     n => weavon::ast::join_text!(n, " streams"),
                 };
                 return Err(failed(weavon::ast::join_text!(
-                    "The redaction could not read ",
+                    "The redaction could not read or change ",
                     streams,
                     ", so a term can remain in the file. Nothing was written."
                 )));

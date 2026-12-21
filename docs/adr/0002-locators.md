@@ -240,3 +240,4 @@ When this record was written, on 2026-12-09, no command on `origin/main` printed
 
 - A later record can add `pN` for a DOCX file that holds the page breaks that Word recorded (`w:lastRenderedPageBreak`).
 - A later record decides a short form for one cell and for a whole sheet. It must not change the result of a row in the test vectors. For example, `SHEET/CELL` for one cell and `SHEET/` for a whole sheet fit the grammar. A cell starts with an upper-case letter, a block starts with `b`, and no form of this record ends with `/`.
+- Since 2026-12-21, the parser reads `SHEET/CELL` as the range `SHEET/CELL:CELL` of one cell and prints the range form. For example, `book.xlsx#Sheet1/C2` prints as `book.xlsx#Sheet1/C2:C2`. No row of the test vectors changes. `SHEET/` for a whole sheet is still open.

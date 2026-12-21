@@ -15,7 +15,7 @@ use weavon_ast::slicing::SliceExt as _;
 mod excludes;
 mod ticks;
 use excludes::Excludes;
-use ticks::{TickInterval, parse_tick_interval, tick_days};
+use ticks::{TickInterval, draw_ticks, parse_tick_interval};
 
 const ROW_H: f64 = 28.0;
 const SECTION_H: f64 = 26.0;
@@ -528,6 +528,18 @@ fn weekday_of(days: i64) -> usize {
     ((days.rem_euclid(7) + EPOCH_WEEKDAY) % 7) as usize
 }
 
+/// Returns the ISO 8601 week-based year and the week number of a day.
+///
+/// A week belongs to the year of its Thursday, so 2024-12-30 is in
+/// 2025-W01 and 2021-01-01 is in 2020-W53.
+fn iso_week(days: i64) -> (i64, i64) {
+    let monday_weekday = (weekday_of(days) + 6) % 7;
+    let thursday = days - monday_weekday as i64 + 3;
+    let (iso_year, _, _) = civil_from_days(thursday);
+    let week = (thursday - days_from_civil(iso_year, 1, 1)) / 7 + 1;
+    (iso_year, week)
+}
+
 const MIDNIGHT: &str = "12:00:00 AM";
 
 fn month_name(month: u32) -> &'static str {
@@ -561,13 +573,7 @@ fn format_tick_day(day: f64, is_calendar: bool, axis_format: Option<&str>) -> St
     if !is_calendar {
         return weavon_ast::join_text!("Day ", clamped_day);
     }
-    match axis_format {
-        Some(format) => format_axis_day(format, clamped_day),
-        None => {
-            let (_, month, d) = civil_from_days(clamped_day);
-            format!("{} {d:02}", abbreviation(month_name(month)))
-        }
-    }
+    format_axis_day(axis_format.unwrap_or("%Y-%m-%d"), clamped_day)
 }
 
 pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
@@ -576,6 +582,7 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
     let monday_weekday = (weekday + 6) % 7;
     let day_of_year = days - days_from_civil(year, 1, 1) + 1;
     use std::fmt::Write as _;
+    let (iso_year, iso_week) = iso_week(days);
     let mut out = String::with_capacity(format.len() + 8);
     let mut chars = format.chars();
     while let Some(c) = chars.next() {
@@ -625,6 +632,19 @@ pub(crate) fn format_axis_day(format: &str, days: i64) -> String {
             'W' => {
                 let _ = write!(out, "{:02}", (day_of_year + 6 - monday_weekday as i64) / 7);
             }
+            'G' => {
+                let _ = write!(out, "{iso_year:04}");
+            }
+            'g' => {
+                let _ = write!(out, "{:02}", iso_year.rem_euclid(100));
+            }
+            'V' => {
+                let _ = write!(out, "{iso_week:02}");
+            }
+            // `%Z` is the time zone of the moment, and a civil day has none.
+            // The zone of the machine would change the output bytes between
+            // machines, so it stays literal.
+            'Z' => out.push_str("%Z"),
             'x' => {
                 let _ = write!(out, "{month}/{day}/{year}");
             }
@@ -677,6 +697,7 @@ fn draw_gantt(
     if !raw_span.is_finite() || raw_span > MAX_TIMELINE_SPAN_DAYS {
         return Err("the Gantt chart timeline span exceeds the supported range".into());
     }
+    let raw_max_day = max_day;
     let mut span = raw_span.max(1.0);
     // Add slight right breathing room for milestones / labels at the end.
     let pad_days = (span * 0.06).max(0.5);
@@ -729,6 +750,7 @@ fn draw_gantt(
     let timeline = Timeline {
         min_day,
         max_day,
+        raw_max_day,
         span,
         label_col_w,
         timeline_w,
@@ -851,6 +873,7 @@ enum Row<'a> {
 struct Timeline {
     min_day: f64,
     max_day: f64,
+    raw_max_day: f64,
     span: f64,
     label_col_w: f64,
     timeline_w: f64,
@@ -863,52 +886,6 @@ struct Timeline {
 impl Timeline {
     fn day_to_x(&self, day: f64) -> f64 {
         self.label_col_w + ((day - self.min_day) / self.span) * self.timeline_w
-    }
-}
-
-fn draw_ticks(svg: &mut Svg, timeline: &Timeline, is_calendar: bool, axis: Axis<'_>) {
-    let theme = svg.theme();
-    let &Timeline {
-        min_day,
-        max_day,
-        span,
-        label_col_w,
-        total_w,
-        top_y,
-        grid_top,
-        grid_bottom,
-        ..
-    } = timeline;
-    let mut prev_label_right = label_col_w;
-    let ticks = tick_days(min_day, max_day, span, axis.interval, axis.week_start);
-    for (tick_count, day) in ticks.into_iter().enumerate() {
-        let tick = day as f64;
-        let x = timeline.day_to_x(tick);
-        svg.line_styled((x, grid_top), (x, grid_bottom), theme.grid, false);
-        let text = format_tick_day(tick, is_calendar, axis.format);
-        let label_w = text_width(&text) * (AXIS_FONT / FONT_SIZE);
-        let (label_x, anchor, left, right) = if x - label_w / 2.0 < label_col_w + 4.0 {
-            let start = label_col_w + 4.0;
-            (start, Anchor::Start, start, start + label_w)
-        } else if x + label_w / 2.0 > total_w - 4.0 {
-            let end = total_w - 4.0;
-            (end, Anchor::End, end - label_w, end)
-        } else {
-            (x, Anchor::Middle, x - label_w / 2.0, x + label_w / 2.0)
-        };
-        if left >= prev_label_right + 4.0 || tick_count == 0 {
-            svg.text_styled(
-                label_x,
-                top_y + HEADER_H / 2.0,
-                &text,
-                anchor,
-                AXIS_FONT,
-                theme.muted,
-                false,
-                false,
-            );
-            prev_label_right = right;
-        }
     }
 }
 

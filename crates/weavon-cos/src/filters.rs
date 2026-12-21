@@ -12,10 +12,12 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name};
 
 const CHUNK: usize = 64 * 1024;
+const READ_CHUNK: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
     Flate,
+    Lzw,
     AsciiHex,
     Ascii85,
     RunLength,
@@ -25,6 +27,7 @@ impl Filter {
     pub(crate) fn from_name(name: &Name) -> Result<Self> {
         Ok(match name.as_bytes() {
             b"FlateDecode" | b"Fl" => Filter::Flate,
+            b"LZWDecode" | b"LZW" => Filter::Lzw,
             b"ASCIIHexDecode" | b"AHx" => Filter::AsciiHex,
             b"ASCII85Decode" | b"A85" => Filter::Ascii85,
             b"RunLengthDecode" | b"RL" => Filter::RunLength,
@@ -43,6 +46,11 @@ pub(crate) fn decode(
     let cap = limits.max_decoded_len;
     let out = match filter {
         Filter::Flate => predict(flate(input, limits, offset)?, parms, limits, offset)?,
+        Filter::Lzw => {
+            let early = parms.and_then(|parms| parms.get_int(b"EarlyChange")) != Some(0);
+            let data = lzw(&read_capped(input, limits)?, early, cap, offset)?;
+            predict(data, parms, limits, offset)?
+        }
         Filter::AsciiHex => ascii_hex(&mut BufReader::new(input), cap, offset)?,
         Filter::Ascii85 => ascii85(&mut BufReader::new(input), cap, offset)?,
         Filter::RunLength => run_length(&mut BufReader::new(input), cap, offset)?,
@@ -81,7 +89,7 @@ pub(crate) fn read_capped(input: &mut dyn Read, limits: &CosLimits) -> Result<Ve
 }
 
 fn pump(input: &mut dyn Read, out: &mut Vec<u8>, limits: &CosLimits) -> io::Result<()> {
-    let mut chunk = vec![0; CHUNK];
+    let mut chunk = vec![0; READ_CHUNK];
     loop {
         limits.check()?;
         let count = match input.read(&mut chunk) {
@@ -107,6 +115,75 @@ fn flate(input: &mut dyn Read, limits: &CosLimits, offset: u64) -> Result<Vec<u8
             }
             Err(_) => Err(CosError::malformed(offset, "the Flate data is not valid")),
         },
+    }
+}
+
+/// Decodes LZW data (ISO 32000-1, 7.4.4.2). The table holds each code as
+/// its prefix code and its last byte.
+fn lzw(data: &[u8], early: bool, cap: u64, offset: u64) -> Result<Vec<u8>> {
+    const CLEAR: usize = 256;
+    const END: usize = 257;
+    let mut table: Vec<(u16, u8)> = (0..=255).map(|byte| (u16::MAX, byte)).collect();
+    table.extend([(u16::MAX, 0); 2]);
+    let (mut out, mut word) = (Vec::new(), Vec::new());
+    let mut previous: Option<usize> = None;
+    let (mut width, mut buffer, mut buffered) = (9u32, 0u32, 0u32);
+    let mut bytes = data.iter();
+    loop {
+        while buffered < width {
+            let Some(&byte) = bytes.next() else {
+                return Ok(out);
+            };
+            buffer = (buffer << 8) | u32::from(byte);
+            buffered += 8;
+        }
+        buffered -= width;
+        let code = ((buffer >> buffered) & ((1 << width) - 1)) as usize;
+        match code {
+            CLEAR => {
+                table.truncate(258);
+                width = 9;
+                previous = None;
+                continue;
+            }
+            END => return Ok(out),
+            _ => {}
+        }
+        let known = code < table.len();
+        let Some(start) = (if known {
+            Some(code)
+        } else {
+            previous.filter(|_| code == table.len())
+        }) else {
+            return Err(CosError::malformed(
+                offset,
+                "the LZWDecode data is not valid",
+            ));
+        };
+        word.clear();
+        let mut at = start;
+        while at != usize::from(u16::MAX) {
+            let (prefix, byte) = table[at];
+            word.push(byte);
+            at = usize::from(prefix);
+        }
+        word.reverse();
+        if !known {
+            word.push(word[0]);
+        }
+        if let Some(previous) = previous
+            && table.len() < 4096
+        {
+            table.push((previous as u16, word[0]));
+        }
+        previous = Some(code);
+        push(&mut out, &word, cap)?;
+        width = match table.len() + usize::from(early) {
+            0..512 => 9,
+            512..1024 => 10,
+            1024..2048 => 11,
+            _ => 12,
+        };
     }
 }
 

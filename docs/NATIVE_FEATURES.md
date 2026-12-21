@@ -240,16 +240,16 @@ weavon report.md --css print.css -o report.pdf
 - Page counter resets with `counter-reset: page N` on a named page rule. The first page of a group takes the reset value and the pages after it count on from there.
 - `counter(group-pages)` prints the page count of the current named page group, for a footer such as `counter(page) " / " counter(group-pages)`. A page without a name reports the document page count. This counter is a Weavon extension with no CSS specification.
 - Six margin boxes (`@top-left`, `@top-center`, `@top-right`, `@bottom-left`, `@bottom-center`, `@bottom-right`) supporting `content` with quoted strings, `counter(page)`, `counter(page, decimal|upper-roman|lower-roman|upper-alpha|lower-alpha)`, `counter(pages)`, `counter(group-pages)`, `string(name, first|last|start)`, plus `font-size`, `color`, `font-weight`, `font-style`, `font-family`, `text-align`, `border-top`, and `border-bottom`.
-- Running strings (`string-set`) and internal link page numbers (`target-counter(attr(href), page [, style])`).
+- Running strings (`string-set` with `content(...)` or a quoted literal value) and internal link page numbers (`target-counter(attr(href), page [, style])`).
 - Leaders (`leader('.')` and `leader(" ")`) at the start of a link `::after` rule. In a table of contents entry (`a::after { content: leader('.') target-counter(attr(href), page); }`), the dots fill the rest of the line and the page number ends at the right edge.
 - Page break controls (`break-before`, `break-inside`, `break-after` and their `page-break-*` aliases).
 - Inline image alignment (`vertical-align` with `baseline`, `middle`, `top`, `bottom`, `text-top`, `text-bottom`, a length in points, `em` or `ex`, or a percentage of the line height) on images in a text line. A tall image extends the line instead of overlapping the line above. Block images ignore the property.
 - Font families (`font-family`) by name. A name selects the first face whose family or PostScript name matches a face loaded by `mainfont`, `monofont`, `CJKmainfont`, or `pdf-font`. In native mode a name that matches no loaded face gets the installed system font of that family, unless `--sandbox` or `WEAVON_NO_SYSTEM_FONTS` disables system fonts. The installed fonts that one document selects this way share the read limit of one font collection. A character that the first face of a list does not have takes the first later face of the list that has it, then the bundled fallback fonts. A named family uses its real bold and italic faces, and the generic families `serif`, `sans-serif`, `monospace`, and `emoji` select a bundled or installed face. A name that matches no face keeps the bundled faces.
 - Inline code styles from the `code` rule (`color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `padding`, and `border`).
 - Table cell styles from `th`, `td`, and `tr` rules, class rules such as `td.total`, and the `style` attribute of a cell (`background`, `color`, and `font-family`). A `none` or `transparent` background removes the default header background. The cells of the row head columns (`row_head_columns`) are header cells, so the `th` rule styles them.
-- Typography and columns (`font-size`, `line-height`, `color`, `text-align`, `columns` set to `1` or `2`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`).
+- Typography and columns (`font-size`, `line-height`, `color`, `text-align`, `columns` set to `1` or `2`, `hyphens`, `hanging-punctuation`, `microtype`, `text-indent` including `ic`, `text-autospace`, `text-spacing-trim`, `line-break`, `word-break`, `text-emphasis`, `text-emphasis-style`, `text-emphasis-color`, `text-emphasis-position`). Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, `p` rules apply `margin-top` and `margin-bottom` around paragraphs, and an `a` rule sets the link color.
 - CJK layout and annotations: Knuth-Plass line breaking with inter-character spacing for prose and table cells, automatic quarter-em spacing between CJK ideographs or kana and Latin letters or digits (excluding Korean Hangul particles and explicit spaces), adjacent fullwidth punctuation compression and line-edge trimming with freed width used in justification, CLReq/JLReq/KLReq kinsoku and indivisible sequences (`——`, `……`), HTML `<ruby>`/`<rb>`/`<rt>`/`<rp>` annotations, and span-aware column width distribution and horizontal banding for wide portrait tables with merged columns.
-- Flexbox containers and boxes (`display: flex`, `display: none`, `flex-direction`, `flex-wrap`, `flex-flow`, `gap`, `row-gap`, `column-gap`, `justify-content`, `align-items`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `width`, `min-width`, `background`, `border`, `border-radius`, `padding`).
+- Flexbox containers and boxes (`display: flex`, `display: none`, `flex-direction`, `flex-wrap`, `flex-flow`, `gap`, `row-gap`, `column-gap`, `justify-content`, `align-items`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `width`, `min-width`, `background`, `border`, `border-top`, `border-right`, `border-bottom`, `border-left`, `border-radius`, `padding`, `padding-top`, `padding-right`, `padding-bottom`, `padding-left`).
 
 ### Footnotes and raw HTML
 
@@ -867,7 +867,9 @@ weavon extract book.pdf --overlay boxes
 weavon extract book.pdf --stream --overlay boxes/out.svg
 ```
 
-`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third block of page 12. Weavon reads one page at a time and does not keep the pages that it wrote. With `-o`, the file gets its name after the last page. `-o` does not take a symbolic link, a pipe, or a device.
+`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third body block of page 12. A running header or footer has the page locator `book.pdf#p12` and the record member `furniture` set to `true`. The body blocks count from `b1` without the running headers and footers, as `weavon read` counts them, so `weavon read` opens each locator. Weavon reads one page at a time and does not keep the pages that it wrote. With `-o`, the file gets its name after the last page. `-o` does not take a symbolic link, a pipe, or a device.
+
+`--stream` and `--overlay` do not run OCR, because the OCR pack gives text with no place on the page. A scanned page gives a `page` record with no blocks. To get the text of scanned pages, run `weavon extract` without `--stream`.
 
 `--overlay` draws the same blocks as numbered boxes on one SVG file for each page. A folder gets `page-12.svg` for page 12. With `--overlay out.svg`, the first page goes to `out.svg`, and page 12 goes to `out-12.svg`. Weavon does not replace a file that exists, and it does not write through a symbolic link to a folder. With `--json` and without `--stream`, Weavon writes one JSON object with `schema`, `schema_version`, `pages`, and the list `files`.
 
@@ -881,7 +883,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning.
+- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
@@ -983,7 +985,7 @@ weavon read 'docs/terms.md#b3' --max-tokens 400
 
 Each JSON output has the fields `schema` and `schema_version`. The schemas are `weavon.index`, `weavon.grep`, `weavon.read`, `weavon.citations`, and `weavon.fields`.
 
-The form of an address depends on the file. A PDF file and a PPTX file have `pN` for page N and `pN/bM` for block M of page N. A PPTX file has one page for each slide. An XLSX or ODS file has `SHEET/CELL:CELL` for a cell range, such as `book.xlsx#Sales/A1:F40`. A document without pages has `bM` for top-level block M. `weavon read` also takes `hNUMBER` for the section of a numbered heading, such as `contract.pdf#h4.2`. [ADR 0002](adr/0002-locators.md) has the full grammar.
+The form of an address depends on the file. A PDF file and a PPTX file have `pN` for page N and `pN/bM` for block M of page N. A PPTX file has one page for each slide. An XLSX or ODS file has `SHEET/CELL:CELL` for a cell range, such as `book.xlsx#Sales/A1:F40`, and `SHEET/CELL` for one cell, such as `book.xlsx#Sales/B2`. A document without pages has `bM` for top-level block M. `weavon read` also takes `hNUMBER` for the section of a numbered heading, such as `contract.pdf#h4.2`. [ADR 0002](adr/0002-locators.md) has the full grammar.
 
 ### `weavon fmt`
 

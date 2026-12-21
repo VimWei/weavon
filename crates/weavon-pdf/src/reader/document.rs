@@ -146,6 +146,8 @@ pub(crate) struct Document<'a> {
     pub(crate) font_work: usize,
     /// The bytes of text that all `/ToUnicode` CMaps can still keep.
     pub(crate) cmap_text: usize,
+    /// `true` when a limit dropped a part of a CMap of the document.
+    pub(crate) cmap_truncated: bool,
 }
 
 fn empty_dict() -> Rc<Dict> {
@@ -251,6 +253,7 @@ impl<'a> Document<'a> {
             endstreams: Vec::new(),
             font_work: MAX_FONT_WORK,
             cmap_text: MAX_CMAP_TEXT,
+            cmap_truncated: false,
         };
         if !document.read_xref()? || !document.trailer.contains_key("Root") {
             document.reconstruct()?;

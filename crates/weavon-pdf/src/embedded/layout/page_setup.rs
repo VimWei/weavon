@@ -105,31 +105,34 @@ pub(in super::super) struct PageGeom {
 
 /// The page names of each page of a document, sorted by page index.
 ///
-/// A page takes the name of the first `page` property that starts inside it.
-/// A page without an entry keeps the name of the page before it, so the name
-/// carries on until another `page` property starts a new group.
+/// A page takes the name of the first box on it. `None` is the page without
+/// a name that follows a named box. A page without an entry keeps the name
+/// of the page before it, so the name carries on until another box sets a
+/// new one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in super::super) struct PageNames(pub(super) Vec<(usize, String)>);
+pub(in super::super) struct PageNames(pub(super) Vec<(usize, Option<String>)>);
 
 impl PageNames {
     /// The page name of 0-based `page_index`.
     pub(in super::super) fn name(&self, page_index: usize) -> Option<&str> {
-        match self.0.binary_search_by_key(&page_index, |(p, _)| *p) {
-            Ok(i) => self.0.get(i).map(|(_, n)| n.as_str()),
-            Err(0) => None,
-            Err(i) => self.0.get(i - 1).map(|(_, n)| n.as_str()),
-        }
+        let at = self.0.partition_point(|(p, _)| *p <= page_index);
+        self.0.get(at.checked_sub(1)?)?.1.as_deref()
     }
 
-    /// The first name set on a page wins. A name that the page already
-    /// carries on from the page before it is not recorded again.
-    pub(super) fn start(&mut self, page_index: usize, name: &str) {
-        let before = self.0.partition_point(|(p, _)| *p <= page_index);
-        let previous = before.checked_sub(1).and_then(|i| self.0.get(i));
-        if previous.is_some_and(|(p, n)| *p == page_index || n == name) {
-            return;
+    /// Names the page `page_index` and the pages after it. The layout starts
+    /// a name only at the top of a page, so the name replaces the name of an
+    /// outer box that starts on the same page.
+    pub(super) fn start(&mut self, page_index: usize, name: Option<&str>) {
+        let mut at = self.0.partition_point(|(p, _)| *p <= page_index);
+        if let Some(last) = at.checked_sub(1)
+            && self.0.get(last).is_some_and(|(p, _)| *p == page_index)
+        {
+            self.0.remove(last);
+            at = last;
         }
-        self.0.insert(before, (page_index, name.to_owned()));
+        if self.name(page_index) != name {
+            self.0.insert(at, (page_index, name.map(str::to_owned)));
+        }
     }
 
     /// The page of the earliest entry in the run of entries that share the
@@ -168,7 +171,7 @@ impl PageNames {
         let end = self
             .0
             .get(after..)
-            .and_then(|rest| rest.iter().find(|(_, n)| n != name))
+            .and_then(|rest| rest.iter().find(|(_, n)| n.as_deref() != Some(name)))
             .map_or(count, |(p, _)| (*p).min(count));
         Some(end.saturating_sub(self.group_start(page_index)))
     }

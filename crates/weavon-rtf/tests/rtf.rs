@@ -33,6 +33,32 @@ fn write(doc: &Pandoc, context: &mut Context) -> weavon_core::Result<Vec<u8>> {
 }
 
 #[test]
+fn native_rtf_keeps_named_joiners_and_direction_marks() {
+    let named = r"{\rtf1\ansi\uc1
+ \pard \u1605?\u1740?\zwnj\u1585?\u1608?\u1605?\par
+ \pard \u2325?\u2381?\zwj\u2359?\par
+ \pard A\ltrmark B\rtlmark C\par}";
+    let unicode = r"{\rtf1\ansi\uc1
+ \pard \u1605?\u1740?\u8204?\u1585?\u1608?\u1605?\par
+ \pard \u2325?\u2381?\u8205?\u2359?\par
+ \pard A\u8206?B\u8207?C\par}";
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    assert_eq!(
+        read(named, &mut native).unwrap().blocks,
+        read(unicode, &mut native).unwrap().blocks,
+    );
+    let mut compat = Context::pure().with_compat(weavon_core::CompatMode::Pandoc3_14);
+    assert_eq!(
+        read(named, &mut compat).unwrap().blocks,
+        [
+            Block::Para(vec![Inline::Str("میروم".into())]),
+            Block::Para(vec![Inline::Str("क्ष".into())]),
+            Block::Para(vec![Inline::Str("ABC".into())]),
+        ],
+    );
+}
+
+#[test]
 fn reads_character_runs_and_unicode() {
     let input = r"{\rtf1 a{\b b{\i c}d}e\uc2\u55357??\u56832??\par X\u945\tab Y}";
     let doc = read(input, &mut Context::pure()).unwrap();
@@ -55,6 +81,29 @@ fn reads_character_runs_and_unicode() {
             ]),
         ]
     );
+}
+
+#[test]
+fn native_keeps_explicit_rtf_paragraph_direction() {
+    let input = concat!(
+        r"{\rtf1\ansi\uc1\pard\rtlpar Gate 4: \u1497?\u1493?\u1510?\u1488?\u1497?\u1501?.\par",
+        r"\ltrpar Gate 4: \u1497?\u1493?\u1510?\u1488?\u1497?\u1501?.\par",
+        r"\rtlpar Gate 5.\par\pard Next departure.\par}",
+    );
+    let plain = input.replace("\\rtlpar", "").replace("\\ltrpar", "");
+    let compat = read(input, &mut Context::pure()).unwrap();
+    assert_eq!(compat, read(&plain, &mut Context::pure()).unwrap());
+    let mut native = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let doc = read(input, &mut native).unwrap();
+    let mut expected = compat.blocks;
+    for index in [0, 2] {
+        let block = std::mem::replace(&mut expected[index], Block::Plain(vec![]));
+        expected[index] = Block::div(
+            Attr::new("", vec![], vec![("dir".into(), "rtl".into())]),
+            vec![block],
+        );
+    }
+    assert_eq!(doc.blocks, expected);
 }
 
 #[test]
@@ -761,4 +810,39 @@ fn pandoc_mode_keeps_the_unsupported_code_page_warning() {
         context.log(),
         [LogMessage::UnsupportedCodePage(1251)]
     ));
+}
+
+#[test]
+fn native_reads_the_code_page_of_the_selected_font() {
+    for (input, word) in [
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset204 Arial;}}\f0 Caf\'e9 \f1 \'cf\'f0\'e8\'e2\'e5\'f2 \f0 R\'e9sum\'e9\par}",
+            "Привет",
+        ),
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f2\fnil\fcharset238 Arial;}}\f0 Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
+            "Łódź",
+        ),
+        (
+            r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl\f0\fnil\fcharset0 Arial;\f2\fnil\cpg1250\fcharset204 Arial;}Caf\'e9 {\f2 \'a3\'f3\'64\'9f} R\'e9sum\'e9\par}",
+            "Łódź",
+        ),
+    ] {
+        let doc = read(
+            input,
+            &mut Context::pure().with_compat(weavon_core::CompatMode::Native),
+        )
+        .unwrap();
+        assert_eq!(
+            doc.blocks,
+            [Block::Para(vec![
+                Inline::Str("Café".into()),
+                Inline::Space,
+                Inline::Str(word.into()),
+                Inline::Space,
+                Inline::Str("Résumé".into()),
+            ])],
+            "{input}"
+        );
+    }
 }

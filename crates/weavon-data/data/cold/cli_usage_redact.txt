@@ -3,6 +3,11 @@ Usage: weavon redact INPUT [OPTIONS]
 Deterministically redacts PII, secrets, custom terms, and metadata from a
 document, with optional audit reporting and leak verification.
 
+A PDF input with a PDF output keeps its pages, images and form fields. The
+matches leave the file in place, as with weavon pdf redact, so --replacement
+and --typed-placeholders stop with an error. Other outputs rebuild the
+document in the new format.
+
 Options:
   -f, --from FORMAT         The input format.
   -t, --to FORMAT           The output format.

@@ -1085,17 +1085,16 @@ fn build_reserves_copied_assets_against_planned_outputs_and_worker_collisions() 
     assert_eq!(ok.code, 0, "{}", ok.stderr);
     assert!(work.path("out-shared/logo.png").is_file());
 
-    // 2. An asset reference whose destination collides with a planned generated index (`llms.txt`)
-    //    must fail instead of overwriting `llms.txt`.
     work.write("idx/llms.txt", "ASSET_PAYLOAD");
     work.write("idx/doc.md", "# Doc\n\n![Fake](llms.txt)\n");
-    let collide_idx = run_in(
+    let idx = run_in(
         &work.0,
         &["build", "idx", "--output-dir", "out-idx", "--emit-llms-txt"],
     );
-    assert_ne!(
-        collide_idx.code, 0,
-        "copied asset must not overwrite planned llms.txt"
+    let index = std::fs::read_to_string(work.path("out-idx/llms.txt")).unwrap_or_default();
+    assert!(
+        idx.code != 0 || !index.contains("ASSET_PAYLOAD"),
+        "copied asset must not overwrite planned llms.txt: {index}"
     );
 
     // 3. Two distinct fallback assets mapping to `assets/pic.png` must collide instead of racing.

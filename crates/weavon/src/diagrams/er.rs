@@ -552,16 +552,27 @@ fn layout_and_draw(
         };
         let left = cx - m.width / 2.0;
         let top = cy - m.height / 2.0;
+        let (outer_fill, header_fill, stroke) = theme.box_colors(idx);
 
         // Outer box.
-        svg.rect(left, top, m.width, m.height, 4.0, theme.background, false);
+        svg.rect_styled(left, top, m.width, m.height, 4.0, outer_fill, stroke, false);
         // Header strip.
-        svg.rect(left, top, m.width, HEADER_H, 4.0, theme.node_fill, false);
+        svg.rect_styled(
+            left,
+            top,
+            m.width,
+            HEADER_H,
+            4.0,
+            header_fill,
+            stroke,
+            false,
+        );
         if !entity.attrs.is_empty() {
             // Square off bottom corners of header strip cleanly via separator line.
-            svg.line(
+            svg.line_styled(
                 (left, top + HEADER_H),
                 (left + m.width, top + HEADER_H),
+                stroke,
                 false,
             );
         }
@@ -595,7 +606,9 @@ fn layout_and_draw(
                     m.width - 2.0,
                     ROW_H,
                     0.0,
-                    theme.surface_alt,
+                    theme
+                        .neo_color(idx)
+                        .map_or(theme.surface_alt, |(fill, _)| fill),
                     "none",
                     false,
                 );

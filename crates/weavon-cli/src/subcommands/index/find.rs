@@ -2,7 +2,7 @@ use std::path::Path;
 
 use weavon::Result;
 use weavon::ast::json::JsonWriter;
-use weavon::locator::Locator;
+use weavon::locator::{Locator, Part};
 use weavon_index::{
     BlockKind, BudgetedRead, IndexConfig, IndexError, Interrupt, OmissionKind, Query, QueryMode,
     SearchHit, UpdateStats, address, read_within,
@@ -129,9 +129,9 @@ pub(super) fn existing_folder(command: &str, dir: Option<String>) -> Result<Stri
 }
 
 pub(super) fn in_folder(dir: &str, path: &str) -> String {
-    match dir.trim_end_matches(['/', '\\']) {
+    match dir.trim_end_matches(std::path::is_separator) {
         "." => path.to_owned(),
-        "" => weavon_data::concat2("/", path),
+        _ if Path::new(dir).parent().is_none() => weavon_data::concat2(dir, path),
         dir => weavon_data::concat3(dir, "/", path),
     }
 }
@@ -450,16 +450,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             "weavon read: --max-tokens must be 1 or more.",
         ));
     }
-    let (path, part) = if input.contains('#') {
-        let locator: Locator = input.parse().map_err(|error| {
-            crate::opt_err_fmt(format_args!(
-                "weavon read: {input} is not a valid address. {error}"
-            ))
-        })?;
-        (locator.path().to_owned(), Some(locator.part().clone()))
-    } else {
-        (input.clone(), None)
-    };
+    let (path, part) = read_target(&input)?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
     let source = Source::read(&path, &bytes)?;
     let text = match &part {
@@ -502,6 +493,28 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     };
     crate::write_stdout(report.as_bytes())?;
     Ok(0)
+}
+
+/// Gives the file and the part that `input` names. A file whose name has
+/// a `#` is read whole when the text after the `#` is not a part. A path
+/// that is not a file is read with `%23` as `#` and `%25` as `%`.
+fn read_target(input: &str) -> Result<(String, Option<Part>)> {
+    let is_file = |path: &str| std::fs::metadata(path).is_ok_and(|meta| meta.is_file());
+    if !input.contains('#') {
+        let decoded = format!("{input}#b1")
+            .parse::<Locator>()
+            .ok()
+            .map(|locator| locator.path().to_owned())
+            .filter(|decoded| decoded != input && !is_file(input) && is_file(decoded));
+        return Ok((decoded.unwrap_or_else(|| input.to_owned()), None));
+    }
+    match input.parse::<Locator>() {
+        Ok(locator) => Ok((locator.path().to_owned(), Some(locator.part().clone()))),
+        Err(_) if is_file(input) => Ok((input.to_owned(), None)),
+        Err(error) => Err(crate::opt_err_fmt(format_args!(
+            "weavon read: {input} is not a valid address. {error}"
+        ))),
+    }
 }
 
 fn omission_name(kind: OmissionKind) -> &'static str {

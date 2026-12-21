@@ -1131,8 +1131,12 @@ mod code_and_svg;
 mod column_regressions;
 #[path = "embedded_pdf/columns_and_checkboxes.rs"]
 mod columns_and_checkboxes;
+#[path = "embedded_pdf/css_inbox.rs"]
+mod css_inbox;
 #[path = "embedded_pdf/css_paged_media.rs"]
 mod css_paged_media;
+#[path = "embedded_pdf/css_probes.rs"]
+mod css_probes;
 #[path = "embedded_pdf/document.rs"]
 mod document;
 #[path = "embedded_pdf/font_collections.rs"]

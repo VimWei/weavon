@@ -89,7 +89,7 @@ fn without_the_feature_each_job_names_the_feature() {
     ] {
         let error = work.fails(args, 6);
         assert!(
-            error.contains("needs the `index` feature"),
+            error.contains("needs the `index` feature. The default build has it"),
             "{args:?}: {error}"
         );
     }
@@ -101,6 +101,9 @@ fn without_the_feature_each_job_names_the_feature() {
     );
 }
 
+#[cfg(feature = "index")]
+#[path = "index_cli/cut_text.rs"]
+mod cut_text;
 #[cfg(feature = "index")]
 #[path = "index_cli/locators.rs"]
 mod locators;
@@ -373,6 +376,40 @@ mod with_index {
         );
     }
 
+    /// Regression: `inspect` gave EPUB addresses with no text, and `read`
+    /// refused them.
+    #[test]
+    fn inspect_gives_only_the_addresses_that_read_takes() {
+        let work = Work::new();
+        work.put("b.md", "---\ntitle: Book\n---\n\n# One\n\nFirst.\n");
+        work.ok(&["b.md", "-o", "b.epub"]);
+        let inspected = work.json(&["inspect", "b.epub", "--json"]);
+        let addresses = inspected["addresses"].as_array().unwrap();
+        assert!(!addresses.is_empty(), "{inspected}");
+        for address in addresses {
+            assert!(
+                work.ok(&["read", address.as_str().unwrap()])
+                    .contains("First.")
+            );
+        }
+    }
+
+    /// Regression: `read` took the `#` of a file name as the start of a part.
+    #[test]
+    fn a_read_of_a_file_with_a_hash_in_its_name_gives_the_whole_file() {
+        let work = Work::new();
+        work.put("notes#1.md", "One.\n\nTwo.\n");
+        for address in ["notes#1.md", "notes%231.md"] {
+            assert_eq!(work.ok(&["read", address]), "One.\n\nTwo.\n", "{address}");
+        }
+        assert_eq!(work.ok(&["read", "notes%231.md#b2"]), "Two.\n");
+        let error = work.fails(&["read", "other#1.md"], 6);
+        assert!(
+            error.contains("other#1.md is not a valid address."),
+            "{error}"
+        );
+    }
+
     #[test]
     fn a_read_of_a_part_gives_that_block_only() {
         let work = Work::new();
@@ -589,6 +626,160 @@ mod with_index {
         let _page_reader = fifo(&page);
         vault_refused(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
         assert!(!work.0.join("newdot").exists());
+    }
+
+    #[test]
+    fn build_refuses_an_output_dir_that_is_not_a_folder() {
+        let work = Work::new();
+        docs(&work);
+        work.put("afile", "kept");
+        for output in ["", "afile", "afile/vault"] {
+            let error = work.fails(
+                &["build", "docs", "--to", "vault", "--output-dir", output],
+                6,
+            );
+            assert!(
+                error.contains("--output-dir needs a folder"),
+                "{output}: {error}"
+            );
+        }
+        assert_eq!(fs::read(work.0.join("afile")).unwrap(), b"kept");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_writes_and_removes_nothing_through_a_link_in_the_vault() {
+        use std::os::unix::fs::symlink;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("empty/.keep", "");
+        work.put("precious/00001.html", "kept");
+        work.put("precious/s/0000.js", "kept");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        let built = work.files("v1");
+        symlink("real", work.0.join("linkdir")).unwrap();
+        work.put("real/.keep", "");
+        let refuse = |input: &str, output: &str, place: &str| {
+            let before = work.files("v1");
+            let error = work.fails(
+                &["build", input, "--to", "vault", "--output-dir", output],
+                6,
+            );
+            assert!(error.contains(place), "{output}: {error}");
+            assert_eq!(work.files("v1"), before, "{output}");
+            assert_eq!(work.files("precious").len(), 2, "{output}");
+            assert_eq!(work.files("real").len(), 1, "{output}");
+            assert!(!work.0.join("newdir").exists(), "{output}");
+        };
+        refuse("docs", "linkdir", "linkdir is a symbolic link");
+        refuse("docs", "newdir/../linkdir", "newdir does not exist");
+        for (owned, link) in [("docs", "../precious"), ("data/s", "../../precious/s")] {
+            let folder = work.0.join("v1").join(owned);
+            fs::rename(&folder, work.0.join("moved")).unwrap();
+            symlink(link, &folder).unwrap();
+            for input in ["docs", "empty"] {
+                refuse(input, "v1", &format!("v1/{owned} is a symbolic link"));
+            }
+            fs::remove_file(&folder).unwrap();
+            fs::rename(work.0.join("moved"), &folder).unwrap();
+        }
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        assert_eq!(work.files("v1"), built);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_keeps_a_backslash_in_the_output_dir_name() {
+        let work = Work::new();
+        docs(&work);
+        work.put("precious/index.html", "kept");
+        work.put("precious/notes.txt", "kept");
+        let before = work.files("precious");
+        work.ok(&[
+            "build",
+            "docs",
+            "--to",
+            "vault",
+            "--output-dir",
+            "precious\\",
+        ]);
+        assert_eq!(work.files("precious"), before);
+        assert!(work.0.join("precious\\/index.html").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_refuses_an_output_dir_that_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("locked/index.html", "kept");
+        let locked = work.0.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o300)).unwrap();
+        let output = work.run(&["build", "docs", "--to", "vault", "--output-dir", "locked"]);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{error}");
+        assert!(error.contains("locked"), "{error}");
+        assert_eq!(fs::read(locked.join("index.html")).unwrap(), b"kept");
+        assert_eq!(fs::read_dir(&locked).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_checks_each_vault_file_before_it_writes_one() {
+        use std::os::unix::fs::symlink;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("docs/locked.md", "# Locked\n");
+        work.put("target.txt", "secret");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v"]);
+        let names: Vec<String> = work.files("v").into_keys().collect();
+        assert!(names.iter().any(|name| name.starts_with("docs/")));
+        assert!(names.iter().any(|name| name.starts_with("data/s/")));
+        set_mode(&work.0.join("docs/locked.md"), 0o000);
+        for name in &names {
+            for kind in ["link", "fifo", "folder"] {
+                for other in &names {
+                    work.put(&format!("v/{other}"), "old");
+                }
+                let path = work.0.join("v").join(name);
+                fs::remove_file(&path).unwrap();
+                match kind {
+                    "link" => symlink(work.0.join("target.txt"), &path).unwrap(),
+                    "fifo" => {
+                        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+                    }
+                    _ => fs::create_dir(&path).unwrap(),
+                }
+                let error = work.fails(&["build", "docs", "--to", "vault", "--output-dir", "v"], 6);
+                if ["index.html", "vault.js", "data/meta.js"].contains(&name.as_str()) {
+                    assert!(!error.contains("gave no text"), "{name} {kind}: {error}");
+                }
+                match kind {
+                    "folder" => fs::remove_dir(&path).unwrap(),
+                    _ => fs::remove_file(&path).unwrap(),
+                }
+                let kept: BTreeMap<String, Vec<u8>> = names
+                    .iter()
+                    .filter(|other| *other != name)
+                    .map(|other| (other.clone(), b"old".to_vec()))
+                    .collect();
+                assert_eq!(work.files("v"), kept, "{name} {kind}");
+                assert_eq!(fs::read(work.0.join("target.txt")).unwrap(), b"secret");
+            }
+        }
+        set_mode(&work.0.join("docs/locked.md"), 0o600);
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
     fn copy_folder(from: &Path, to: &Path) {

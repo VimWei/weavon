@@ -613,6 +613,20 @@ fn each_format_edits_through_its_engine() {
         work.plain("fill.docx")
             .contains("Dear Ada, the total is due.")
     );
+    for (data, field) in [
+        (&br#"{"name": "Ada", "tags": ["a"]}"#[..], "tags[0]"),
+        (br#"{"order": {"lines": [{"n": 1}, 2]}}"#, "order.lines[1]"),
+    ] {
+        work.write("bad.json", data);
+        let args = [
+            "edit", "fill", "doc.docx", "--data", "bad.json", "-o", "bad.docx",
+        ];
+        let error = work.fails(&args);
+        assert!(
+            error.contains(&format!("{field} in the fill data is not a JSON object.")),
+            "{error}"
+        );
+    }
 
     work.ok(&[
         "edit",
@@ -1261,4 +1275,54 @@ fn an_in_place_edit_names_the_path_that_blocks_it() {
         format!("error: cannot write {undo}: permission denied\n")
     );
     assert_eq!(work.read("doc.docx"), doc);
+}
+
+/// Regression: `weavon edit` refused a DOCX file with an unsafe ZIP entry
+/// name, but `extract` and the conversion read it.
+#[cfg(feature = "office-edit")]
+#[test]
+fn each_command_refuses_a_docx_entry_name_that_leaves_the_package() {
+    use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+    let work = Work::new("entry-names");
+    let docx = work.read("doc.docx");
+    let mut archive = Archive::open(&docx, ArchiveLimits::default()).unwrap();
+    let mut parts = Vec::new();
+    for name in archive.entry_names() {
+        parts.push(name.to_owned());
+    }
+    for (safe, unsafe_name) in [
+        ("xx/evil.xml", "../evil.xml"),
+        ("word/evil.xml", "word\\evil.xml"),
+        ("xevil.xml", "/evil.xml"),
+    ] {
+        let mut writer = ArchiveWriter::new();
+        for name in &parts {
+            let bytes = archive.read(name).unwrap().unwrap();
+            writer.write_stored(name, &bytes).unwrap();
+        }
+        writer.write_stored(safe, b"<x/>").unwrap();
+        let mut bytes = writer.finish().unwrap();
+        let (safe, unsafe_name) = (safe.as_bytes(), unsafe_name.as_bytes());
+        let mut at = 0;
+        while let Some(found) = bytes[at..].windows(safe.len()).position(|w| w == safe) {
+            let start = at + found;
+            bytes[start..start + safe.len()].copy_from_slice(unsafe_name);
+            at = start + safe.len();
+        }
+        work.write("bad.docx", &bytes);
+        for args in [
+            &["extract", "bad.docx"][..],
+            &["bad.docx", "-t", "plain"],
+            &[
+                "edit", "comment", "bad.docx", "--at", "b1", "--text", "Hi", "--author", "Me",
+            ],
+        ] {
+            let error = work.fails(args);
+            let shown = String::from_utf8_lossy(unsafe_name);
+            assert!(
+                error.contains(&format!("unsafe ZIP entry name '{shown}'")),
+                "{args:?}: {error}"
+            );
+        }
+    }
 }

@@ -65,6 +65,69 @@ fn native_epub_keeps_the_primary_creator_first() {
 }
 
 #[test]
+fn native_epub_preserves_publication_languages_in_order() {
+    let package = OPF.replace(
+        "</metadata>",
+        "<dc:language>en</dc:language><dc:language>fr-CA</dc:language></metadata>",
+    );
+    let bytes = fixture(&package, "<p>Good morning.</p>", "<p>Bonjour.</p>");
+    let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let doc = read(&bytes, &mut context).unwrap();
+    assert_eq!(
+        doc.meta.get("language"),
+        Some(&MetaValue::MetaList(
+            ["en", "fr-CA"]
+                .map(|language| MetaValue::MetaInlines(vec![Inline::Str(language.into())]))
+                .to_vec()
+        ))
+    );
+}
+
+#[test]
+fn native_epub_preserves_chapter_language_without_hiding_headings() {
+    let package = OPF
+        .replace("</metadata>", "<dc:language>en</dc:language></metadata>")
+        .replace(r#"<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>"#, "");
+    let bytes = fixture(
+        &package,
+        r##"<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="fr-CA">
+          <head><title>Arrivées</title></head>
+          <body><p>Bienvenue.</p><h1 id="arrivals">Arrivées</h1>
+          <p>Très bien. <a href="#arrivals">Retour</a></p>
+          <div lang="de"><p>Guten Morgen.</p></div></body></html>"##,
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" lang="EN">
+          <head><title>Arrivals</title></head><body><h1>Arrivals</h1><p>Hello.</p></body></html>"#,
+    );
+    let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let doc = read(&bytes, &mut context).unwrap();
+    let [
+        Block::Para(_),
+        Block::Div(intro),
+        Block::Header(french),
+        Block::Div(body),
+        Block::Para(_),
+        Block::Header(english),
+        Block::Para(_),
+    ] = doc.blocks.as_slice()
+    else {
+        panic!(
+            "Expected language wrappers with top-level headings: {:?}",
+            doc.blocks
+        );
+    };
+    assert_eq!(intro.0.get("lang"), Some("fr-CA"));
+    assert_eq!(french.1.get("lang"), Some("fr-CA"));
+    assert_eq!(french.1.id, "one.xhtml_arrivals");
+    assert!(
+        matches!(body.1.first(), Some(Block::Para(inlines)) if matches!(inlines.last(),
+            Some(Inline::Link(link)) if link.2.url == "#one.xhtml_arrivals"))
+    );
+    assert_eq!(body.0.get("lang"), Some("fr-CA"));
+    assert_eq!(english.1.get("lang"), None);
+    assert!(matches!(body.1.last(), Some(Block::Div(inner)) if inner.0.get("lang") == Some("de")));
+}
+
+#[test]
 fn reads_spine_metadata_links_and_cover() {
     let bytes = fixture(
         OPF,
@@ -100,6 +163,41 @@ fn reads_spine_metadata_links_and_cover() {
     );
     assert_eq!(context.media.len(), 1);
     assert!(matches!(doc.blocks.last(), Some(Block::Header(b)) if b.1.id == "two.xhtml_other"));
+}
+
+#[test]
+fn native_links_find_table_and_figure_ids() {
+    let bytes = fixture(
+        OPF,
+        r##"<p><a href="../two.xhtml#hours">Hours</a> <a href="../two.xhtml#map">Map</a></p>"##,
+        r##"<table id="hours"><tbody><tr><td>12</td></tr></tbody></table>
+        <figure id="map"><img src="images/cover.png" alt="Map"/><figcaption>Map</figcaption></figure>"##,
+    );
+    for (mode, expected_ids) in [
+        (
+            weavon_core::CompatMode::Native,
+            ["two.xhtml_hours", "two.xhtml_map"],
+        ),
+        (weavon_core::CompatMode::Pandoc3_14, ["hours", "map"]),
+    ] {
+        let doc = read(&bytes, &mut Context::pure().with_compat(mode)).unwrap();
+        let mut ids = Vec::new();
+        for block in &doc.blocks {
+            match block {
+                Block::Table(table) => ids.push(table.attr.id.as_str()),
+                Block::Figure(figure) => ids.push(figure.0.id.as_str()),
+                _ => {}
+            }
+        }
+        let mut links = Vec::new();
+        weavon_ast::walk::query_inlines(&doc.blocks, |inline| {
+            if let Inline::Link(link) = inline {
+                links.push(link.2.url.clone());
+            }
+        });
+        assert_eq!(ids, expected_ids);
+        assert_eq!(links, ["#two.xhtml_hours", "#two.xhtml_map"]);
+    }
 }
 
 #[test]
@@ -899,5 +997,29 @@ fn percent_encoded_embedded_image_survives_epub_round_trip() {
     assert_eq!(
         out_zip.read("EPUB/media/file0.png").unwrap().as_deref(),
         Some(png)
+    );
+}
+
+#[test]
+fn compat_links_to_nonlinear_spine_items_are_not_document_anchors() {
+    let package = OPF.replace(
+        r#"<itemref idref="two"/>"#,
+        r#"<itemref idref="two" linear="no"/>"#,
+    );
+    let bytes = fixture(
+        &package,
+        r##"<p id="local"><a href="../two.xhtml">Supplement</a> <a href="../two.xhtml#answer">Answer</a> <a href="#local">Here</a></p>"##,
+        r#"<h1 id="answer">Answer key</h1>"#,
+    );
+    let doc = read(&bytes, &mut Context::pure()).unwrap();
+    let mut urls = Vec::new();
+    weavon_ast::walk::query_inlines(&doc.blocks, |inline| {
+        if let Inline::Link(link) = inline {
+            urls.push(link.2.url.clone());
+        }
+    });
+    assert_eq!(
+        urls,
+        ["../two.xhtml", "two.xhtml_answer", "#one.xhtml_local"]
     );
 }

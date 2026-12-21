@@ -8,7 +8,7 @@ use weavon_core::shared::IntoText as _;
 use crate::CrateResult as Result;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Pandoc, Row, Target};
 use weavon_core::{
     BinaryReader, Context, MediaItem, OfficeFamily, OfficeShadow, ReaderOptions, SlideShadow,
     SourcePackage,
@@ -199,7 +199,8 @@ impl SlideReader<'_, '_> {
                     ]
                 }
             });
-        let hidden = xml.root.attr_unqualified("show") == Some("0");
+        let show = xml.root.attr_unqualified("show");
+        let hidden = show == Some("0") || (self.native && show == Some("false"));
         let classes = if hidden {
             vec![weavon_core::shared::text_from("hidden")]
         } else {
@@ -482,12 +483,14 @@ impl SlideReader<'_, '_> {
                 {
                     continue;
                 }
+                let body = cell.child(A, "txBody");
                 cells.push(Cell {
                     col_span: cell_span(cell, "gridSpan", width),
                     row_span: cell_span(cell, "rowSpan", height),
-                    content: cell
-                        .child(A, "txBody")
-                        .map_or_else(Vec::new, |body| rich.cell(body)),
+                    align: body
+                        .filter(|_| self.native)
+                        .map_or(Alignment::AlignDefault, cell_alignment),
+                    content: body.map_or_else(Vec::new, |body| rich.cell(body)),
                     ..Cell::default()
                 });
             }
@@ -681,6 +684,26 @@ fn body_words(body: &XmlElement) -> Vec<Inline> {
         .collect::<Vec<_>>()
         .join(" ");
     weavon_core::shared::ascii_words_to_inlines(&text)
+}
+
+fn cell_alignment(body: &XmlElement) -> Alignment {
+    let alignment = |paragraph: &XmlElement| match paragraph
+        .child(A, "pPr")
+        .and_then(|props| props.attr_unqualified("algn"))
+    {
+        Some("l") => Alignment::AlignLeft,
+        Some("ctr") => Alignment::AlignCenter,
+        Some("r") => Alignment::AlignRight,
+        _ => Alignment::AlignDefault,
+    };
+    let mut paragraphs = body.children_ns(A, "p");
+    let first = paragraphs.next().map_or(Alignment::AlignDefault, alignment);
+    // The document tree can only hold one alignment per cell.
+    if first != Alignment::AlignDefault && paragraphs.all(|para| alignment(para) == first) {
+        first
+    } else {
+        Alignment::AlignDefault
+    }
 }
 
 fn cell_span(cell: &XmlElement, name: &str, limit: usize) -> i64 {

@@ -1,17 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use crate::content::{self, Item};
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::limits::Limit;
+use crate::limits::{FormWork, Limit};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
-use crate::redact::RedactStats;
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
+use crate::redact::{RedactStats, image_text, inline_image};
+use crate::serialize::write_dict;
 use crate::text;
 
 pub(crate) struct Outcome {
@@ -66,12 +68,25 @@ enum FormResult {
     Cycle,
 }
 
+/// A form, its matrix to the page rounded to thousandths, and the
+/// resources that it inherits when it has none of its own.
+type FormKey = (ObjRef, [i64; 6], Option<Vec<u8>>);
+
+struct FormSource {
+    dict: Dict,
+    own: Option<Dict>,
+    data: Option<Vec<u8>>,
+    holds: bool,
+}
+
 pub(crate) struct Redactor<'p> {
     patterns: &'p [Pattern],
     fonts: Fonts,
-    forms: HashMap<(ObjRef, [i64; 6]), FormResult>,
+    forms: HashMap<FormKey, (FormResult, FormWork)>,
+    sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
+    work: FormWork,
     pub(crate) names: Names<'p>,
     pub(crate) stats: RedactStats,
     pub(crate) redacted: BTreeSet<ObjRef>,
@@ -93,8 +108,10 @@ impl<'p> Redactor<'p> {
             patterns,
             fonts: Fonts::default(),
             forms: HashMap::new(),
+            sources: HashMap::new(),
             stack: Vec::new(),
             page: None,
+            work: FormWork::default(),
             names: Names::new(patterns),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
@@ -106,7 +123,9 @@ impl<'p> Redactor<'p> {
 
     pub(crate) fn next_page(&mut self, page: ObjRef) {
         self.forms.clear();
+        self.sources.clear();
         self.page = Some(page);
+        self.work = FormWork::default();
     }
 
     pub(crate) fn holds_pattern(&self, data: &[u8]) -> bool {
@@ -123,7 +142,17 @@ impl<'p> Redactor<'p> {
         ctm: Matrix,
         regions: &[Bounds],
     ) -> Result<Outcome> {
+        if !self.stack.is_empty() {
+            overlay
+                .limits()
+                .run_forms(&mut self.work, items.len() as u64, 0)?;
+        }
         let found = walk(overlay, &items, &resources, ctm, &mut self.fonts)?;
+        if !self.stack.is_empty() {
+            overlay
+                .limits()
+                .run_forms(&mut self.work, 0, found.glyphs.len() as u64)?;
+        }
         let removed = self.removed_glyphs(&found.glyphs, regions);
         let in_region = |bounds: &Bounds| {
             !bounds.is_finite() || regions.iter().any(|region| region.overlaps(*bounds))
@@ -133,6 +162,33 @@ impl<'p> Redactor<'p> {
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
+        if !self.patterns.is_empty() {
+            let mut images = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                if let Item::Image { dict, data } = item {
+                    images.push((index, inline_image(dict, data, overlay.doc())?));
+                }
+            }
+            for (index, image) in images {
+                let Some((data, codec)) = image else {
+                    self.stats.unchecked += 1;
+                    continue;
+                };
+                let holds = match image_text(&codec, &data) {
+                    Some(parts) => parts
+                        .iter()
+                        .any(|part| self.holds_pattern(&data[part.clone()])),
+                    None => self.holds_pattern(&data),
+                };
+                if holds {
+                    self.stats.images += 1;
+                    drop.insert(index);
+                    if let Some(Mark::Image(bounds)) = found.marks.get(&index) {
+                        boxes.push(*bounds);
+                    }
+                }
+            }
+        }
         for (&index, mark) in &found.marks {
             match mark {
                 Mark::Path {
@@ -343,39 +399,56 @@ impl<'p> Redactor<'p> {
         parent_resources: &Dict,
         regions: &[Bounds],
     ) -> Result<FormResult> {
-        let key = (r, ctm.0.map(|value| (value * 1000.0).round() as i64));
-        if let Some(found) = self.forms.get(&key) {
-            return Ok(found.clone());
-        }
         if self.stack.contains(&r) {
             return Ok(FormResult::Cycle);
         }
         if self.stack.len() >= overlay.limits().max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
-        let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
+        let Some(source) = self.source(overlay, r)? else {
             return Ok(FormResult::Same {
                 inherits: Invoked::none(),
             });
         };
+        let inherited = source.own.is_none().then(|| {
+            let mut bytes = Vec::new();
+            write_dict(parent_resources, &mut bytes);
+            bytes
+        });
+        let key = (
+            r,
+            ctm.0.map(|value| (value * 1000.0).round() as i64),
+            inherited,
+        );
+        if let Some((found, work)) = self.forms.get(&key) {
+            overlay
+                .limits()
+                .run_forms(&mut self.work, work.ops, work.glyphs)?;
+            return Ok(found.clone());
+        }
         self.walked.insert(r);
-        let own = overlay.dict(stream.dict.get(b"Resources"))?;
-        let Some(data) = skip_damage(overlay.decode(&stream))? else {
+        let own = source.own.clone();
+        let Some(data) = &source.data else {
             let inherits = match own {
                 Some(_) => Invoked::none(),
                 None => Invoked::Any,
             };
             return Ok(FormResult::Same { inherits });
         };
-        let items = content::parse(&data, overlay.limits())?;
+        let items = content::parse(data, overlay.limits())?;
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
+        let before = self.work;
         self.stack.push(r);
         let outcome = self.redact(overlay, items, resources, ctm, regions);
         self.stack.pop();
         let mut outcome = outcome?;
+        let work = FormWork {
+            ops: self.work.ops - before.ops,
+            glyphs: self.work.glyphs - before.glyphs,
+        };
         let renamed = self.names.rename_items(&mut outcome.items);
-        let result = if outcome.changed || renamed || self.holds_pattern(&data) {
-            let mut dict = stream.dict.clone();
+        let result = if outcome.changed || renamed || source.holds {
+            let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
                 dict.insert("Resources", Object::Dict(outcome.resources));
                 Invoked::none()
@@ -397,11 +470,33 @@ impl<'p> Redactor<'p> {
             };
             FormResult::Same { inherits }
         };
-        self.forms.insert(key, result.clone());
+        self.forms.insert(key, (result.clone(), work));
         Ok(result)
     }
 
+    /// The dictionary, the own resources and the content of the form `r`,
+    /// read one time for each page.
+    fn source(&mut self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Option<Rc<FormSource>>> {
+        if let Some(found) = self.sources.get(&r) {
+            return Ok(found.clone());
+        }
+        let mut source = None;
+        if let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? {
+            let data = skip_damage(overlay.decode(&stream))?;
+            source = Some(Rc::new(FormSource {
+                own: overlay.dict(stream.dict.get(b"Resources"))?,
+                holds: data.as_deref().is_some_and(|data| self.holds_pattern(data)),
+                data,
+                dict: stream.dict,
+            }));
+        }
+        self.sources.insert(r, source.clone());
+        Ok(source)
+    }
+
     pub(crate) fn appearance(&mut self, overlay: &mut Overlay<'_, '_>, r: ObjRef) -> Result<()> {
+        self.work = FormWork::default();
+        self.sources.clear();
         if let FormResult::Changed { copy, .. } =
             self.redacted_form(overlay, r, Matrix::IDENTITY, &Dict::new(), &[])?
         {

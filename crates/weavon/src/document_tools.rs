@@ -82,6 +82,7 @@ pub struct AddressedDocument {
     places: Places,
     pieces: OnceLock<Pieces>,
     again: ReadAgain,
+    cut_text: Vec<Diagnostic>,
 }
 
 impl Drop for AddressedDocument {
@@ -118,6 +119,7 @@ impl AddressedDocument {
         let family = spec.name.to_string();
         cx.span_table_mut().clear();
         cx.set_track_source_spans(true);
+        let warned = cx.diagnostics().len();
         let (read, places) = if parts::is_ods_format(&family) {
             spec.extensions_with_mode(CompatMode::Native)?;
             let (read, workbook) = read_ods(bytes, cx)?;
@@ -149,6 +151,7 @@ impl AddressedDocument {
             ranges.push(range);
         }
         sorted_starts.sort_cold();
+        let cut_text = parts::cut_text_warnings(cx.diagnostics().get(warned..).unwrap_or_default());
         Ok(AddressedDocument {
             revision: revision(source.unwrap_or(UNNAMED_SOURCE), bytes),
             format: format.to_lowercase(),
@@ -167,6 +170,7 @@ impl AddressedDocument {
                 },
                 ..again
             },
+            cut_text,
         })
     }
 
@@ -282,7 +286,7 @@ impl AddressedDocument {
         Ok(match &self.places {
             Places::Blocks(parts) => Layout::Blocks(parts),
             Places::Pages(pages) => Layout::Pages(get_or_read(pages, || {
-                let (parts, page_blocks) = parts::pdf_blocks(&self.again.bytes, cx)?;
+                let (parts, page_blocks, _) = parts::pdf_blocks(&self.again.bytes, cx)?;
                 Ok(Pages {
                     of_document: places_of_equal_texts(blocks, &parts, &page_blocks),
                     parts,
@@ -580,6 +584,20 @@ impl AddressedDocument {
                 .field_usize("tokens", estimate)
                 .field_bool("truncated", truncated);
             address_field(w, address.as_deref());
+            if !self.cut_text.is_empty() {
+                w.field("warnings", |w| {
+                    w.array(|w| {
+                        for warning in &self.cut_text {
+                            w.item(|w| {
+                                w.object(|w| {
+                                    w.field_str("code", &warning.code)
+                                        .field_str("message", &warning.message);
+                                });
+                            });
+                        }
+                    });
+                });
+            }
         });
         Ok(w.into_string())
     }

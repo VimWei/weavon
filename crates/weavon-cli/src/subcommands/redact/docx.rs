@@ -274,7 +274,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
                 }
             });
         }
-    } else if bytes.starts_with(b"%PDF-")
+    } else if weavon_cos::Version::from_header(bytes).is_some()
         && let Ok(surface) = weavon_pdf::extract_pdf_audit_surface(bytes)
     {
         for (key, value) in surface.info_entries {

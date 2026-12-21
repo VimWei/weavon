@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use weavon_pages::{
-    Color, Fill, FillRule, Glyph, GlyphRun, PageImage, PageItem, PathOp, Point, Rect, Stroke,
-    TextRenderMode, Transform2D, VectorPath, WritingDirection,
+    Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, PageImage, PageItem, PathOp, Point,
+    Rect, Stroke, TextRenderMode, Transform2D, VectorPath, WritingDirection,
 };
 
 use super::*;
@@ -52,6 +52,15 @@ pub(super) struct Geometry {
     pub(super) items: Vec<PageItem>,
     pub(super) preflight: bool,
     pub(super) substitutes: Vec<usize>,
+    artifact_start: Option<usize>,
+    artifacts: Vec<MarkedContentSpan>,
+}
+
+#[derive(Default)]
+pub(crate) struct PageGeometry {
+    pub(crate) items: Vec<PageItem>,
+    pub(crate) substitutes: Vec<usize>,
+    pub(crate) artifacts: Vec<MarkedContentSpan>,
 }
 
 impl Geometry {
@@ -64,6 +73,33 @@ impl Geometry {
             items: Vec::new(),
             preflight: false,
             substitutes: Vec::new(),
+            artifact_start: None,
+            artifacts: Vec::new(),
+        }
+    }
+
+    pub(super) fn begin_artifact(&mut self) {
+        self.artifact_start.get_or_insert(self.items.len());
+    }
+
+    pub(super) fn end_artifact(&mut self) {
+        let Some(start) = self.artifact_start.take() else {
+            return;
+        };
+        if let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(self.items.len()))
+            && start < end
+        {
+            self.artifacts
+                .push(MarkedContentSpan::new("Artifact", start..end));
+        }
+    }
+
+    pub(super) fn finish(mut self) -> PageGeometry {
+        self.end_artifact();
+        PageGeometry {
+            items: self.items,
+            substitutes: self.substitutes,
+            artifacts: self.artifacts,
         }
     }
 

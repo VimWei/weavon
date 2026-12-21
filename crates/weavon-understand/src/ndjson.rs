@@ -32,8 +32,10 @@ const SCHEMA_VERSION: u64 = 1;
 /// - `bbox`: only in a block record, the box `{"l", "t", "r", "b"}` of the
 ///   block.
 /// - `page_w`, `page_h`: the size of the shown page.
-/// - `locator`: `SOURCE#pN` for a page and `SOURCE#pN/bM` for block `M` of
-///   the page, by ADR 0002, with `N` the original page.
+/// - `locator`: by ADR 0002, with `N` the original page, `SOURCE#pN` for a
+///   page and for a block that is furniture, and `SOURCE#pN/bM` for the
+///   block `M` of the page that is not furniture. So `weavon read` opens
+///   each locator, as it counts only the blocks that are not furniture.
 /// - `segmentation_version` and `analysis_id`: the analysis that numbered
 ///   the blocks, by ADR 0003 and ADR 0012.
 /// - `analysis_mode`: `document_wide`, `prior_pages` or `page_local`, from
@@ -152,8 +154,8 @@ impl<W: Write> NdjsonWriter<W> {
         let last = body.next_back().or(first);
         let continues = self.continued(page, first.map(|index| &page.blocks[index]));
         let mut open_table = None;
-        for (index, block) in page.blocks.iter().enumerate() {
-            let block_locator = locator(&self.source, page.page, Some(index))?;
+        let locators = block_locators(&self.source, page)?;
+        for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
             let link = (first == Some(index))
                 .then_some(continues.as_deref())
                 .flatten();
@@ -301,6 +303,21 @@ fn write_box(w: &mut JsonWriter, bbox: Rect) {
 
 fn coordinate(value: f32) -> String {
     ((f64::from(value) * 100.0).round() / 100.0).to_string()
+}
+
+/// The locator of each block of the page, as [`NdjsonWriter`] describes it.
+pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<Vec<String>> {
+    let mut body = 0;
+    page.blocks
+        .iter()
+        .map(|block| {
+            if is_furniture(block.source.kind) {
+                return locator(source, page.page, None);
+            }
+            body += 1;
+            locator(source, page.page, Some(body - 1))
+        })
+        .collect()
 }
 
 pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {

@@ -8,6 +8,7 @@ mod budget_cases;
 mod config_cases;
 mod dot_cases;
 mod gantt_cases;
+mod neo_cases;
 mod span_cases;
 mod style_cases;
 
@@ -1295,6 +1296,27 @@ fn flowchart_shapes_have_their_own_outline() {
 }
 
 #[test]
+fn group_boxes_fit_their_titles() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n\
+         subgraph LinkedWT2 [链接工作树 Linked Worktree - 文件夹 C]\n\
+           C_Work[工作区] --> C_Stage[暂存区]\n\
+         end\n",
+    );
+    assert_clean_layout(&svg, 1);
+    let (groups, _) = rects(&svg);
+    let (x0, _, x1, _) = groups[0];
+    let title = "链接工作树 Linked Worktree - 文件夹 C";
+    let title_x = text_number(&svg, title, "x");
+    let title_end = title_x + super::svg::bold_text_width(title);
+    assert!(
+        title_x >= x0 && title_end <= x1,
+        "group title {title:?} ends at {title_end} outside {x0}..{x1}\n{svg}"
+    );
+}
+
+#[test]
 fn multiline_group_titles_keep_a_space() {
     let svg = render(
         "dot",
@@ -1542,6 +1564,31 @@ classDiagram
         is_safe_svg(&svg, &key[..8]),
         "Class SVG must pass cache validator"
     );
+}
+
+#[test]
+fn class_style_statements_change_the_box() {
+    let plain = render("mermaid", "classDiagram\n  class A {\n    +int x\n  }\n");
+    let styled = render(
+        "mermaid",
+        "classDiagram\n  class A {\n    +int x\n  }\n  style A fill:#ff0000,stroke:#00ff00,stroke-width:4px,color:#0000ff\n",
+    );
+    assert_svg(&styled);
+    for attribute in [
+        "fill=\"#ff0000\"",
+        "stroke=\"#00ff00\"",
+        "stroke-width=\"4\"",
+        "fill=\"#0000ff\"",
+    ] {
+        assert!(styled.contains(attribute), "{attribute}: {styled}");
+    }
+    assert!(!plain.contains("#ff0000"), "{plain}");
+    // An unknown property and an unknown class are ignored.
+    let ignored = render(
+        "mermaid",
+        "classDiagram\n  class A\n  style A nope:1\n  style B fill:#ff0000\n",
+    );
+    assert!(!ignored.contains("#ff0000"), "{ignored}");
 }
 
 #[test]

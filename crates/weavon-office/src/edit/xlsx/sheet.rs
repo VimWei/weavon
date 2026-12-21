@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use weavon_archive::xml::Splice;
+use weavon_ast::SortCold as _;
 use weavon_core::locator::{Cell, CellRange, ColNo, Part, RowNo, SheetName};
 
 use crate::edit::markup;
@@ -480,7 +481,7 @@ pub(super) fn plan(
             .push((cell, value));
     }
     for cells in by_row.values_mut() {
-        cells.sort_by_key(|(cell, _)| cell.col);
+        cells.sort_cold_by_key(|(cell, _)| cell.col);
     }
     let mut splices = Vec::new();
     let mut appended = Vec::new();

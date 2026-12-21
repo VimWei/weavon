@@ -655,6 +655,18 @@ fn a_context_keeps_the_limits_and_the_xml_memory_limit_that_it_gets() {
 }
 
 #[test]
+fn a_reset_starts_a_new_xml_memory_count_and_keeps_the_old_count() {
+    let mut context = Context::pure();
+    let first = context.xml_memory();
+    first.add(100);
+    assert_eq!(context.xml_memory().used(), 100);
+    context.reset_xml_memory();
+    assert_eq!(context.xml_memory().used(), 0);
+    context.xml_memory().add(7);
+    assert_eq!((first.used(), context.xml_memory().used()), (100, 7));
+}
+
+#[test]
 fn restricted_limits_without_an_xml_limit_get_the_restricted_xml_limit() {
     let mut context = Context::pure();
     context.limits = Limits::restricted();
@@ -1943,5 +1955,23 @@ fn a_large_body_renders_as_in_one_piece() {
                 assert_eq!(text.ok().as_ref(), Some(&expected), "{source:?} as a tape");
             }
         }
+    }
+}
+
+#[test]
+fn a_zip_entry_name_stays_in_the_folder_of_the_archive() {
+    for name in ["word/document.xml", "a/b.c", "media/image1.png"] {
+        assert!(is_relative_entry_name(name.as_bytes()), "{name}");
+    }
+    for name in [
+        &b"/etc/passwd"[..],
+        b"../a.xml",
+        b"word/../../a.xml",
+        b"word\\document.xml",
+        b"C:a.xml",
+        b"word/document.xml\0.png",
+        b"\0",
+    ] {
+        assert!(!is_relative_entry_name(name), "{name:?}");
     }
 }

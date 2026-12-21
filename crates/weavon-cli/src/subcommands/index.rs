@@ -92,7 +92,7 @@ pub(super) fn run(job: Job, arguments: &[String]) -> Result<i32> {
     {
         let _ = arguments;
         Err(crate::opt_err_fmt(format_args!(
-            "{} needs the `index` feature, and this weavon program has no `index` feature.\nBuild weavon with `cargo install weavon-cli --features index`.",
+            "{} needs the `index` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.",
             job.command()
         )))
     }
@@ -104,7 +104,7 @@ pub(super) fn usage(job: Job) -> &'static str {
     #[cfg(not(feature = "index"))]
     {
         let _ = job;
-        "This weavon program has no `index` feature.\nBuild weavon with `cargo install weavon-cli --features index`.\n"
+        "This weavon program has no `index` feature. The default build has it, but this program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.\n"
     }
 }
 

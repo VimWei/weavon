@@ -1133,7 +1133,11 @@ fn injection_finds_no_instruction_in_benign_prose() {
         assert_eq!(diagnostics, Vec::<Value>::new(), "{file}");
         assert_eq!(code, Some(0), "{file}");
         let human = work.run(&["check", "--checks", "injection", file]);
-        assert_eq!(text(&human.stdout), "", "{file}");
+        assert_eq!(
+            text(&human.stdout),
+            "No findings (checked: injection).\n",
+            "{file}"
+        );
         assert_eq!(human.status.code(), Some(0), "{file}");
     }
 }
@@ -1382,7 +1386,11 @@ fn injection_finds_nothing_in_clean_rst_asciidoc_or_org() {
             assert_eq!(diagnostics, Vec::<Value>::new(), "{name}");
             assert_eq!(code, Some(0), "{name}");
             let human = work.run(&["check", "--checks", "injection", &name]);
-            assert_eq!(text(&human.stdout), "", "{name}");
+            assert_eq!(
+                text(&human.stdout),
+                "No findings (checked: injection).\n",
+                "{name}"
+            );
             assert_eq!(human.status.code(), Some(0), "{name}");
         }
     }
@@ -1397,7 +1405,7 @@ fn injection_finds_nothing_in_clean_markdown() {
     assert_eq!(diagnostics, Vec::<Value>::new());
     assert_eq!(code, Some(0));
     let human = work.run(&["check", "--checks", "injection", "guide.md"]);
-    assert_eq!(text(&human.stdout), "");
+    assert_eq!(text(&human.stdout), "No findings (checked: injection).\n");
     assert_eq!(human.status.code(), Some(0));
 
     let stdin = work.run_with_input(
@@ -1604,7 +1612,11 @@ fn injection_finds_nothing_in_clean_html() {
         assert_eq!(diagnostics, Vec::<Value>::new(), "{name}");
         assert_eq!(code, Some(0), "{name}");
         let human = work.run(&["check", "--checks", "injection", &name]);
-        assert_eq!(text(&human.stdout), "", "{name}");
+        assert_eq!(
+            text(&human.stdout),
+            "No findings (checked: injection).\n",
+            "{name}"
+        );
         assert_eq!(human.status.code(), Some(0), "{name}");
     }
 }
@@ -1703,7 +1715,11 @@ fn injection_finds_nothing_in_clean_latex_or_rtf() {
             assert_eq!(diagnostics, Vec::<Value>::new(), "{name}");
             assert_eq!(code, Some(0), "{name}");
             let human = work.run(&["check", "--checks", "injection", &name]);
-            assert_eq!(text(&human.stdout), "", "{name}");
+            assert_eq!(
+                text(&human.stdout),
+                "No findings (checked: injection).\n",
+                "{name}"
+            );
             assert_eq!(human.status.code(), Some(0), "{name}");
         }
     }
@@ -1802,9 +1818,45 @@ fn lint_and_injection_point_at_one_file() {
 }
 
 #[test]
+fn the_default_checks_find_an_injection_and_name_the_checks_that_ran() {
+    let work = Work::new("default-checks");
+    let out = work.run(&["check", "injected.html", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).contains("W_SHIELD_"),
+        "{}",
+        text(&out.stdout)
+    );
+    let clean = work.run(&["check", "both.md", "--checks", "injection"]);
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stderr));
+    assert_eq!(text(&clean.stdout), "No findings (checked: injection).\n");
+    let all = work.run(&["check", "--checks", "all", "both.md", "--format", "json"]);
+    assert!(
+        all.status.code().is_some_and(|code| code < 2),
+        "{}",
+        text(&all.stderr)
+    );
+    work.write("plain.md", "# Title\n\nPlain text.\n");
+    let audited = work.run(&["check", "--checks", "all", "plain.md"]);
+    assert_eq!(audited.status.code(), Some(0), "{}", text(&audited.stderr));
+    let shown = text(&audited.stdout);
+    assert!(shown.starts_with("Loss report "), "{shown}");
+    assert!(
+        shown.ends_with("\nNo findings (checked: audit, fonts, injection, lint, pdf).\n"),
+        "{shown}"
+    );
+    let piped = work.run_with_input(&["check", "-f", "markdown"], "Plain text.\n");
+    assert_eq!(piped.status.code(), Some(0), "{}", text(&piped.stderr));
+    assert_eq!(
+        text(&piped.stdout),
+        "No findings (checked: fonts, injection).\n"
+    );
+}
+
+#[test]
 fn an_unknown_check_is_refused() {
     let work = Work::new("bad-checks");
-    for value in ["bogus", "", "lint,", ",lint", "Lint", "lint,,audit", "all"] {
+    for value in ["bogus", "", "lint,", ",lint", "Lint", "lint,,audit", "All"] {
         let out = work.run(&["check", "--checks", value, "both.md"]);
         assert_eq!(out.status.code(), Some(6), "{value:?}");
         assert!(

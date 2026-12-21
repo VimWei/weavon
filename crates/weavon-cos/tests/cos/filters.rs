@@ -306,3 +306,19 @@ fn malformed_filter_data_is_a_malformed_error() {
         );
     }
 }
+
+#[test]
+fn lzw_decodes_the_example_of_the_standard_with_and_without_early_change() {
+    let example = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
+    let decoded = decode("/Filter /LZWDecode", &example, no_repair()).unwrap();
+    assert_eq!(decoded, b"-----A---B");
+    let late = decode(
+        "/Filter /LZW /DecodeParms <</EarlyChange 0>>",
+        &example,
+        no_repair(),
+    )
+    .unwrap();
+    assert_eq!(late, b"-----A---B");
+    let error = decode("/Filter /LZWDecode", &[0xFF, 0xFF], no_repair()).unwrap_err();
+    assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+}

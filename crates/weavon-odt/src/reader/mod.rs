@@ -347,6 +347,46 @@ mod tests {
     }
 
     #[test]
+    fn native_paragraphs_preserve_horizontal_writing_direction() -> Result<()> {
+        let styles = r#"<style:style style:name="ArabicDirections" style:family="paragraph">
+            <style:paragraph-properties style:writing-mode="rl-tb"/>
+          </style:style>
+          <style:style style:name="EnglishDirections" style:family="paragraph" style:parent-style-name="ArabicDirections">
+            <style:paragraph-properties style:writing-mode="lr-tb"/>
+          </style:style>
+          <style:style style:name="InheritedDirections" style:family="paragraph" style:parent-style-name="ArabicDirections"/>
+          <style:style style:name="PageDirections" style:family="paragraph" style:parent-style-name="ArabicDirections">
+            <style:paragraph-properties style:writing-mode="page"/>
+          </style:style>"#;
+        let body = r#"<text:p text:style-name="ArabicDirections">القياس (A-12): صفر.</text:p>
+          <text:p text:style-name="EnglishDirections">Instructions (B-18).</text:p>
+          <text:p text:style-name="InheritedDirections">القياس (C-23): صفر.</text:p>
+          <text:p text:style-name="PageDirections">Follow the page.</text:p>
+          <text:p>Plain paragraph.</text:p>"#;
+        let mut context = Context::pure();
+        let compat = flat(styles, body, &mut context)?;
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        let native = flat(styles, body, &mut context)?;
+        let directional = |index: usize, direction| {
+            Block::div(
+                weavon_ast::Attr::new("", vec![], vec![("dir".into(), direction)]),
+                vec![compat.blocks[index].clone()],
+            )
+        };
+        assert_eq!(
+            native.blocks,
+            [
+                directional(0, "rtl".into()),
+                directional(1, "ltr".into()),
+                directional(2, "rtl".into()),
+                compat.blocks[3].clone(),
+                compat.blocks[4].clone(),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn ruby_keeps_the_base_word_separate_from_its_reading() -> Result<()> {
         let body = "<text:p><text:ruby><text:ruby-base>東京</text:ruby-base>\
                     <text:ruby-text>とうきょう</text:ruby-text></text:ruby>駅</text:p>";
@@ -361,6 +401,50 @@ mod tests {
                 return Err(Error::App("Expected a paragraph.".into()).into());
             };
             assert_eq!(weavon_core::shared::stringify(inlines), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_text_spans_keep_their_declared_language() -> Result<()> {
+        let styles = r#"<style:style style:name="FrenchCanada" style:family="text">
+             <style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+                fo:language="fr" fo:country="CA"/>
+           </style:style>
+           <style:style style:name="BoldFrench" style:family="text" style:parent-style-name="FrenchCanada">
+             <style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+                fo:font-weight="bold"/>
+           </style:style>
+           <style:style style:name="German" style:family="text">
+             <style:text-properties style:rfc-language-tag="de-AT-1901"/>
+           </style:style>"#;
+        let mut context = Context::pure();
+        context.set_compat_mode(weavon_core::CompatMode::Native);
+        for (style, text, lang) in [
+            ("FrenchCanada", "Très bien", Some("fr-CA")),
+            ("BoldFrench", "Au revoir", Some("fr-CA")),
+            ("German", "Guten Morgen", Some("de-AT-1901")),
+            ("FrenchCanada", "Bonjour 東京", None),
+            ("Missing", "goodbye", None),
+        ] {
+            let body = format!(
+                "<text:p><text:span text:style-name=\"{style}\">{text}</text:span></text:p>"
+            );
+            let doc = flat(styles, &body, &mut context)?;
+            let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+                return Err(Error::App("Expected one paragraph.".into()).into());
+            };
+            assert_eq!(weavon_core::shared::stringify(inlines), text);
+            let actual = match inlines.as_slice() {
+                [Inline::Span(span)] => span.0.get("lang"),
+                _ => None,
+            };
+            assert_eq!(actual, lang, "{style}: {text}");
+            if style == "BoldFrench" {
+                assert!(
+                    matches!(inlines.as_slice(), [Inline::Span(span)] if matches!(span.1.as_slice(), [Inline::Strong(_)]))
+                );
+            }
         }
         Ok(())
     }
@@ -462,6 +546,40 @@ mod tests {
                         if stringify(&image.1) == alt)));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn native_keeps_linked_drawing_images() -> Result<()> {
+        use weavon_core::{CompatMode, shared::stringify};
+        let frame = r#"<draw:frame><draw:image draw:mime-type="image/gif"><office:binary-data>R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7</office:binary-data></draw:image></draw:frame>"#;
+        let linked = format!(
+            r#"<text:p>Open <draw:a xlink:type="simple" xlink:href="https://example.com/map">{frame}</draw:a></text:p>"#
+        );
+        let unlinked = format!("<text:p>Open {frame}</text:p>");
+        let mut native = Context::pure().with_compat(CompatMode::Native);
+        let doc = flat("", &linked, &mut native)?;
+        let [Block::Para(inlines)] = doc.blocks.as_slice() else {
+            panic!("expected a paragraph");
+        };
+        let Some(Inline::Link(link)) = inlines.last() else {
+            panic!("expected a linked image");
+        };
+        assert_eq!(link.2.url, "https://example.com/map");
+        assert_eq!(stringify(&inlines[..1]), "Open");
+        let control = flat(
+            "",
+            &unlinked,
+            &mut Context::pure().with_compat(CompatMode::Native),
+        )?;
+        let [Block::Para(control)] = control.blocks.as_slice() else {
+            panic!("expected unlinked control paragraph");
+        };
+        assert_eq!(link.1.as_slice(), &control[2..]);
+        assert_eq!(
+            flat("", &linked, &mut Context::pure())?,
+            flat("", "<text:p>Open </text:p>", &mut Context::pure())?
+        );
         Ok(())
     }
 

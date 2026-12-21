@@ -28,6 +28,25 @@ pub struct CosDoc<'s> {
     revisions: Vec<Revision>,
     index: HashMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
+    decoded: Arc<Mutex<Decoded>>,
+}
+
+/// The data offsets of the streams that a filter decoded, and their
+/// decoded bytes together, for [`CosLimits::max_total_decoded_len`].
+#[derive(Default)]
+struct Decoded {
+    total: u64,
+    streams: HashSet<u64>,
+}
+
+impl Decoded {
+    fn add(&mut self, len: usize, limits: &CosLimits) -> Result<()> {
+        self.total += len as u64;
+        if self.total > limits.max_total_decoded_len {
+            return Err(CosError::Limit(Limit::TotalDecodedLen));
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for CosDoc<'_> {
@@ -90,6 +109,7 @@ impl<'s> CosDoc<'s> {
             revisions: chain.revisions,
             index: chain.index,
             cache: Mutex::new(ObjStmCache::default()),
+            decoded: Arc::default(),
         }
     }
 
@@ -260,9 +280,10 @@ impl<'s> CosDoc<'s> {
     /// # Errors
     ///
     /// [`CosError::UnsupportedFilter`] for a filter other than
-    /// `FlateDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
+    /// `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
     /// `RunLengthDecode`, [`CosError::Limit`] when the decoded data passes
-    /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for
+    /// [`CosLimits::max_decoded_len`] or
+    /// [`CosLimits::max_total_decoded_len`], and [`CosError::Malformed`] for
     /// data that the filter cannot decode.
     pub fn decode_stream(&self, stream: &StreamRef) -> Result<Vec<u8>> {
         self.decode_in(stream, &mut Vec::new())
@@ -290,13 +311,26 @@ impl<'s> CosDoc<'s> {
     }
 
     fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
-        stream::decode_data(
+        let data = stream::decode_data(
             self.source,
             stream.data_offset,
             stream.data_len,
             steps,
             &self.limits,
-        )
+        )?;
+        if steps.is_empty() {
+            return Ok(data);
+        }
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        if decoded.streams.insert(stream.data_offset) {
+            decoded.add(data.len(), &self.limits)?;
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn count_decoded(&self, len: usize) -> Result<()> {
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        decoded.add(len, &self.limits)
     }
 
     pub(crate) fn earlier_revisions(
@@ -312,7 +346,8 @@ impl<'s> CosDoc<'s> {
                 revisions: vec![revision.clone()],
                 index,
             };
-            let doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
+            let mut doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
+            doc.decoded = Arc::clone(&self.decoded);
             visit(&doc, &changed)?;
             index = doc.index;
         }

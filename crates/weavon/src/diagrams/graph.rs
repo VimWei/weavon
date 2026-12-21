@@ -24,7 +24,7 @@ use super::svg::{
     Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
 };
 use super::theme::Theme;
-use layout::node_size;
+use layout::{GROUP_TITLE_PAD, node_size};
 
 /// The direction of the ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -376,21 +376,25 @@ pub(crate) fn render(
     let mut svg = Svg::new(ids, *theme);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
+            let (group_fill, group_stroke) = match theme.neo_color(index) {
+                Some((fill, stroke)) => (fill, stroke),
+                None => (theme.group_fill, theme.group_stroke),
+            };
             svg.rect_styled(
                 x0,
                 y0,
                 x1 - x0,
                 y1 - y0,
                 6.0,
-                theme.group_fill,
-                theme.group_stroke,
+                group_fill,
+                group_stroke,
                 true,
             );
             if let Some(group) = graph.groups.get(index) {
                 let title = one_line(&group.title);
                 if !title.is_empty() {
                     svg.text(
-                        x0 + 8.0,
+                        x0 + GROUP_TITLE_PAD,
                         y0 + 4.0 + LINE_HEIGHT / 2.0,
                         &[title],
                         Anchor::Start,

@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use weavon_pages::{PageItem, PathOp, Rect, Transform2D};
+use weavon_pages::{PathOp, Rect, Transform2D};
 
 use crate::PdfResult as Result;
 
@@ -24,6 +24,7 @@ mod function;
 mod graphics;
 mod items;
 mod text_ops;
+mod widgets;
 
 use bidi::normalize_rtl_runs;
 pub(crate) use bidi::{
@@ -34,7 +35,7 @@ pub(crate) use bidi::{
 use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use function::{Function, Functions};
 use graphics::matrix_of;
-use items::{Geometry, Paint, Painting, Place, Recorder, Segment};
+use items::{Geometry, PageGeometry, Paint, Painting, Place, Recorder, Segment};
 
 /// The largest depth of the graphics state stack.
 const MAX_STATE_DEPTH: usize = 64;
@@ -208,6 +209,9 @@ pub(crate) struct ResourceCache {
     fonts: Vec<(u32, Rc<Font>)>,
     forms: Vec<(u32, Rc<Vec<u8>>)>,
     functions: Functions,
+    /// The sorted object numbers of the fields and widgets that the
+    /// `/AcroForm` of the document reaches.
+    form_nodes: Option<Rc<[u32]>>,
 }
 
 #[derive(Default)]
@@ -304,18 +308,18 @@ pub(crate) fn interpret_items(
     page_to_display: Transform2D,
     visible: Option<Rect>,
     max_output: usize,
-) -> Result<(PageContent, Vec<PageItem>, Vec<usize>)> {
+) -> Result<(PageContent, PageGeometry)> {
     let mut geometry = Geometry::new(page_to_display, max_output);
     geometry.preflight = visible.is_none();
     let mut interpreter = Interpreter::new(document, cache, budget, Some(geometry));
     interpreter.state.clip = visible.or_else(|| Rect::new(-1e12, -1e12, 1e12, 1e12));
     interpreter.run_page(page)?;
     interpreter.document.check_deadline()?;
-    let (items, substitutes) = interpreter
+    let geometry = interpreter
         .geometry
-        .map(|geometry| (geometry.items, geometry.substitutes))
+        .map(Geometry::finish)
         .unwrap_or_default();
-    Ok((interpreter.out, items, substitutes))
+    Ok((interpreter.out, geometry))
 }
 
 impl<'d, 'a> Interpreter<'d, 'a> {
@@ -367,7 +371,9 @@ impl<'d, 'a> Interpreter<'d, 'a> {
                 }
             }
         }
-        self.run(&data, &page.resources, 0)
+        let initial = self.state.clone();
+        self.run(&data, &page.resources, 0)?;
+        self.run_widgets(page, &initial)
     }
 }
 
@@ -542,7 +548,14 @@ impl Interpreter<'_, '_> {
                 if self.marked_overflow > 0 {
                     self.marked_overflow -= 1;
                 } else if let Some(frame) = self.marked.pop() {
+                    let artifact = frame.artifact;
                     self.finish_marked(frame);
+                    if artifact
+                        && !self.is_artifact()
+                        && let Some(geometry) = &mut self.geometry
+                    {
+                        geometry.end_artifact();
+                    }
                 }
             }
             b"Do" => {
@@ -767,8 +780,12 @@ impl Interpreter<'_, '_> {
             self.marked_overflow += 1;
             return;
         }
+        let artifact = tag == Some("Artifact");
+        if artifact && let Some(geometry) = &mut self.geometry {
+            geometry.begin_artifact();
+        }
         self.marked.push(Marked {
-            artifact: tag == Some("Artifact"),
+            artifact,
             mcid,
             actual_text,
             actual_emitted: false,

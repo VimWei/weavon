@@ -14,7 +14,7 @@ use weavon_index::{
     IndexBuilder, IndexConfig, IndexError, IndexLimits, IndexStore, Interrupt, TextBlock,
 };
 
-use super::super::document::{LoadOptions, load_bytes, native_context};
+use super::super::document::{LoadOptions, load_bytes, native_context, note};
 
 const STORE: &str = ".weavon/index";
 const DOCUMENT_TIME: Duration = Duration::from_secs(30);
@@ -190,7 +190,11 @@ impl Source {
             });
         }
         if id == Some(FormatId::Pdf) {
-            let (parts, blocks) = parts::pdf_blocks(bytes, &context)?;
+            let (parts, blocks, warnings) = parts::pdf_blocks(bytes, &context)?;
+            if !warnings.is_empty() {
+                let text = weavon::render_human(&warnings, context.source_map(), false);
+                note(&weavon::ast::join_text!(name, ": ", text.trim_end()));
+            }
             return Ok(Source {
                 about: about(format),
                 body: Body::Pieces(Pieces::of_blocks(&blocks, &parts)),

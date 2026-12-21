@@ -13,6 +13,25 @@ pub(super) fn has_visible_piece(pieces: &[Piece]) -> bool {
 }
 
 impl<'d> Layout<'d, '_> {
+    pub(super) fn block_page_property(&self, block: &Block) -> Option<Option<String>> {
+        match block {
+            Block::Div(b) => self.resolve_div_style(&b.0).page,
+            Block::Para(_) | Block::Plain(_) => self.s.sheet.para.page.clone(),
+            Block::Header(b) => {
+                let index = usize::try_from(b.0.clamp(1, 6)).unwrap_or(1) - 1;
+                self.s.sheet.headings[index].page.clone()
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn refresh_content_box(&mut self) -> (f64, f64) {
+        let (x, w) = self.content_box();
+        self.x_ref_left = x;
+        self.w_ref = w;
+        (x, w)
+    }
+
     pub(super) fn blocks(
         &mut self,
         blocks: &'d [Block],
@@ -24,25 +43,18 @@ impl<'d> Layout<'d, '_> {
             if self.is_hidden_block(block) {
                 continue;
             }
-            let (mut bx, mut bw) = if depth == 0 {
-                let (cx, cw) = self.content_box();
-                self.x_ref_left = cx;
-                self.w_ref = cw;
-                (cx, cw)
-            } else {
-                (x, w)
-            };
+            self.restore_page_name(block)?;
             let (br_before, br_inside, br_after) = self.block_breaks(block);
             if br_before.is_some() {
                 self.apply_break_before(br_before)?;
-                if depth == 0 {
-                    let (cx, cw) = self.content_box();
-                    self.x_ref_left = cx;
-                    self.w_ref = cw;
-                    bx = cx;
-                    bw = cw;
-                }
             }
+            let mut page_before = None;
+            let (mut bx, mut bw) = if depth == 0 {
+                page_before = self.start_page_group(self.block_page_property(block).as_ref())?;
+                self.refresh_content_box()
+            } else {
+                (x, w)
+            };
             let lead = self.s.source.lead(block);
             if lead > 0.0 {
                 self.flush_gap();
@@ -58,14 +70,11 @@ impl<'d> Layout<'d, '_> {
                 }
                 self.ensure_keep_together(req_h)?;
                 if depth == 0 {
-                    let (cx, cw) = self.content_box();
-                    self.x_ref_left = cx;
-                    self.w_ref = cw;
-                    bx = cx;
-                    bw = cw;
+                    (bx, bw) = self.refresh_content_box();
                 }
             }
             self.block(block, bx, bw, depth)?;
+            self.end_page_group(page_before);
             if br_after == Some(BreakAfter::Page)
                 && idx + 1 < blocks.len()
                 && !self.at_physical_page_top()
@@ -114,53 +123,7 @@ impl<'d> Layout<'d, '_> {
         }
         match block {
             Block::Plain(inlines) | Block::Para(inlines) => {
-                let mut source = self.s.source.block(block).copied();
-                let (size, lh, x, w) = source.map_or((size, lh, x, w), |f| f.frame(x, w));
-                self.pending_gap += source.map_or(0.0, |f| f.before);
-                let gap = match source {
-                    Some(format) => format.after,
-                    None if matches!(block, Block::Plain(_)) => size * 0.25,
-                    None => self.para_gap(),
-                };
-                if let Some((attr, alt, target)) = single_image(inlines)
-                    && self.figure_image(attr, alt, target, x, w, depth)?
-                {
-                    self.gap(gap);
-                    return Ok(());
-                }
-                self.start_page_group(self.s.sheet.para.page.as_ref());
-                let style = self.para_style(size, source);
-                self.label_indent(source.as_mut(), block, &style)?;
-                let align = source.map_or(self.s.text_align, |f| f.align);
-                self.drawn_para_format = source;
-                let span_dir = if self.effective_dir().is_none()
-                    && let [Inline::Span(b)] = inlines.as_slice()
-                {
-                    attr_direction(&b.0)
-                } else {
-                    None
-                };
-                if let Some(d) = span_dir {
-                    self.dir_stack.push(d);
-                }
-                let boxed = source.filter(BlockFormat::boxed);
-                let result = self.tagged("P", |layout| {
-                    let mut pieces = Vec::new();
-                    layout.inlines(inlines, &style, 0, &mut pieces)?;
-                    if let Some(format) = &boxed {
-                        layout.open_box(format, x, w, lh)?;
-                    }
-                    layout.paragraph(&pieces, x, w, size, lh, align, gap)?;
-                    if let Some(format) = &boxed {
-                        layout.close_box(format);
-                    }
-                    Ok(())
-                });
-                self.drawn_para_format = None;
-                if span_dir.is_some() {
-                    self.dir_stack.pop();
-                }
-                result?;
+                self.paragraph_block(block, inlines, x, w, depth)?;
             }
             Block::LineBlock(_) => {
                 let style = self.style(size);
@@ -251,10 +214,11 @@ impl<'d> Layout<'d, '_> {
                 let (level, attr, inlines) = &**b;
                 let h_idx = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
                 let page = self.s.sheet.headings[h_idx].page.clone();
-                self.start_page_group(page.as_ref());
+                let page_before = self.start_page_group(page.as_ref())?;
                 let source = self.s.source.block(block).copied();
                 let (_, _, x, w) = source.map_or((size, lh, x, w), |f| f.frame(x, w));
-                self.heading(*level, attr, inlines, source, x, w)?
+                self.heading(*level, attr, inlines, source, x, w)?;
+                self.end_page_group(page_before);
             }
             Block::HorizontalRule => self.horizontal_rule(x, w, size)?,
             Block::Table(table) => {
@@ -288,6 +252,76 @@ impl<'d> Layout<'d, '_> {
             }
         }
         Ok(())
+    }
+
+    fn paragraph_block(
+        &mut self,
+        block: &'d Block,
+        inlines: &'d [Inline],
+        x: f64,
+        w: f64,
+        depth: usize,
+    ) -> Result<()> {
+        let mut source = self.s.source.block(block).copied();
+        let (x, w) = source.map_or((x, w), |f| {
+            let (_, _, fx, fw) = f.frame(x, w);
+            (fx, fw)
+        });
+        let (size, lh, align) = self.paragraph_metrics(source.as_ref());
+        self.pending_gap += source.map_or(0.0, |f| f.before);
+        if let Some(margin_top) = self.s.sheet.para.margin_top {
+            self.gap(margin_top.resolve(size));
+        }
+        let gap = match source {
+            Some(format) => format.after,
+            None if matches!(block, Block::Plain(_)) => size * 0.25,
+            None => self.para_gap(),
+        };
+        let gap = self
+            .s
+            .sheet
+            .para
+            .margin_bottom
+            .map_or(gap, |margin| margin.resolve(size));
+        if let Some((attr, alt, target)) = single_image(inlines)
+            && self.figure_image(attr, alt, target, x, w, depth)?
+        {
+            self.gap(gap);
+            return Ok(());
+        }
+        let page_before = self.start_page_group(self.s.sheet.para.page.as_ref())?;
+        let style = self.para_style(size, source);
+        self.label_indent(source.as_mut(), block, &style)?;
+        self.drawn_para_format = source;
+        let span_dir = if self.effective_dir().is_none()
+            && let [Inline::Span(b)] = inlines
+        {
+            attr_direction(&b.0)
+        } else {
+            None
+        };
+        if let Some(d) = span_dir {
+            self.dir_stack.push(d);
+        }
+        let boxed = source.filter(BlockFormat::boxed);
+        let result = self.tagged("P", |layout| {
+            let mut pieces = Vec::new();
+            layout.inlines(inlines, &style, 0, &mut pieces)?;
+            if let Some(format) = &boxed {
+                layout.open_box(format, x, w, lh)?;
+            }
+            layout.paragraph(&pieces, x, w, size, lh, align, gap)?;
+            if let Some(format) = &boxed {
+                layout.close_box(format);
+            }
+            Ok(())
+        });
+        self.drawn_para_format = None;
+        self.end_page_group(page_before);
+        if span_dir.is_some() {
+            self.dir_stack.pop();
+        }
+        result
     }
 
     fn horizontal_rule(&mut self, x: f64, w: f64, size: f64) -> Result<()> {

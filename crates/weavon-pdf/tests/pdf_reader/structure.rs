@@ -540,3 +540,89 @@ fn a_differences_name_of_uni_components_gives_their_text() {
         vec![Block::Para(vec![Inline::Str("fix".into())])]
     );
 }
+
+#[test]
+fn a_predefined_unicode_cmap_without_to_unicode_gives_its_text() {
+    let hex_of = |text: &str, unit: fn(char) -> Vec<u8>| {
+        hex(&text.chars().flat_map(unit).collect::<Vec<_>>())
+    };
+    let ucs2 = hex_of("PDF 公开机密文件", |c| {
+        (c as u16).to_be_bytes().to_vec()
+    });
+    let utf16 = hex_of("日本語テスト𠀋", |c| {
+        c.encode_utf16(&mut [0; 2])
+            .iter()
+            .flat_map(|u| u.to_be_bytes())
+            .collect()
+    });
+    let utf32 = hex_of("한국어", |c| u32::from(c).to_be_bytes().to_vec());
+    let content = format!(
+        "BT /F3 12 Tf 72 700 Td <{ucs2} Tj ET\nBT /F4 12 Tf 72 670 Td <{utf16} Tj ET\n\
+         BT /F5 12 Tf 72 640 Td <{utf32} Tj ET\n"
+    );
+    let font = |encoding: &str| {
+        format!("<< /Type /Font /Subtype /Type0 /BaseFont /CJK /Encoding /{encoding} /DescendantFonts [8 0 R] >>")
+            .into_bytes()
+    };
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents 4 0 R >>".to_vec(),
+            stream("", content.as_bytes()),
+            font("UniGB-UCS2-H"),
+            font("UniJIS-UTF16-H"),
+            font("UniKS-UTF32-H"),
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /CJK /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /DW 1000 >>".to_vec(),
+        ],
+        "/Root 1 0 R",
+    );
+    let (doc, _) = read(&pdf);
+    let text = block_text(&doc.blocks);
+    for line in ["PDF 公开机密文件", "日本語テスト𠀋", "한국어"] {
+        assert!(text.contains(line), "{line:?} is not in {text:?}");
+    }
+    assert!(!text.contains('\u{FFFD}'), "{text:?}");
+}
+
+#[test]
+fn a_visible_widget_shows_its_appearance_or_its_value_once() {
+    let value = |text: &str| {
+        let mut bytes = vec![0xFE, 0xFF];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        hex(&bytes)
+    };
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R] >> >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 10 0 R >> >> /Contents 4 0 R /Annots [5 0 R 6 0 R 7 0 R 8 0 R 11 0 R] >>".to_vec(),
+            stream("", b"BT /F1 12 Tf 72 740 Td (Client form) Tj ET"),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (client) /V (Beforeone) /Rect [72 700 272 720] /AP << /N 9 0 R >> >>".to_vec(),
+            format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (city) /V <{} /DA (/Helv 10 Tf 0 g) /Rect [72 660 272 680] >>", value("Kyoto 京都")).into_bytes(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (secret) /V (HiddenValue) /F 2 /Rect [72 620 272 640] >>".to_vec(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (draft) /V (NoViewValue) /F 32 /Rect [72 580 272 600] /AP << /N 9 0 R >> >>".to_vec(),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /Helv 10 0 R >> >>",
+                b"/Tx BMC BT /Helv 12 Tf 2 5 Td (Beforeone) Tj ET EMC",
+            ),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (orphan) /V (OrphanValue) /Rect [72 540 272 560] >>".to_vec(),
+        ],
+        "/Root 1 0 R",
+    );
+    let (doc, _) = read(&pdf);
+    let text = block_text(&doc.blocks);
+    assert_eq!(text.matches("Beforeone").count(), 1, "{text:?}");
+    assert!(
+        !text.contains("OrphanValue"),
+        "a widget outside the form: {text:?}"
+    );
+    assert!(text.contains("Kyoto 京都"), "{text:?}");
+    assert!(
+        !text.contains("HiddenValue") && !text.contains("NoViewValue"),
+        "{text:?}"
+    );
+    let order = ["Client form", "Beforeone", "Kyoto"].map(|part| text.find(part));
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{text:?}");
+}

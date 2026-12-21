@@ -252,6 +252,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         .as_ref()
         .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
         .unwrap_or_else(|| ".".to_owned());
+    let has_config = loaded.is_some();
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
     match crate::native_settings(
         "weavon",
@@ -286,7 +287,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 positional,
                 cli.clean_output,
                 cli.force,
-                Some(canonical_project_root),
+                has_config.then_some(canonical_project_root),
             )
             .map_err(Into::into)
         }
@@ -445,7 +446,7 @@ fn run_multi_target_book(
         {
             let mut meta = assembled.meta.clone();
             resolve_metadata_css(&mut meta, key, &project_dir, &canonical_project_root);
-            check_metadata_css(&mut meta, key, &[], &canonical_project_root, &[])?;
+            check_metadata_css(&mut meta, key, &[], &[&canonical_project_root])?;
         }
     }
 
@@ -522,7 +523,7 @@ fn run_multi_target_book(
                 &reservations,
                 sandboxed,
                 offline,
-                optimize_assets,
+                !optimize_assets && !cli.sandbox,
                 &cache,
                 &book_media,
                 &emitted_asset_urls,
@@ -806,7 +807,7 @@ fn emit_book_target(
     reservations: &Mutex<OutputPlanner>,
     sandboxed: bool,
     offline: bool,
-    optimize_assets: bool,
+    copy_assets: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
@@ -895,8 +896,7 @@ fn emit_book_target(
         }
         Some(FormatId::Html | FormatId::Html5 | FormatId::Html4) => {
             rewrite_book_markdown_links(&mut doc, chapter_anchors);
-            if !optimize_assets
-                && !sandboxed
+            if copy_assets
                 && let Some(out_dir) = out_path.parent().filter(|p| !p.as_os_str().is_empty())
             {
                 copy_referenced_local_assets(
@@ -1586,7 +1586,7 @@ mod tests {
         let mut results = Vec::new();
         for key in ["pdf-css", "css"] {
             let mut meta = windows_css_meta(key, "../outside");
-            let result = check_metadata_css(&mut meta, key, &folders, &root, &[]);
+            let result = check_metadata_css(&mut meta, key, &folders, &[&root]);
             results.push((key, result.map_err(|error| error.to_string())));
         }
         let _ = std::fs::remove_dir_all(&dir);

@@ -65,7 +65,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let chunks = chunk_document(&doc, &chunk_options, &mut context)?;
     let mut jsonl = chunks_to_jsonl(&chunks);
     if let Some(facts) = facts {
-        jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input.as_deref())?;
+        jsonl = crate::envelope::wrap(&jsonl, &facts.into_meta(), input.as_deref(), true)?;
     }
     write_regular_output(output.as_deref(), jsonl.as_bytes(), "-o takes")?;
     Ok(0)

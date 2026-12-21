@@ -14,6 +14,7 @@ mod headings;
 mod lists;
 mod records;
 mod rotated;
+mod running;
 mod streaming;
 mod sums;
 mod tables;

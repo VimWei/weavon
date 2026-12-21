@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::FastHashMap;
 
 use super::{AnalyzedDoc, FieldTf};
@@ -87,7 +88,7 @@ pub(super) fn encode(
         u64::from(limits.max_entities),
     )?;
     let mut terms: Vec<(&str, Vec<(u32, FieldTf)>)> = postings.into_iter().collect();
-    terms.sort_unstable_by_key(|(term, _)| *term);
+    terms.sort_cold_by_key(|(term, _)| *term);
     let mut term_section = ByteWriter::default();
     let mut posting_section = ByteWriter::default();
     term_section.u32(terms.len() as u32);
@@ -111,7 +112,7 @@ pub(super) fn encode(
         term_section.varint(list.len() as u64);
         term_section.varint((posting_section.bytes.len() - start) as u64);
     }
-    entities.sort_unstable();
+    entities.sort_cold();
     let mut entity_section = ByteWriter::default();
     entity_section.u32(entities.len() as u32);
     for row in &entities {

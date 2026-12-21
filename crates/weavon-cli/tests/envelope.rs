@@ -96,7 +96,30 @@ struct Envelope {
 }
 
 impl Envelope {
+    /// Reads the text form, or the one-line JSON form of JSON and JSON Lines
+    /// output, with its facts in the layout of the open line.
     fn parse(text: &str) -> Self {
+        if text.starts_with('{') {
+            let line = text.strip_suffix('\n').expect("one line");
+            assert!(!line.contains('\n'), "{text}");
+            let json: serde_json::Value = serde_json::from_str(line).expect("valid JSON");
+            let token = json["boundary_token"].as_str().expect("a token");
+            let source = json["source"]
+                .as_str()
+                .map(|source| format!(" source=\"{source}\""))
+                .unwrap_or_default();
+            return Envelope {
+                open: format!(
+                    "{OPEN}{token}{source} sha256=\"{}\" verdict=\"{}\" complete={} findings={}>>>",
+                    json["source_sha256"].as_str().expect("a digest"),
+                    json["verdict"].as_str().expect("a verdict"),
+                    json["complete"],
+                    json["finding_count"]
+                ),
+                token: token.to_owned(),
+                content: json["content"].as_str().expect("content").to_owned(),
+            };
+        }
         let (open, rest) = text.split_once('\n').expect("an open line");
         let token = open
             .strip_prefix(OPEN)
@@ -489,6 +512,8 @@ fn extract_and_chunk_wrap_their_output_byte_for_byte() {
     ] {
         let plain = work.stdout(args);
         let wrapped = work.stdout(&[args, &["--envelope"]].concat());
+        let json = args.contains(&"json") || args.contains(&"chunks") || args[0] == "chunk";
+        assert_eq!(wrapped.starts_with('{'), json, "{args:?}: {wrapped}");
         let envelope = Envelope::parse(&wrapped);
         envelope.assert_facts(Some("doc.md"), DOC);
         assert_eq!(envelope.content, plain, "{args:?}");

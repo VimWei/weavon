@@ -497,36 +497,49 @@ impl<'t> Fields<'t> {
     fn fill_data(&self) -> Found<BTreeMap<String, TemplateValue>> {
         let value = self.one("data")?.ok_or("Give data.")?;
         let JsonKind::String(path) = value.kind() else {
-            return template_map(value);
+            return template_map(value, "");
         };
         let bytes =
             super::read(Path::new(path), MAX_DATA_BYTES).map_err(|error| error.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} is not UTF-8 text."))?;
         let tape = parse_value(text, DEFAULT_MAX_DEPTH)
             .map_err(|error| format!("{path} is not valid JSON: {error}"))?;
-        template_map(tape.root())
+        template_map(tape.root(), "")
     }
 }
 
-fn template_map(value: JsonValue<'_>) -> Found<BTreeMap<String, TemplateValue>> {
+/// Reads a JSON object of the fill data. `at` names the object in an error,
+/// for example `tags[0]`, and is empty for the whole data.
+fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, TemplateValue>> {
     if !matches!(value.kind(), JsonKind::Object) {
-        return Err("The fill data is not a JSON object.".into());
+        return Err(if at.is_empty() {
+            "The fill data is not a JSON object.".into()
+        } else {
+            format!("{at} in the fill data is not a JSON object.")
+        });
     }
-    value
-        .entries()
-        .map(|(key, value)| Ok((key.to_owned(), template_value(value)?)))
-        .collect()
+    let mut map = BTreeMap::new();
+    for (key, value) in value.entries() {
+        let at = if at.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        };
+        map.insert(key.to_owned(), template_value(value, &at)?);
+    }
+    Ok(map)
 }
 
-fn template_value(value: JsonValue<'_>) -> Found<TemplateValue> {
+fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
     Ok(match value.kind() {
         JsonKind::Null => TemplateValue::Null,
         JsonKind::Bool(flag) => TemplateValue::Bool(flag),
         JsonKind::Number(text) | JsonKind::String(text) => TemplateValue::Text(text.to_owned()),
         JsonKind::Array => {
-            TemplateValue::List(value.items().map(template_map).collect::<Found<_>>()?)
+            let item = |(index, item)| template_map(item, &format!("{at}[{index}]"));
+            TemplateValue::List(value.items().enumerate().map(item).collect::<Found<_>>()?)
         }
-        JsonKind::Object => TemplateValue::Map(template_map(value)?),
+        JsonKind::Object => TemplateValue::Map(template_map(value, at)?),
     })
 }
 

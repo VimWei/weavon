@@ -1,7 +1,7 @@
 use weavon_core::Result;
 use weavon_pages::{OverlayBox, OverlayKind};
 
-use crate::ndjson::locator;
+use crate::ndjson::{block_locators, locator};
 use crate::{BlockKind, PageUnderstanding};
 
 impl PageUnderstanding {
@@ -16,12 +16,12 @@ impl PageUnderstanding {
     /// without blocks gives the same error.
     pub fn overlay_boxes(&self, source: &str) -> Result<Vec<OverlayBox>> {
         locator(source, self.page, None)?;
+        let locators = block_locators(source, self)?;
         (1u32..)
             .zip(&self.blocks)
-            .enumerate()
-            .map(|(index, (order, block))| {
+            .zip(locators)
+            .map(|((order, block), locator)| {
                 let kind = block.source.kind;
-                let locator = locator(source, self.page, Some(index))?;
                 let mut overlay = OverlayBox::new(locator, overlay_kind(kind), block.source.bbox);
                 overlay.reading_order = Some(order);
                 if matches!(kind, BlockKind::BulletList | BlockKind::OrderedList) {

@@ -2,6 +2,8 @@
 //! horizontal rules, table rows, captions, list continuations, comment ends
 //! and table styles. Each input is a small document written for the test.
 
+mod rtl_runs;
+
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, Pandoc, Table};
 use weavon_core::{BinaryWriter, Context, Extension, ReaderOptions, TrackChanges, WriterOptions};
@@ -380,6 +382,34 @@ fn table_row(header: Option<bool>, cells: &[&str]) -> String {
     };
     let cells: String = cells.iter().map(|value| cell(value)).collect();
     format!("<w:tr>{properties}{cells}</w:tr>")
+}
+
+#[test]
+fn native_keeps_explicit_table_direction_without_reordering_cells() {
+    use weavon_core::CompatMode;
+
+    let row = table_row(None, &["first", "second"]);
+    let grid = r#"<w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="1000"/></w:tblGrid>"#;
+    for (property, direction) in [
+        ("<w:bidiVisual/>", Some("rtl")),
+        (r#"<w:bidiVisual w:val="0"/>"#, Some("ltr")),
+        ("", None),
+    ] {
+        let body = format!("<w:tbl><w:tblPr>{property}</w:tblPr>{grid}{row}</w:tbl>");
+        for (mode, expected) in [
+            (CompatMode::Native, direction),
+            (CompatMode::Pandoc3_14, None),
+        ] {
+            let doc = read_in_mode(&body, mode);
+            let Block::Table(table) = &doc.blocks[0] else {
+                panic!("expected a table");
+            };
+            assert_eq!(table.attr.get("dir"), expected);
+            let (head, rows) = table_text(&doc.blocks[0]);
+            assert!(head.is_empty());
+            assert_eq!(rows, [vec!["first", "second"]]);
+        }
+    }
 }
 
 #[test]
@@ -1457,6 +1487,29 @@ fn read_in_mode(body: &str, mode: weavon_core::CompatMode) -> Pandoc {
 
 fn heading(id: &str, inlines: Vec<Inline>) -> Block {
     Block::header(1, Attr::new(id, vec![], vec![]), inlines)
+}
+
+#[test]
+fn native_ruby_keeps_the_base_text() {
+    let bytes = docx(
+        r#"<w:p><w:r><w:t>次は</w:t></w:r>
+           <w:r><w:ruby>
+             <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="12"/><w:hpsRaise w:val="22"/>
+               <w:hpsBaseText w:val="20"/><w:lid w:val="ja-JP"/></w:rubyPr>
+             <w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>
+             <w:rubyBase><w:r><w:t>東</w:t></w:r><w:r><w:t>京</w:t></w:r></w:rubyBase>
+           </w:ruby></w:r><w:r><w:t>駅です。</w:t></w:r></w:p>"#,
+        &Parts::default(),
+    );
+    let mut context = Context::pure();
+    context.set_compat_mode(weavon_core::CompatMode::Native);
+    let native =
+        crate::oracle_dump::read_docx(&bytes, &ReaderOptions::default(), &mut context).unwrap();
+    assert_eq!(native.blocks, [para("次は東京駅です。")]);
+    assert_eq!(
+        read_with(&bytes, &ReaderOptions::default()),
+        [para("次は駅です。")]
+    );
 }
 
 #[test]

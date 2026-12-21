@@ -1,3 +1,4 @@
+use weavon_ast::SortCold as _;
 use weavon_core::{Context, Result};
 use weavon_pages::{PageImage, Rect};
 
@@ -87,7 +88,7 @@ fn cut<'p>(
 }
 
 fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
-    elements.sort_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
+    elements.sort_cold_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut strips: Vec<Strip<'_>> = Vec::new();
     for element in elements {
         let rect = element.bbox();
@@ -105,7 +106,7 @@ fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
     for strip in &mut strips {
         strip
             .elements
-            .sort_by(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
+            .sort_cold_by(|a, b| a.bbox().x0().total_cmp(&b.bbox().x0()));
     }
     Ok(strips)
 }
@@ -125,7 +126,7 @@ fn spans<'s>(strip: &'s Strip<'_>) -> impl Iterator<Item = Gap> + 's {
 fn strip_gaps(spans: impl Iterator<Item = Gap>, extent: Gap, em: f32) -> StripGaps {
     let mut occupied: Vec<Gap> = Vec::new();
     let mut spans: Vec<Gap> = spans.collect();
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    spans.sort_cold_by(|a, b| a.0.total_cmp(&b.0));
     for (x0, x1) in spans {
         match occupied.last_mut() {
             Some(last) if x0 <= last.1 + TOUCH => last.1 = last.1.max(x1),
@@ -306,7 +307,7 @@ fn columns(section: Section<'_>) -> Vec<Vec<Element<'_>>> {
         .iter()
         .map(|&(x0, x1)| (x0 + x1) / 2.0)
         .collect();
-    middles.sort_by(f32::total_cmp);
+    middles.sort_cold_by(f32::total_cmp);
     let mut columns: Vec<Vec<Element<'_>>> = (0..=middles.len()).map(|_| Vec::new()).collect();
     for element in section.strips.into_iter().flat_map(|strip| strip.elements) {
         let center = element.bbox().center().x();

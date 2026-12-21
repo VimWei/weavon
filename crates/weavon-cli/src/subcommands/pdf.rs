@@ -12,7 +12,7 @@ mod font;
 #[cfg(feature = "pdf-edit")]
 mod forms;
 #[cfg(feature = "pdf-edit")]
-mod redact;
+pub(super) mod redact;
 #[cfg(feature = "pdf-edit")]
 mod verify;
 
@@ -92,6 +92,7 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         .ok_or_else(|| Error::App("The file has no PDF header.".into_text()))?;
     let pages = weavon_pdf::pdf_page_count(&bytes)?;
     let len = bytes.len();
+    let info = info_fields(bytes);
     let text = if json {
         let mut w = JsonWriter::new();
         w.object(|w| {
@@ -100,11 +101,63 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
                 .field_usize("pages", pages)
                 .field_usize("bytes", len)
                 .field_str("sha256", &hash);
+            if !info.is_empty() {
+                w.field("info", |w| {
+                    w.object(|w| {
+                        for (key, value) in &info {
+                            w.field_str(key, value);
+                        }
+                    });
+                });
+            }
         });
         w.into_string() + "\n"
     } else {
-        format!("PDF {version}\nPages: {pages}\nBytes: {len}\nSHA-256: {hash}\n")
+        let mut text = format!("PDF {version}\nPages: {pages}\nBytes: {len}\nSHA-256: {hash}\n");
+        for (key, value) in &info {
+            text.push_str(&format!("{key}: {value}\n"));
+        }
+        text
     };
     crate::write_stdout(text.as_bytes())?;
     Ok(0)
+}
+
+/// Returns the text fields of the document information dictionary.
+#[cfg(feature = "pdf-edit")]
+fn info_fields(bytes: Vec<u8>) -> Vec<(&'static str, String)> {
+    use weavon_cos::{CosDoc, Object};
+    let source = weavon::byte_source::SliceSource(bytes);
+    let Ok(doc) = CosDoc::open(&source, edit::limits(false)) else {
+        return Vec::new();
+    };
+    let Some(info) = doc.info().and_then(|info| doc.get_object(info).ok()) else {
+        return Vec::new();
+    };
+    let Some(dict) = info.as_object().and_then(Object::as_dict) else {
+        return Vec::new();
+    };
+    [
+        "Title", "Author", "Subject", "Keywords", "Creator", "Producer",
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        let value = doc.resolve(dict.get(key.as_bytes())?).ok()?;
+        let Some(Object::String(text)) = value.as_object() else {
+            return None;
+        };
+        let text: String = text
+            .to_text()
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let text = text.trim();
+        (!text.is_empty()).then(|| (key, text.to_owned()))
+    })
+    .collect()
+}
+
+#[cfg(not(feature = "pdf-edit"))]
+fn info_fields(_: Vec<u8>) -> Vec<(&'static str, String)> {
+    Vec::new()
 }

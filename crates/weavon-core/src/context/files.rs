@@ -37,11 +37,13 @@ pub(super) fn is_plain_file_name(name: &str) -> bool {
 
 /// Returns `true` when the ZIP entry name `name` stays in the folder that a
 /// tool unpacks the archive to. Such a name has no `..` segment, no leading
-/// `/`, no drive letter, and no backslash, which a Windows tool reads as a
-/// separator (APPNOTE 4.4.17).
+/// `/`, no drive letter, no backslash, which a Windows tool reads as a
+/// separator (APPNOTE 4.4.17), and no NUL byte, which ends the name for a
+/// tool that reads it as a C string.
 pub fn is_relative_entry_name(name: &[u8]) -> bool {
     !name.starts_with(b"/")
         && !name.contains(&b'\\')
+        && !name.contains(&0)
         && name.get(1) != Some(&b':')
         && !name
             .split(|&byte| byte == b'/')

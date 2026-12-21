@@ -51,8 +51,13 @@ pub(crate) struct Walk {
     pub(crate) marks: BTreeMap<usize, Mark>,
 }
 
+/// The fonts and the XObjects that walks of one document read, by their
+/// objects. An XObject is a form with its matrix, or `None` for an image.
 #[derive(Default)]
-pub(crate) struct Fonts(HashMap<ObjRef, Rc<Font>>);
+pub(crate) struct Fonts {
+    fonts: HashMap<ObjRef, Rc<Font>>,
+    xobjects: HashMap<ObjRef, Option<Matrix>>,
+}
 
 #[derive(Clone)]
 struct State {
@@ -437,7 +442,7 @@ impl Walker<'_, '_, '_, '_> {
             .unwrap_or_default();
         let value = fonts.get(name.as_bytes());
         if let Some(Object::Ref(r)) = value
-            && let Some(font) = self.fonts.0.get(r)
+            && let Some(font) = self.fonts.fonts.get(r)
         {
             return Ok(Rc::clone(font));
         }
@@ -446,7 +451,7 @@ impl Walker<'_, '_, '_, '_> {
             None => Rc::new(Font::standard(StandardFont::Helvetica)),
         };
         if let Some(Object::Ref(r)) = value {
-            self.fonts.0.insert(*r, Rc::clone(&font));
+            self.fonts.fonts.insert(*r, Rc::clone(&font));
         }
         Ok(font)
     }
@@ -499,24 +504,46 @@ impl Walker<'_, '_, '_, '_> {
         let xobjects = overlay
             .dict(self.resources.get(b"XObject"))?
             .unwrap_or_default();
-        let Some((r, stream)) = overlay.stream(xobjects.get(name.as_bytes()))? else {
+        let value = xobjects.get(name.as_bytes());
+        let known = value
+            .and_then(Object::as_reference)
+            .and_then(|r| Some((r, *self.fonts.xobjects.get(&r)?)));
+        let Some((r, form)) = (match known {
+            Some(known) => Some(known),
+            None => self.xobject(value)?,
+        }) else {
             return Ok(());
         };
-        let mark = if stream.dict.has_name(b"Subtype", b"Form") {
-            let matrix = overlay
-                .array(stream.dict.get(b"Matrix"))?
-                .and_then(|values| Matrix::from_objects(&values))
-                .unwrap_or(Matrix::IDENTITY);
-            Mark::Form {
+        let mark = match form {
+            Some(matrix) => Mark::Form {
                 name: name.clone(),
                 r,
                 ctm: matrix.then(self.state.ctm),
-            }
-        } else {
-            Mark::Image(self.state.ctm.bounds(Bounds::new(0.0, 0.0, 1.0, 1.0)))
+            },
+            None => Mark::Image(self.state.ctm.bounds(Bounds::new(0.0, 0.0, 1.0, 1.0))),
         };
         self.out.marks.insert(index, mark);
         Ok(())
+    }
+
+    fn xobject(&mut self, value: Option<&Object>) -> Result<Option<(ObjRef, Option<Matrix>)>> {
+        let overlay = self.overlay;
+        let Some((r, stream)) = overlay.stream(value)? else {
+            return Ok(None);
+        };
+        let form = match stream.dict.has_name(b"Subtype", b"Form") {
+            true => Some(
+                overlay
+                    .array(stream.dict.get(b"Matrix"))?
+                    .and_then(|values| Matrix::from_objects(&values))
+                    .unwrap_or(Matrix::IDENTITY),
+            ),
+            false => None,
+        };
+        if let Some(Object::Ref(r)) = value {
+            self.fonts.xobjects.insert(*r, form);
+        }
+        Ok(Some((r, form)))
     }
 }
 

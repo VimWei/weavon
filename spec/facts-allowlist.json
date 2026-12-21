@@ -6749,6 +6749,36 @@
       "text": "EARLIER, RELEASE = \"v0.3.0\", \"v0.3.1\"",
       "class": "record",
       "reason": "The server record test uses fixed release names for its sample summary."
+    },
+    {
+      "path": "crates/weavon-cli/tests/binary_input_as_text.rs",
+      "text": "/// The warning of native mode for input files whose extensions name two formats.",
+      "class": "not-a-fact",
+      "reason": "The test names the count of input formats in its fixture."
+    },
+    {
+      "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
+      "text": "main svg,main img{max-width:100%;height:auto}",
+      "class": "not-a-fact",
+      "reason": "This is a CSS rule of the HTML book style."
+    },
+    {
+      "path": "crates/weavon-pdf/src/reader/cmap.rs",
+      "text": "/// A code of 4 bytes is a UTF-16 surrogate pair.",
+      "class": "not-a-fact",
+      "reason": "UTF-16 encodes a surrogate pair in 4 bytes."
+    },
+    {
+      "path": "crates/weavon-pdf/tests/pdf_reader/limits.rs",
+      "text": "// Each CMap has 1.5 MiB of text and keeps 1 MiB, so each one is cut.",
+      "class": "not-a-fact",
+      "reason": "The test gives the sizes of its own fixture."
+    },
+    {
+      "path": "crates/weavon-understand/src/margins.rs",
+      "text": "/// The longest page number form, `Page 12 of 40`, has four words.",
+      "class": "not-a-fact",
+      "reason": "The comment gives an example of a page number form."
     }
   ],
   "classes": [

@@ -18,7 +18,7 @@ pub enum StampFont {
     /// PDF/UA need each font in the file, so use
     /// [`StampFont::Embedded`] for such a file.
     Standard(StandardFont),
-    /// A TrueType font program that the stamp puts in the file.
+    /// A font program that the stamp puts in the file.
     Embedded(EmbeddedFont),
 }
 
@@ -28,7 +28,7 @@ impl From<StandardFont> for StampFont {
     }
 }
 
-/// A TrueType font program for a text stamp, with the glyph and the
+/// A TrueType or CFF font program for a text stamp, with the glyph and the
 /// advance width of each character of the stamp text. The stamp puts it
 /// in the file as a `Type0` font with the `Identity-H` encoding (ISO
 /// 32000-1, 9.7.4 and 9.7.6), so a code of the text is a glyph ID of the
@@ -41,8 +41,10 @@ pub struct EmbeddedFont {
     /// The PostScript name, such as `Arimo-Regular`. The stamp puts a
     /// subset tag of six capital letters before it.
     pub name: String,
-    /// The TrueType font program, for `/FontFile2`.
+    /// The font program, in the form that `format` names.
     pub program: Vec<u8>,
+    /// The form of `program`.
+    pub format: FontFormat,
     /// The glyph ID and the advance width of each character.
     pub glyphs: BTreeMap<char, (u16, f64)>,
     /// The height above the baseline.
@@ -64,6 +66,7 @@ impl EmbeddedFont {
         EmbeddedFont {
             name: name.into(),
             program,
+            format: FontFormat::TrueType,
             glyphs: BTreeMap::new(),
             ascent: 0.0,
             descent: 0.0,
@@ -72,6 +75,17 @@ impl EmbeddedFont {
             italic_angle: 0.0,
         }
     }
+}
+
+/// The form of the program of an [`EmbeddedFont`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FontFormat {
+    /// A TrueType font file, for `/FontFile2` of a `CIDFontType2` font.
+    TrueType,
+    /// A bare CID-keyed `CFF ` table whose CIDs are its glyph IDs, for
+    /// `/FontFile3` of a `CIDFontType0` font.
+    Cff,
 }
 
 impl fmt::Debug for EmbeddedFont {
@@ -167,7 +181,16 @@ impl EmbeddedFont {
         let name = Name::from(self.tagged_name().as_str());
         let mut program = Dict::new();
         program.insert("Filter", Object::Name(Name::from("FlateDecode")));
-        program.insert("Length1", Object::Int(self.program.len() as i64));
+        let (file, cid_type) = match self.format {
+            FontFormat::Cff => {
+                program.insert("Subtype", Object::Name(Name::from("CIDFontType0C")));
+                ("FontFile3", "CIDFontType0")
+            }
+            FontFormat::TrueType => {
+                program.insert("Length1", Object::Int(self.program.len() as i64));
+                ("FontFile2", "CIDFontType2")
+            }
+        };
         let program = Stream::owned(program, flate_encode(&self.program)?);
         let program = overlay.add(Node::Stream(program))?;
         let mut descriptor = Dict::new();
@@ -180,7 +203,7 @@ impl EmbeddedFont {
         descriptor.insert("Descent", number(self.descent));
         descriptor.insert("CapHeight", number(self.cap_height));
         descriptor.insert("StemV", Object::Int(80));
-        descriptor.insert("FontFile2", Object::Ref(program));
+        descriptor.insert(file, Object::Ref(program));
         let descriptor = overlay.add(Node::Object(Object::Dict(descriptor)))?;
         let mut system = Dict::new();
         system.insert("Registry", Object::String(PdfString::literal("Adobe")));
@@ -198,12 +221,14 @@ impl EmbeddedFont {
             .collect();
         let mut cid_font = Dict::new();
         cid_font.insert("Type", Object::Name(Name::from("Font")));
-        cid_font.insert("Subtype", Object::Name(Name::from("CIDFontType2")));
+        cid_font.insert("Subtype", Object::Name(Name::from(cid_type)));
         cid_font.insert("BaseFont", Object::Name(name.clone()));
         cid_font.insert("CIDSystemInfo", Object::Dict(system));
         cid_font.insert("FontDescriptor", Object::Ref(descriptor));
         cid_font.insert("W", Object::Array(widths));
-        cid_font.insert("CIDToGIDMap", Object::Name(Name::from("Identity")));
+        if self.format == FontFormat::TrueType {
+            cid_font.insert("CIDToGIDMap", Object::Name(Name::from("Identity")));
+        }
         let cid_font = overlay.add(Node::Object(Object::Dict(cid_font)))?;
         let mut cmap = Dict::new();
         cmap.insert("Filter", Object::Name(Name::from("FlateDecode")));

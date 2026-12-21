@@ -5,8 +5,8 @@ use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Pandoc};
 use weavon::byte_source::SliceSource;
 use weavon::{
-    Context, DecodeTextError, Error, Extension, FormatId, FormatSpec, LogMessage, Reader,
-    ReaderOptions, Result, Source, Sources, Text, formats,
+    Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec, LogMessage,
+    Reader, ReaderOptions, Result, Source, Sources, Text, formats,
 };
 
 use super::format_from_extension;
@@ -24,6 +24,7 @@ pub(super) fn extension_of(path: &str) -> String {
 /// Picks the input format from the first input file name with a known
 /// extension, or the default with a warning that names each extension.
 /// Standard input alone (`-` or no file) takes the default without a warning.
+/// Native mode also warns when the extensions name more than one format.
 pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Context) -> String {
     if inputs.is_empty() || inputs == ["-"] {
         return default.to_owned();
@@ -37,6 +38,28 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
         }
     });
     if let Some(format) = by_extension {
+        if native
+            && let Some(other) = inputs
+                .iter()
+                .filter_map(|path| weavon::formats::native_extension_format(path))
+                .find(|other| *other != format)
+        {
+            context.emit_diagnostic(
+                Diagnostic::warning(
+                    "W_MIXED_INPUT_FORMATS",
+                    weavon::ast::join_text!(
+                        "Weavon reads each input file as ",
+                        format,
+                        ", but the extension of an input file names ",
+                        other,
+                        "."
+                    ),
+                )
+                .with_help(
+                    "Use -f FORMAT to name the input format, or convert each file separately (or combine them in a weavon.yaml project with weavon build).",
+                ),
+            );
+        }
         return format.to_owned();
     }
     if native

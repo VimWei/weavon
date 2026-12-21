@@ -214,6 +214,13 @@ impl Settings {
             self.resource_path.push_front(folder);
         }
     }
+
+    /// The folders of the resource path that an option or a defaults file
+    /// names, without the working folder of the default.
+    pub fn named_resource_folders(&self) -> impl Iterator<Item = &String> {
+        let named = self.resource_path.len().saturating_sub(1);
+        self.resource_path.iter().take(named)
+    }
 }
 
 impl Default for Settings {

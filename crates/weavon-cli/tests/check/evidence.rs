@@ -48,6 +48,8 @@ fn check_evidence_has_the_source_and_the_report_even_on_exit_one() {
     assert_eq!(body["version"], 1);
     assert_eq!(body["source"], "injected.html");
     assert_eq!(body["sha256"], weavon::shared::sha256_hex(&source));
+    assert_eq!(body["checks"], serde_json::json!(["injection"]));
+    assert_eq!(body["tool_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         body["findings"],
         serde_json::from_slice::<Value>(&plain.stdout).expect("diagnostics")

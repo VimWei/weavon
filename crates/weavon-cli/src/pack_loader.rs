@@ -208,9 +208,9 @@ pub(crate) fn plugin_descriptor(
     Ok(descriptor)
 }
 
-fn installed_plugins() -> (Vec<InstalledPlugin>, Vec<Refusal>) {
+fn installed_plugins(dir: &Path) -> (Vec<InstalledPlugin>, Vec<Refusal>) {
     let (mut plugins, mut refusals) = (Vec::new(), Vec::new());
-    match Installed::open(&packs_dir(), |name| !ocr::is_reserved_name(name)) {
+    match Installed::open(dir, |name| !ocr::is_reserved_name(name)) {
         Err(refusal) => refusals.push(refusal),
         Ok(None) => {}
         Ok(Some(installed)) => {
@@ -233,7 +233,7 @@ fn installed_plugins() -> (Vec<InstalledPlugin>, Vec<Refusal>) {
 }
 
 pub(crate) fn plugin_formats() -> (Vec<String>, Vec<Error>) {
-    let (plugins, refusals) = installed_plugins();
+    let (plugins, refusals) = installed_plugins(&packs_dir());
     let mut formats: Vec<String> = plugins
         .iter()
         .flat_map(|plugin| plugin.descriptor.formats())
@@ -243,6 +243,21 @@ pub(crate) fn plugin_formats() -> (Vec<String>, Vec<Error>) {
     formats.dedup();
     let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
     (formats, refused)
+}
+
+/// Returns the name and the version of each plugin in `dir` that loads,
+/// and the error of each plugin that does not.
+pub(crate) fn installed_plugin_versions(dir: &Path) -> (Vec<(String, String)>, Vec<Error>) {
+    let (plugins, refusals) = installed_plugins(dir);
+    let versions = plugins
+        .iter()
+        .map(|plugin| {
+            let manifest = plugin.loaded.pack.manifest();
+            (manifest.name.as_str().to_owned(), manifest.version.clone())
+        })
+        .collect();
+    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+    (versions, refused)
 }
 
 pub(crate) enum Wanted<'a> {
@@ -295,7 +310,7 @@ pub(crate) struct Plugin {
 
 impl Plugin {
     pub(crate) fn find(wanted: &Wanted<'_>) -> Result<(Option<Plugin>, Vec<String>)> {
-        let (plugins, mut refusals) = installed_plugins();
+        let (plugins, mut refusals) = installed_plugins(&packs_dir());
         let matches: Vec<_> = plugins
             .iter()
             .filter_map(|plugin| {

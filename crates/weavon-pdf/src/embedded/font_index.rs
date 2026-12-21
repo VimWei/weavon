@@ -30,6 +30,7 @@ mod scan;
 mod script_families;
 
 pub(super) use fallback::discover_for_uncovered_clusters;
+pub use fallback::system_font_covering;
 use scan::{scan_dirs, script_preference};
 
 /// Binary cache header magic and format version.

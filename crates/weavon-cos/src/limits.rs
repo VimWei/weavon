@@ -28,6 +28,17 @@ pub struct CosLimits {
     pub max_ref_depth: usize,
     /// The most bytes of a decoded stream.
     pub max_decoded_len: u64,
+    /// The most bytes that the filters of all streams of one document give
+    /// together. Each stream of the file counts one time.
+    pub max_total_decoded_len: u64,
+    /// The most content operations that the form XObjects of one page or
+    /// one appearance run together in a redaction or its check. The
+    /// operations of a form count again at each run.
+    pub max_content_ops: u64,
+    /// The most glyphs that the form XObjects of one page or one appearance
+    /// show together in a redaction or its check. The glyphs of a form
+    /// count again at each run.
+    pub max_form_glyphs: u64,
     /// The largest file that a repair scan reads. A repair scan reads a
     /// file with damaged cross-reference data. Set 0 to turn it off.
     pub max_repair_len: u64,
@@ -51,7 +62,10 @@ impl Default for CosLimits {
             max_objects: 8_388_607,
             max_revisions: 1024,
             max_ref_depth: 64,
-            max_decoded_len: 256 << 20,
+            max_decoded_len: 16 << 20,
+            max_total_decoded_len: 64 << 20,
+            max_content_ops: 1 << 19,
+            max_form_glyphs: 1 << 16,
             max_repair_len: 1 << 30,
             max_output_len: 1 << 32,
             cancel: None,
@@ -61,12 +75,30 @@ impl Default for CosLimits {
 }
 
 impl CosLimits {
+    pub(crate) fn run_forms(&self, work: &mut FormWork, ops: u64, glyphs: u64) -> Result<()> {
+        work.ops += ops;
+        work.glyphs += glyphs;
+        if work.ops > self.max_content_ops {
+            return Err(CosError::Limit(Limit::ContentOps));
+        }
+        if work.glyphs > self.max_form_glyphs {
+            return Err(CosError::Limit(Limit::FormGlyphs));
+        }
+        self.check()
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             return Err(CosError::Cancelled);
         }
         Context::check_deadline_at(self.deadline).map_err(|_| CosError::Timeout)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FormWork {
+    pub(crate) ops: u64,
+    pub(crate) glyphs: u64,
 }
 
 /// A limit of [`CosLimits`].
@@ -89,8 +121,14 @@ pub enum Limit {
     RefDepth,
     /// [`CosLimits::max_decoded_len`].
     DecodedLen,
+    /// [`CosLimits::max_total_decoded_len`].
+    TotalDecodedLen,
     /// [`CosLimits::max_output_len`].
     OutputLen,
+    /// [`CosLimits::max_content_ops`].
+    ContentOps,
+    /// [`CosLimits::max_form_glyphs`].
+    FormGlyphs,
 }
 
 impl fmt::Display for Limit {
@@ -104,7 +142,10 @@ impl fmt::Display for Limit {
             Limit::Revisions => "max_revisions",
             Limit::RefDepth => "max_ref_depth",
             Limit::DecodedLen => "max_decoded_len",
+            Limit::TotalDecodedLen => "max_total_decoded_len",
             Limit::OutputLen => "max_output_len",
+            Limit::ContentOps => "max_content_ops",
+            Limit::FormGlyphs => "max_form_glyphs",
         })
     }
 }

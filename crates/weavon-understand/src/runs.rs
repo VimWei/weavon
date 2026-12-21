@@ -64,6 +64,9 @@ pub(crate) struct TextRun<'p> {
     pub(crate) math: bool,
     pub(crate) direction: WritingDirection,
     pub(crate) upright: bool,
+    /// The run is in a `/Artifact` marked-content sequence, so it is not
+    /// part of the content (ISO 32000-1, 14.8.2.2).
+    pub(crate) artifact: bool,
 }
 
 impl TextRun<'_> {
@@ -116,16 +119,45 @@ pub(crate) fn too_large() -> Error {
 }
 
 pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
+    let artifacts = artifact_items(page);
     page.items
         .iter()
-        .filter_map(|item| match item {
-            PageItem::GlyphRun(run) => text_run(run, frame),
+        .zip(artifacts)
+        .filter_map(|(item, artifact)| match item {
+            PageItem::GlyphRun(run) => text_run(run, frame, artifact),
             _ => None,
         })
         .collect()
 }
 
-fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame) -> Option<TextRun<'p>> {
+/// Whether each item of the page is in an `/Artifact` sequence. The time
+/// grows with the items and the sequences, not with their product.
+fn artifact_items(page: &Page) -> Vec<bool> {
+    let count = page.items.len();
+    let mut depth = vec![0_i64; count + 1];
+    let index = |end: u32| usize::try_from(end).map_or(count, |end| end.min(count));
+    for span in page
+        .marked_content
+        .iter()
+        .filter(|span| span.tag == "Artifact")
+    {
+        let (start, end) = (index(span.item_range.start), index(span.item_range.end));
+        if start < end {
+            depth[start] += 1;
+            depth[end] -= 1;
+        }
+    }
+    depth
+        .iter()
+        .take(count)
+        .scan(0, |open, change| {
+            *open += change;
+            Some(*open > 0)
+        })
+        .collect()
+}
+
+fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Option<TextRun<'p>> {
     let size = run.font_size.abs();
     if run.is_invisible() || !size.is_finite() || size <= 0.0 || run.text.trim().is_empty() {
         return None;
@@ -144,6 +176,7 @@ fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame) -> Option<TextRun<'p>> 
         math: is_math_font(&run.font),
         direction: run.direction,
         upright: frame.is_level(run),
+        artifact,
     })
 }
 

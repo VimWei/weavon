@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -7,7 +7,8 @@ use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearan
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
 use crate::object::{Dict, Name, ObjRef, Object};
-use crate::overlay::{Node, Overlay};
+use crate::output::Layout;
+use crate::overlay::{Node, Overlay, Rewrite};
 use crate::sort::sorted_by;
 use crate::stamp_font::EmbeddedFont;
 use crate::text::{self, text_string};
@@ -34,7 +35,8 @@ pub enum FillValue {
 #[non_exhaustive]
 pub struct FillOptions {
     /// Draws the appearance of each widget into the content of its page,
-    /// then removes the widgets and the fields.
+    /// then removes the widgets and the fields. The output is a new file
+    /// without the earlier revisions.
     pub flatten: bool,
     /// Also flattens the signature fields that hold a signature. Without
     /// this option a flatten refuses a form with a signature, a certified
@@ -79,7 +81,9 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// Sets the value of each named field, gives each widget of the field an
 /// appearance that shows the value, and writes the source and an
 /// incremental update to `out`. A field takes its full name, such as
-/// `address.city`.
+/// `address.city`. With [`FillOptions::flatten`], `out` gets a new file
+/// with only the objects that the result uses, so the earlier values and
+/// revisions do not stay in the file.
 ///
 /// A text field gets a new normal appearance in the font of its `/DA`, so
 /// a viewer shows the value without `/NeedAppearances`. A value that the
@@ -92,13 +96,13 @@ const RADIOS_IN_UNISON: u32 = 26;
 ///
 /// # Errors
 ///
-/// [`CosError::Field`] when no field has a name, when the list names a
-/// field twice, when a field or the ancestor that it takes `/Ff` from is
-/// read-only, or when a field cannot take its value, such as a
-/// selection that is not an option, a password with no flatten, `Off` for
-/// a radio group that keeps one button on, or an on state that two radio
-/// buttons share when they do not turn on in unison, or a value with a
-/// character that no font of the fill can show.
+/// [`CosError::Field`] when no field has a name, when more than one field
+/// has a name, when the list names a field twice, when a field or the
+/// ancestor that it takes `/Ff` from is read-only, or when a field cannot
+/// take its value, such as a selection that is not an option, a password
+/// with no flatten, `Off` for a radio group that keeps one button on, or an
+/// on state that two radio buttons share when they do not turn on in
+/// unison, or a value with a character that no font of the fill can show.
 /// [`CosError::Invalid`] for a flatten of a form with a signature, of a
 /// certified document or of a document with usage rights, without
 /// [`FillOptions::flatten_signatures`]. The errors of [`list_form_fields`]
@@ -125,12 +129,18 @@ pub fn fill_form(
         if !named.insert(*name) {
             return Err(refuse("the list names the field twice"));
         }
-        let found = tree
-            .as_ref()
-            .and_then(|tree| Some((tree, tree.find(name)?)));
-        let Some((tree, field)) = found else {
+        let mut found = tree.iter().flat_map(|tree| {
+            tree.fields
+                .iter()
+                .filter(|field| field.name == *name)
+                .map(move |field| (tree, field))
+        });
+        let Some((tree, field)) = found.next() else {
             return Err(refuse("the form has no field with this name"));
         };
+        if found.next().is_some() {
+            return Err(refuse("more than one field has this name"));
+        }
         if field.flag(READ_ONLY) {
             return Err(refuse("the field is read-only"));
         }
@@ -148,9 +158,10 @@ pub fn fill_form(
         })?;
         drawn.insert(field.r);
     }
-    if options.flatten
-        && let Some(tree) = FieldTree::read(&overlay)?
-    {
+    if !options.flatten {
+        return overlay.write_update(out);
+    }
+    if let Some(tree) = FieldTree::read(&overlay)? {
         flatten::flatten(
             &mut overlay,
             &tree,
@@ -159,7 +170,12 @@ pub fn fill_form(
             &mut fallback,
         )?;
     }
-    overlay.write_update(out)
+    let rewrite = Rewrite {
+        layout: Layout::Plain,
+        redirects: BTreeMap::new(),
+        keep_id: true,
+    };
+    overlay.write_rewrite(&rewrite, out).map(drop)
 }
 
 fn fill_field(

@@ -1,5 +1,7 @@
 use super::*;
 
+const XLINK: &str = "http://www.w3.org/1999/xlink";
+
 impl<'a> Read<'a, '_> {
     pub(crate) fn blocks(
         &mut self,
@@ -140,7 +142,9 @@ impl<'a> Read<'a, '_> {
             _ => None,
         };
         if let Some(container) = paragraph
-            && el.elements().any(|child| container.is_block(child))
+            && el
+                .elements()
+                .any(|child| container.is_block(child) || self.supplement_href(child).is_some())
         {
             return self.split_children(el, level, depth, out, container);
         }
@@ -174,6 +178,13 @@ impl<'a> Read<'a, '_> {
             }
             "figure" | "informalfigure" | "fig" => Self::figure,
             "table-wrap" | "caption" | "note" | "tip" | "caution" | "warning" | "important" => {
+                Self::captioned_div
+            }
+            "boxed-text"
+                if self.dialect.jats()
+                    && self.context.compat_mode().is_native()
+                    && !attr(el, "id").is_empty() =>
+            {
                 Self::captioned_div
             }
             "example" | "informalexample" | "formalpara" | "sidebar" if docbook => Self::titled_div,
@@ -252,6 +263,26 @@ impl<'a> Read<'a, '_> {
     ) -> Result<bool> {
         let docbook = self.dialect.docbook();
         let tag = name(el);
+        if let Some(href) = self.supplement_href(el) {
+            let mut label = match el.child_local("label") {
+                Some(label) => self.inlines(&label.children, depth)?,
+                None => Vec::new(),
+            };
+            if label.is_empty() {
+                label.push(Inline::Str(href.into()));
+            }
+            let title = el.attr(XLINK, "title").unwrap_or_default();
+            let link = Inline::link(Attr::default(), label, Target::new(href, title));
+            let mut children = vec![Block::Para(vec![link])];
+            children.extend(self.blocks_skipping(
+                &el.children,
+                level,
+                depth,
+                &["label", "title"],
+            )?);
+            out.push(Block::div(id(el), children));
+            return Ok(true);
+        }
         let block = match tag {
             "info" | "articleinfo" | "bookinfo" if docbook => {
                 self.docbook_meta(el, depth)?;
@@ -317,6 +348,15 @@ impl<'a> Read<'a, '_> {
         };
         out.push(block);
         Ok(true)
+    }
+
+    fn supplement_href(&self, el: &'a Element) -> Option<&'a str> {
+        (name(el) == "supplementary-material"
+            && self.dialect.jats()
+            && self.context.compat_mode().is_native())
+        .then(|| el.attr(XLINK, "href"))
+        .flatten()
+        .filter(|href| !href.trim().is_empty())
     }
 
     fn inline_block(&mut self, el: &'a Element, depth: usize, out: &mut Vec<Block>) -> Result<()> {
@@ -400,7 +440,7 @@ impl<'a> Read<'a, '_> {
         let mut start = 0;
         for (index, node) in el.children.iter().enumerate() {
             if let Node::Element(child) = node
-                && container.is_block(child)
+                && (container.is_block(child) || self.supplement_href(child).is_some())
             {
                 let inlines =
                     self.inlines(el.children.get(start..index).unwrap_or_default(), depth)?;
@@ -609,10 +649,34 @@ impl<'a> Read<'a, '_> {
             };
             caption.long.push(Block::Plain(contents));
         }
+        let mut figure_alt = None;
+        if self.dialect.jats() && self.context.compat_mode().is_native() {
+            let mut graphics = el.children_local("graphic");
+            let mut alternatives = el.children_local("alt-text");
+            if let (Some(graphic), None, Some(alt), None) = (
+                graphics.next(),
+                graphics.next(),
+                alternatives.next(),
+                alternatives.next(),
+            ) && !attr(graphic, "href").is_empty()
+                && graphic.child_local("alt-text").is_none()
+                && graphic.attr_local("alt").is_none()
+                && !el.elements().any(|child| {
+                    matches!(name(child), "alternatives" | "media" | "fig" | "fig-group")
+                })
+            {
+                let text = self.inlines(&alt.children, depth)?;
+                if !text.is_empty() {
+                    figure_alt = Some(text);
+                }
+            }
+        }
+        let use_figure_alt = figure_alt.is_some();
         let mut body = Vec::new();
         for child in el.elements() {
             match name(child) {
                 "title" | "caption" | "label" => {}
+                "alt-text" if use_figure_alt => {}
                 "mediaobject" if docbook => {
                     if let Some(image) = self.image(child, depth)? {
                         body.push(Block::Plain(vec![image]));
@@ -624,7 +688,12 @@ impl<'a> Read<'a, '_> {
                         .into_iter()
                         .chain(child.children_local("graphic"))
                     {
-                        if let Some(image) = self.image(graphic, depth)? {
+                        if let Some(mut image) = self.image(graphic, depth)? {
+                            if let Inline::Image(image) = &mut image
+                                && let Some(alt) = figure_alt.take()
+                            {
+                                image.1 = alt;
+                            }
                             body.push(Block::Para(vec![image]));
                         }
                     }

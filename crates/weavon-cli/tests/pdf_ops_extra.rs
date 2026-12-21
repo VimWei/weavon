@@ -557,6 +557,7 @@ fn fill_draws_text_outside_winansi_in_an_embedded_font_or_refuses_it() {
         .current_dir(&work.0)
         .env_remove("WEAVON_COMPAT")
         .env("XDG_DATA_HOME", &work.0)
+        .env("WEAVON_NO_SYSTEM_FONTS", "1")
         .args([
             "pdf",
             "fill",
@@ -580,7 +581,10 @@ fn fill_flatten_with_no_value_draws_the_values_that_the_form_holds() {
     let form = form_pdf(false);
     work.write("form.pdf", &form);
     work.ok(&["pdf", "fill", "form.pdf", "--flatten", "-o", "flat.pdf"]);
-    assert!(work.read("flat.pdf").starts_with(&form));
+    assert!(
+        !work.read("flat.pdf").starts_with(&form),
+        "a flatten writes a new file with no earlier revision"
+    );
     assert_eq!(
         work.ok(&["pdf", "forms", "flat.pdf"]),
         "The file has no form fields.\n"
@@ -807,6 +811,75 @@ fn redact_removes_a_term_and_verify_redaction_proves_it() {
 }
 
 #[test]
+fn redact_of_a_pdf_to_a_pdf_keeps_the_form_fields_and_the_pages() {
+    let work = Work::new("redact-in-place");
+    let input = form_pdf(false);
+    work.write("form.pdf", &input);
+    let report = work.ok(&[
+        "redact",
+        "form.pdf",
+        "--term",
+        "Form page",
+        "--verify",
+        "-o",
+        "top.pdf",
+    ]);
+    assert!(report.contains("Verification: PASS"), "{report}");
+    assert_eq!(work.ok(&["pdf", "forms", "top.pdf"]), FORM_TEXT);
+    assert!(work.ok(&["pdf", "info", "top.pdf"]).contains("Pages: 1\n"));
+    work.ok(&["pdf", "verify-redaction", "top.pdf", "--term", "Form page"]);
+    let shifted = [&b"\n"[..], &input].concat();
+    work.write("shifted.pdf", &shifted);
+    work.ok(&[
+        "redact",
+        "shifted.pdf",
+        "--term",
+        "Form page",
+        "-o",
+        "shifted-out.pdf",
+    ]);
+    assert_eq!(work.ok(&["pdf", "forms", "shifted-out.pdf"]), FORM_TEXT);
+    for flag in [&["--replacement", "X"][..], &["--typed-placeholders"]] {
+        let args = [
+            &["redact", "form.pdf", "--term", "Form", "-o", "out.pdf"],
+            flag,
+        ]
+        .concat();
+        let result = work.run(&args);
+        assert_eq!(result.status.code(), Some(6), "{args:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("weavon pdf redact"), "{error}");
+        work.untouched("form.pdf", &input);
+    }
+}
+
+#[test]
+fn redact_of_a_damaged_pdf_names_the_repair_and_writes_nothing() {
+    let work = Work::new("redact-damaged");
+    let input = text_pdf("Keep SECRET here", None);
+    let footer = input
+        .windows(10)
+        .rposition(|window| window == b"startxref\n")
+        .unwrap();
+    let damaged = [&input[..footer], &b"startxref\n7\n%%EOF\n"[..]].concat();
+    for (name, bytes) in [
+        ("damaged.pdf", damaged),
+        ("shifted.pdf", [&b"\n\n"[..], &input].concat()),
+    ] {
+        work.write(name, &bytes);
+        let result = work.run(&["redact", name, "--term", "SECRET", "-o", "out.pdf"]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(4), "{error}");
+        assert!(error.contains("weavon pdf repair"), "{error}");
+        work.untouched(name, &bytes);
+        let (fixed, redacted) = (format!("fixed-{name}"), format!("redacted-{name}"));
+        work.ok(&["pdf", "repair", name, "-o", &fixed]);
+        work.ok(&["redact", &fixed, "--term", "SECRET", "-o", &redacted]);
+        work.ok(&["pdf", "verify-redaction", &redacted, "--term", "SECRET"]);
+    }
+}
+
+#[test]
 fn redact_by_region_and_in_place_keeps_an_undo_copy() {
     let work = Work::new("region");
     let input = text_pdf("Hello Zebra42 world", None);
@@ -953,6 +1026,41 @@ fn verify_redaction_finds_a_clipped_or_overlapping_glyph_in_a_rect() {
 }
 
 #[test]
+fn a_redaction_keeps_the_font_program_of_a_direct_font_descriptor() {
+    let work = Work::new("direct-descriptor");
+    let content = b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
+    let bytes = build(&[
+        (1, "<</Type /Catalog /Pages 2 0 R>>", None),
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>", None),
+        (
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>>>>>>",
+            None,
+        ),
+        (4, "", Some(content)),
+        (
+            5,
+            "<</Type /Font /Subtype /TrueType /BaseFont /Demo /FirstChar 72 /LastChar 111 \
+             /Widths [500] /Encoding /WinAnsiEncoding /FontDescriptor <</Type /FontDescriptor \
+             /FontName /Demo /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 \
+             /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 6 0 R>>>>",
+            None,
+        ),
+        (6, "", Some(b"\x00\x01\x00\x00 Zebra42 glyf")),
+    ]);
+    work.write("font.pdf", &bytes);
+    let error = work.fails(&[
+        "pdf", "redact", "font.pdf", "--term", "Zebra42", "-o", "out.pdf",
+    ]);
+    assert!(
+        error.contains("could not read or change 1 stream"),
+        "{error}"
+    );
+    work.untouched("font.pdf", &bytes);
+}
+
+#[test]
 fn a_redaction_that_cannot_read_a_stream_is_refused() {
     let work = Work::new("unchecked");
     let hidden = text_pdf(
@@ -971,7 +1079,10 @@ fn a_redaction_that_cannot_read_a_stream_is_refused() {
         "-o",
         "out.pdf",
     ]);
-    assert!(error.contains("could not read 1 stream"), "{error}");
+    assert!(
+        error.contains("could not read or change 1 stream"),
+        "{error}"
+    );
     work.untouched("hidden.pdf", &hidden);
     work.ok(&[
         "pdf",

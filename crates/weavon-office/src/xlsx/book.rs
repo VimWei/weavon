@@ -85,7 +85,9 @@ impl<'a> Book<'a> {
                 strings = xml
                     .root
                     .children_ns(ns, "si")
-                    .map(|element| SharedText::from(shared_text(element, ns)))
+                    .map(|element| {
+                        SharedText::from_item(element, ns, context.compat_mode().is_native())
+                    })
                     .collect();
             } else if rel_kind(rel, "styles") {
                 let path = target(&package, &workbook, rel)?;
@@ -141,17 +143,21 @@ impl<'a> Book<'a> {
             .map(XmlElement::text)
             .unwrap_or_default();
         Ok(match cell.attr_unqualified("t") {
-            Some("inlineStr") => {
-                inline_string(&self.package, cell, &self.ns, &mut self.remaining_text)?
-            }
+            Some("inlineStr") => inline_string(
+                &self.package,
+                cell,
+                &self.ns,
+                &mut self.remaining_text,
+                self.native,
+            )?,
             Some("b") => bool_inlines(&value),
             None | Some("n") => {
                 let num_fmt = self.font(cell).map_or(NumFmtKind::General, |s| s.num_fmt);
                 if let Some(number) = read_double(&value) {
-                    if let Some(dt) =
-                        format_excel_date_time(number, num_fmt, self.date1904, self.native)
+                    if let Some(formatted) =
+                        format_excel_styled_number(number, num_fmt, self.date1904, self.native)
                     {
-                        text_inlines(&dt)
+                        text_inlines(&formatted)
                     } else {
                         vec![Inline::Str(weavon_core::shared::text_owned(
                             format_excel_general(number),
@@ -168,6 +174,7 @@ impl<'a> Book<'a> {
                 &self.strings,
                 &mut self.remaining_text,
                 true,
+                self.native,
             )?,
         })
     }

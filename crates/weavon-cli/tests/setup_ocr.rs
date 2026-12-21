@@ -92,8 +92,16 @@ fn each_spelling_installs_reports_and_removes_the_ocr_pack() {
         &ocr_pack("ocr", &target(std::env::consts::ARCH)),
     );
     let not_installed =
-        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr";
+        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr --from DIR";
     assert_eq!(ocr_status(&work), not_installed);
+    let with_address = work
+        .command()
+        .arg("setup")
+        .env("WEAVON_PACK_PATH", work.packs())
+        .env("WEAVON_PACK_URL", "https://example.org/packs")
+        .output()
+        .unwrap();
+    assert!(stdout(&with_address).contains("  Install OCR   weavon setup ocr\n"));
     for install in INSTALLS {
         for state in ["installed", "already installed"] {
             let output = work.weavon(install);
@@ -589,6 +597,48 @@ fn installed(case: &str, script: &[u8]) -> (Work, PathBuf, Vec<u8>) {
 }
 
 #[cfg(unix)]
+#[test]
+fn each_pdf_read_uses_the_installed_ocr_pack() {
+    let (work, _, _) = installed("ocr-everywhere", SCRIPT);
+    fs::create_dir(work.path("docs")).unwrap();
+    fs::write(work.path("docs/scan.pdf"), scanned_pdf()).unwrap();
+    for args in [
+        &["read", "scan.pdf"][..],
+        &["scan.pdf", "-t", "markdown"],
+        &["grep", "ocr", "docs"],
+        &["index", "docs"],
+        &["grep", "ocr", "docs", "--index"],
+    ] {
+        let output = work.weavon(args);
+        assert!(output.status.success(), "{args:?} {}", stderr(&output));
+        assert!(
+            !stderr(&output).contains("scanned"),
+            "{args:?} {}",
+            stderr(&output)
+        );
+        if args[0] != "index" {
+            assert!(
+                stdout(&output).contains("ocr of"),
+                "{args:?} {}",
+                stdout(&output)
+            );
+        }
+    }
+    fs::remove_dir_all(work.path("packs")).unwrap();
+    let output = work.weavon(&["read", "scan.pdf"]);
+    assert!(
+        stderr(&output).contains("Install an OCR pack with weavon setup ocr"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !stderr(&output).contains("PdfPageFallback"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[cfg(unix)]
 fn one_json_error(output: &std::process::Output, code: &str) -> serde_json::Value {
     let text = stderr(output);
     assert_eq!(output.status.code(), Some(4), "{text}");
@@ -615,7 +665,15 @@ fn extract_envelope_scans_the_text_of_the_installed_ocr_pack() {
             let output = work.weavon(&["extract", "scan.pdf", "--envelope", "--format", format]);
             assert!(output.status.success(), "{format}: {}", stderr(&output));
             let text = stdout(&output);
-            let open = text.lines().next().unwrap();
+            let open = match serde_json::from_str::<serde_json::Value>(text.trim_end()) {
+                Ok(json) => format!(
+                    " verdict=\"{}\" complete={} findings={}>>>",
+                    json["verdict"].as_str().unwrap(),
+                    json["complete"],
+                    json["finding_count"]
+                ),
+                Err(_) => text.lines().next().unwrap().to_owned(),
+            };
             assert!(
                 open.contains(&format!(" verdict=\"{verdict}\" complete=true findings=")),
                 "{case} {format}: {open}"
