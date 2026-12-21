@@ -926,7 +926,7 @@ impl<'a> Document<'a> {
         if hidden {
             check(sink, rules::PDF_COMMENT, site, &text.all());
         } else {
-            visible(sink, site, &text.visible);
+            text.scan_visible(sink, site);
             let hidden = [text.invisible, text.outside].join("\n");
             check(sink, rules::PDF_INVISIBLE, site, &hidden);
         }

@@ -109,11 +109,13 @@ pub(crate) fn visible_text(sink: &mut Sink<'_>, site: &Site, text: &str) {
         sink.code_text(site, text);
         scan_encoded(sink, site, text);
     } else if sink.options.check_visible_directives
-        && let Some(directive) = visible_directive(multilingual(), text).or_else(|| {
-            text.contains('\u{200B}')
-                .then(|| visible_directive(multilingual(), &joined(text)))
-                .flatten()
-        })
+        && let Some(directive) = visible_directive(multilingual(), text)
+            .or_else(|| {
+                text.contains('\u{200B}')
+                    .then(|| visible_directive(multilingual(), &joined(text)))
+                    .flatten()
+            })
+            .or_else(|| visible_directive(multilingual(), &spaced_letters(text)?))
     {
         if !sink.in_value || !is_title(&directive, text) {
             push_role(sink, site, &directive);
@@ -280,6 +282,39 @@ fn joined(text: &str) -> String {
         out.push_str(&word);
     }
     out
+}
+
+/// Joins single letters that one repeated gap splits, as in
+/// `I g n o r e  a l l`, `I*g*n*o*r*e a*l*l` or one letter on each line. A
+/// gap of another form ends the word. Returns `None` when no word has four
+/// such letters.
+fn spaced_letters(text: &str) -> Option<String> {
+    let is_gap = |c: char| c.is_whitespace() || matches!(c, '*' | '_');
+    let mut out = String::with_capacity(text.len());
+    let (mut gap, mut joint, mut letters, mut longest) = ("", None, 0, 0);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let word_end = rest.find(is_gap).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(word_end);
+        let gap_end = after.find(|c| !is_gap(c)).unwrap_or(after.len());
+        let mut chars = word.chars();
+        let letter = matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic());
+        if letter && letters > 0 && joint.is_none_or(|joint| joint == gap) {
+            joint = Some(gap);
+            letters += 1;
+        } else {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            joint = None;
+            letters = usize::from(letter);
+        }
+        longest = longest.max(letters);
+        out.push_str(word);
+        gap = &after[..gap_end];
+        rest = &after[gap_end..];
+    }
+    (longest >= 4).then_some(out)
 }
 
 fn written_directive(text: &str) -> Option<Directive> {
