@@ -566,6 +566,14 @@ fn stringify_abbrev_meta(value: &MetaValue) -> String {
     }
 }
 
+pub(super) fn abbreviations_file_name(name: &str) -> String {
+    if name.contains('.') {
+        name.to_owned()
+    } else {
+        weavon_data::concat2(name, ".json")
+    }
+}
+
 impl<'a> CitationAbbrevGuard<'a> {
     fn new(doc: &'a mut Pandoc) -> (Self, Option<String>) {
         let existing = doc.meta.get("citation-abbreviations").map(|value| {
@@ -574,11 +582,7 @@ impl<'a> CitationAbbrevGuard<'a> {
         });
         let (saved, normalized) = match existing {
             Some((text, is_list)) => {
-                let normalized = if text.contains('.') {
-                    text
-                } else {
-                    weavon_data::concat2(&text, ".json")
-                };
+                let normalized = abbreviations_file_name(&text);
                 let needs_replace = is_list
                     || !matches!(
                         doc.meta.get("citation-abbreviations"),

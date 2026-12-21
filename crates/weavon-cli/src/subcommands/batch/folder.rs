@@ -312,9 +312,6 @@ fn batch_input_roots(inputs: &[String]) -> Vec<PathBuf> {
 }
 
 fn batch_allowed_asset_roots(settings: &Settings, inputs: &[String]) -> Vec<PathBuf> {
-    if settings.sandbox {
-        return Vec::new();
-    }
     let mut roots = batch_input_roots(inputs);
     for dir in settings.named_resource_folders() {
         if !dir.is_empty()

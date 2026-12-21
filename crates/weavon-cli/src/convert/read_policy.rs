@@ -4,6 +4,7 @@ use weavon::ast::MetaValue;
 use weavon::shared::stringify_meta;
 use weavon::{CompatMode, Context};
 
+use super::metadata::abbreviations_file_name;
 use crate::settings::{Settings, VarJson, VarValue};
 
 pub(crate) fn local_candidates(name: &str, resource_path: &[weavon::ast::Text]) -> Vec<PathBuf> {
@@ -36,9 +37,15 @@ pub(crate) fn build_read_policy(
             .read_roots
             .push(root.as_ref().to_string_lossy().into_owned());
     }
-    for folder in state.user_data_dir.iter().chain(&state.data_dirs) {
+    let data_folders: Vec<&str> = if settings.sandbox {
+        settings.data_dir.iter().map(String::as_str).collect()
+    } else {
+        let folders = state.user_data_dir.iter().chain(&state.data_dirs);
+        folders.map(|folder| &**folder).collect()
+    };
+    for folder in data_folders {
         if !folder.is_empty() {
-            policy.read_roots.push(folder.to_string());
+            policy.read_roots.push(folder.to_owned());
         }
     }
     let mut allow = |name: &str| {
@@ -56,24 +63,39 @@ pub(crate) fn build_read_policy(
     for name in settings.css.iter().chain(&settings.epub_fonts) {
         allow(name);
     }
-    for name in settings.bibliography.iter().cloned().chain(styles) {
+    let abbreviations = settings
+        .citation_abbreviations
+        .iter()
+        .chain(&settings.citation_abbreviations_options)
+        .map(|name| abbreviations_file_name(name));
+    for name in settings
+        .bibliography
+        .iter()
+        .cloned()
+        .chain(styles)
+        .chain(abbreviations)
+    {
         allow(&name);
     }
     for name in [
         &settings.reference_doc,
         &settings.epub_cover_image,
         &settings.epub_metadata,
-        &settings.citation_abbreviations,
     ] {
         allow(name.as_deref().unwrap_or_default());
     }
-    for (_, value) in &settings.metadata {
+    for (key, value) in &settings.metadata {
         let values = match value {
             MetaValue::MetaList(items) => items.as_slice(),
             value => std::slice::from_ref(value),
         };
         for value in values {
-            allow(&stringify_meta(value));
+            let text = stringify_meta(value);
+            match key.as_str() {
+                "csl" | "citation-style" => allow(&weavon_citeproc::style_file_name(&text)),
+                "citation-abbreviations" => allow(&abbreviations_file_name(&text)),
+                _ => allow(&text),
+            }
         }
     }
     for (_, value) in &settings.variables {
