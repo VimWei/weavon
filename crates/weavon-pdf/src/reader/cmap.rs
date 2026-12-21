@@ -468,16 +468,18 @@ impl Font {
             let mut buffer = [0u8; 4];
             let text: &str = match mapped {
                 Some(text) => text,
-                None if let Some(codes) = self.unicode => codes
-                    .text(code, len)
-                    .unwrap_or(char::REPLACEMENT_CHARACTER)
-                    .encode_utf8(&mut buffer),
-                None if !self.composite => self
-                    .simple
-                    .get(code as usize)
-                    .and_then(Option::as_deref)
-                    .unwrap_or("\u{FFFD}"),
-                None => "\u{FFFD}",
+                None => match self.unicode {
+                    Some(codes) => codes
+                        .text(code, len)
+                        .unwrap_or(char::REPLACEMENT_CHARACTER)
+                        .encode_utf8(&mut buffer),
+                    None if !self.composite => self
+                        .simple
+                        .get(code as usize)
+                        .and_then(Option::as_deref)
+                        .unwrap_or("\u{FFFD}"),
+                    None => "\u{FFFD}",
+                },
             };
             if !each(Glyph {
                 code,
