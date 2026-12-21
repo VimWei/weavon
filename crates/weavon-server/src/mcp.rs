@@ -27,6 +27,7 @@ use tools::{Tool, ToolError};
 mod child;
 mod document;
 mod edit;
+mod find;
 mod handlers;
 mod lock;
 mod tools;

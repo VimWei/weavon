@@ -257,7 +257,8 @@ fn find_gives_the_docx_block_addresses_that_read_and_inspect_give() {
                 {"path": "notes.md", "line": 3, "text": "Check clause 4.2 payment terms.", "address": "notes.md#b2"},
             ])
         );
-        assert_eq!(found["truncated"], false);
+        assert_eq!(found["truncated"], true);
+        assert_eq!(found["skipped"], json!(["broken.docx"]));
         assert!(found.get("revision").is_none(), "{found}");
 
         let one = agent.ok(

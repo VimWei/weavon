@@ -583,6 +583,14 @@ impl Context {
         self.inner.xml_memory.clone()
     }
 
+    /// Starts a new XML memory count for the next document. A caller that
+    /// reads many documents in one context, one after the other, calls it
+    /// before each document, so that each document gets all of
+    /// [`ConversionLimits::max_xml_memory`].
+    pub fn reset_xml_memory(&mut self) {
+        self.inner.xml_memory = XmlMemory::default();
+    }
+
     /// Returns [`Self::limits`] and the XML memory limit of this conversion.
     /// Until [`Self::set_conversion_limits`] sets an XML memory limit, it
     /// follows [`Self::limits`] as [`ConversionLimits`] describes.
