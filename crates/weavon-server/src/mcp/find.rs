@@ -9,7 +9,6 @@ use weavon::document_tools::{self, AddressedDocument, revision_json};
 use weavon::parts::{self, is_ods_file, is_spreadsheet, sheets};
 use weavon::{CompatMode, Context, Reader, formats, is_binary_input};
 use weavon_core::locator::{Locator, Part};
-use weavon_core::shared::stringify_blocks;
 use weavon_core::{FormatId, PathKind};
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, package_format, parse_bytes};
@@ -70,38 +69,69 @@ fn part_texts(
     }
     if FormatId::from_name(format) == Some(FormatId::Pdf) {
         let (parts, blocks, _) = parts::pdf_blocks(bytes, cx)?;
-        let texts = blocks
-            .iter()
-            .map(|b| stringify_blocks(std::slice::from_ref(b)).into());
+        let texts = blocks.iter().map(parts::block_text);
         return Ok(texts.zip(parts.into_iter().map(address)).collect());
     }
     let parsed = AddressedDocument::read(bytes, Some(file), Some(format), false, false, cx)?;
     let blocks = parsed.document().blocks.iter().enumerate();
     Ok(blocks
-        .map(|(index, block)| {
-            let text = stringify_blocks(std::slice::from_ref(block));
-            (text.into(), parsed.address(index))
-        })
+        .map(|(index, block)| (parts::block_text(block), parsed.address(index)))
         .collect())
 }
 
+/// The text of a match: at most `MAX_MATCH_TEXT` bytes of `text` around
+/// the match of `len` bytes at the byte offset `at`.
+fn excerpt(text: &str, at: usize, len: usize) -> &str {
+    let half = MAX_MATCH_TEXT.saturating_sub(len) / 2;
+    let start = at
+        .saturating_sub(half)
+        .min(text.len().saturating_sub(MAX_MATCH_TEXT));
+    let end = (start + MAX_MATCH_TEXT).min(text.len());
+    let start = (start..=end).find(|&i| text.is_char_boundary(i));
+    let end = (0..=end).rev().find(|&i| text.is_char_boundary(i));
+    let (start, end) = (start.unwrap_or_default(), end.unwrap_or_default());
+    text.get(start..end).unwrap_or_default().trim()
+}
+
+/// The byte offset and the length in `text` of the first match of
+/// `needle`, which is lowercase unless `case_sensitive`. Gives 0 and 0 when
+/// the lowercase letters of `text`, one at a time, do not hold the match.
+fn match_at(text: &str, needle: &str, case_sensitive: bool) -> (usize, usize) {
+    if case_sensitive {
+        return text.find(needle).map_or((0, 0), |at| (at, needle.len()));
+    }
+    let mut folded = String::with_capacity(text.len());
+    let mut starts = Vec::new();
+    for (at, c) in text.char_indices() {
+        starts.push((folded.len(), at));
+        folded.extend(c.to_lowercase());
+    }
+    starts.push((folded.len(), text.len()));
+    let Some(found) = folded.find(needle) else {
+        return (0, 0);
+    };
+    let original = |folded_at: usize| {
+        let index = starts.partition_point(|&(from, _)| from <= folded_at);
+        starts.get(index.saturating_sub(1)).map_or(0, |&(_, at)| at)
+    };
+    let start = original(found);
+    (start, original(found + needle.len()).saturating_sub(start))
+}
+
 fn match_json(path: &str, line: Option<usize>, text: &str, address: Option<String>) -> String {
-    let text = text.trim();
-    let end = (0..=MAX_MATCH_TEXT.min(text.len()))
-        .rev()
-        .find(|&end| text.is_char_boundary(end))
-        .unwrap_or_default();
     let line = line.map_or_else(String::new, |line| format!(r#","line":{line}"#));
     format!(
         r#"{{"path":{}{line},"text":{}{}}}"#,
         q(path),
-        q(&text[..end]),
+        q(text),
         comma_member("address", address.as_deref()),
     )
 }
 
 /// The matches of one call, and the files that it could not search.
 struct Found {
+    needle: String,
+    case_sensitive: bool,
     matches: Vec<String>,
     limit: usize,
     capped: bool,
@@ -120,6 +150,8 @@ impl Found {
     ) -> bool {
         self.capped = self.matches.len() == self.limit;
         if !self.capped {
+            let (at, len) = match_at(text, &self.needle, self.case_sensitive);
+            let text = excerpt(text, at, len);
             self.matches.push(match_json(path, line, text, address));
         }
         !self.capped
@@ -173,6 +205,8 @@ impl McpServer {
             }
         };
         let mut found = Found {
+            needle: needle.clone(),
+            case_sensitive,
             matches: Vec::new(),
             limit: a.num("limit").unwrap_or(DEFAULT_MATCHES).max(1),
             capped: false,
