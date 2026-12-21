@@ -1,3 +1,4 @@
+use weavon_ast::SortCold as _;
 use weavon_core::shared::parse_roman_numeral;
 use weavon_core::{Context, Result};
 use weavon_pages::DocumentSummary;
@@ -112,7 +113,7 @@ pub(crate) fn band_ratio(ratio: f32) -> f32 {
 }
 
 fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
-    runs.sort_by(|a, b| {
+    runs.sort_cold_by(|a, b| {
         a.bbox
             .y0()
             .total_cmp(&b.bbox.y0())
@@ -131,7 +132,7 @@ fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
     lines
         .into_iter()
         .map(|(_, mut line)| {
-            line.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+            line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
             line
         })
         .collect()
