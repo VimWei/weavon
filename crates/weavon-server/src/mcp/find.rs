@@ -488,6 +488,54 @@ mod tests {
     }
 
     #[test]
+    fn find_searches_the_text_that_read_gives_for_each_address() {
+        let root = temp_root("find-cells");
+        let server = server(&root);
+        let markdown = "| First | Second |\n|---|---|\n| North | West |\n\n\
+                        North\n\nWest\n\nThe NorthWest Passage.\n";
+        for to in ["docx", "epub", "pptx"] {
+            std::fs::write(root.join(format!("a.{to}")), convert(&server, markdown, to)).unwrap();
+        }
+        let texts = |query: &str| -> Vec<String> {
+            let found = find(&server, query, ".");
+            let matches = found["matches"].as_array().unwrap().clone();
+            matches
+                .iter()
+                .map(|found| {
+                    let address = found["address"].as_str().unwrap();
+                    let (failed, read) = structured(&server, "read", json!({"address": address}));
+                    assert!(!failed, "{address}: {read}");
+                    let shown = read["text"].as_str().unwrap();
+                    assert!(query.split('\t').all(|word| shown.contains(word)), "{read}");
+                    found["text"].as_str().unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(texts("NorthWest"), ["The NorthWest Passage."; 3]);
+        let cells = texts("North\tWest");
+        assert_eq!(cells.len(), 3, "{cells:?}");
+        assert!(
+            cells.iter().all(|text| text.contains("North\tWest")),
+            "{cells:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_text_of_a_match_in_a_long_block_holds_the_match() {
+        let root = temp_root("find-excerpt");
+        let server = server(&root);
+        let filler: String = (1..=60).map(|n| format!("Filler sentence {n}. ")).collect();
+        let markdown = format!("# Chapter\n\n{filler}The ship docks at DeltaWharf at noon.\n");
+        std::fs::write(root.join("a.epub"), convert(&server, &markdown, "epub")).unwrap();
+        let found = find(&server, "deltawharf", "a.epub");
+        let text = found["matches"][0]["text"].as_str().unwrap();
+        assert!(text.contains("DeltaWharf"), "{found}");
+        assert!(text.len() <= 300, "{found}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn find_names_each_file_that_it_could_not_search() {
         let root = temp_root("find-skipped");
         let server = server(&root);
