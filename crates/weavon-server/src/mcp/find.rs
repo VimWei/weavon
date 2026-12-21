@@ -69,7 +69,7 @@ fn part_texts(
         return Ok(rows.map(|row| (row.text, address(row.part))).collect());
     }
     if FormatId::from_name(format) == Some(FormatId::Pdf) {
-        let (parts, blocks) = parts::pdf_blocks(bytes, cx)?;
+        let (parts, blocks, _) = parts::pdf_blocks(bytes, cx)?;
         let texts = blocks
             .iter()
             .map(|b| stringify_blocks(std::slice::from_ref(b)).into());
