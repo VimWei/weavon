@@ -55,7 +55,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 if weavon::ast::is_name!(name, "--stream" | "--pages" | "--overlay") =>
             {
                 return Err(crate::opt_err(
-                    "--stream, --pages and --overlay need the `pdf-edit` feature.\nBuild weavon with `cargo install weavon-cli --features pdf-edit`.",
+                    "--stream, --pages and --overlay need the `pdf-edit` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features pdf-edit`.",
                 ));
             }
             Arg::Option(name, value) => weavon::ast::match_name! { name,

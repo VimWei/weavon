@@ -89,7 +89,7 @@ fn without_the_feature_each_job_names_the_feature() {
     ] {
         let error = work.fails(args, 6);
         assert!(
-            error.contains("needs the `index` feature"),
+            error.contains("needs the `index` feature. The default build has it"),
             "{args:?}: {error}"
         );
     }

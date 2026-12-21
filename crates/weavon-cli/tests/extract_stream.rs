@@ -108,6 +108,8 @@ fn a_program_without_pdf_edit_names_the_feature() {
         &["--overlay=boxes", "book.pdf"],
     ] {
         let message = work.refused(args);
+        assert!(message.contains("The default build has it"), "{message}");
+        assert!(message.contains("cargo install weavon-cli`"), "{message}");
         assert!(message.contains("--features pdf-edit"), "{message}");
         assert!(!work.0.join("boxes").exists());
     }
