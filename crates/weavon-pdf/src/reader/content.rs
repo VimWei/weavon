@@ -24,6 +24,7 @@ mod function;
 mod graphics;
 mod items;
 mod text_ops;
+mod widgets;
 
 use bidi::normalize_rtl_runs;
 pub(crate) use bidi::{
@@ -208,6 +209,9 @@ pub(crate) struct ResourceCache {
     fonts: Vec<(u32, Rc<Font>)>,
     forms: Vec<(u32, Rc<Vec<u8>>)>,
     functions: Functions,
+    /// The sorted object numbers of the fields and widgets that the
+    /// `/AcroForm` of the document reaches.
+    form_nodes: Option<Rc<[u32]>>,
 }
 
 #[derive(Default)]
@@ -367,7 +371,9 @@ impl<'d, 'a> Interpreter<'d, 'a> {
                 }
             }
         }
-        self.run(&data, &page.resources, 0)
+        let initial = self.state.clone();
+        self.run(&data, &page.resources, 0)?;
+        self.run_widgets(page, &initial)
     }
 }
 
