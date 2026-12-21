@@ -581,7 +581,10 @@ fn fill_flatten_with_no_value_draws_the_values_that_the_form_holds() {
     let form = form_pdf(false);
     work.write("form.pdf", &form);
     work.ok(&["pdf", "fill", "form.pdf", "--flatten", "-o", "flat.pdf"]);
-    assert!(work.read("flat.pdf").starts_with(&form));
+    assert!(
+        !work.read("flat.pdf").starts_with(&form),
+        "a flatten writes a new file with no earlier revision"
+    );
     assert_eq!(
         work.ok(&["pdf", "forms", "flat.pdf"]),
         "The file has no form fields.\n"

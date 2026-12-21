@@ -40,7 +40,11 @@ pub(super) fn verify(
     if pages.len() != count {
         return Err(invalid("the number of pages is not correct"));
     }
-    if !saved.starts_with(&sources[0].0) || output.revisions().len() != doc.revisions().len() + 1 {
+    let rewritten = matches!(op, Edit::Fill { flatten: true, .. });
+    if !rewritten
+        && (!saved.starts_with(&sources[0].0)
+            || output.revisions().len() != doc.revisions().len() + 1)
+    {
         return Err(invalid("it is not the input with one added revision"));
     }
     match op {
