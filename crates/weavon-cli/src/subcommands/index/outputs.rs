@@ -5,7 +5,9 @@ use weavon::{FormatId, Result};
 use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFile, VaultOptions};
 
 use super::super::args::{Arg, Args};
-use super::super::document::{native_context, note, read_bytes, write_regular_output};
+use super::super::document::{
+    first_non_folder, native_context, note, read_bytes, write_regular_output,
+};
 use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
 
@@ -36,6 +38,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let dir = existing_folder("build", dir)?;
     let output = output.unwrap_or_else(|| "vault".to_owned());
     let target = Path::new(&output);
+    check_vault_folder(target)?;
     if holds_other_files(target) {
         return Err(crate::opt_err_fmt(format_args!(
             "weavon build: {output} holds files that are not a vault. Give an empty or new folder with --output-dir."
@@ -58,6 +61,28 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
         in_folder(&output, "index.html")
     ));
     Ok(0)
+}
+
+fn check_vault_folder(folder: &Path) -> Result<()> {
+    if folder.as_os_str().is_empty() {
+        return Err(crate::opt_err(
+            "weavon build: --output-dir needs a folder name.",
+        ));
+    }
+    for owned in OWNED_FOLDERS {
+        if let Some((place, metadata)) = first_non_folder(Some(&folder.join(owned)))? {
+            let kind = if metadata.is_symlink() {
+                "a symbolic link"
+            } else {
+                "not a folder"
+            };
+            return Err(crate::opt_err_fmt(format_args!(
+                "weavon build: --output-dir needs a folder, but {} is {kind}.",
+                place.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn holds_other_files(folder: &Path) -> bool {
