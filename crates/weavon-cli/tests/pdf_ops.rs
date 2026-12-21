@@ -450,14 +450,15 @@ fn a_stamp_keeps_a_pdfua_file_valid_and_poppler_reads_its_text() {
         "stamp",
         "input.pdf",
         "--text",
-        "Draft 中",
+        "Draft \u{10FFFD}",
         "-o",
         "stamped.pdf",
     ];
     assert_eq!(
         error(&work, &args, 4),
-        "The stamp font has no glyph for '中'.\n"
+        "No installed font has a glyph for each character of the stamp text. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it.\n"
     );
+    assert!(!work.0.join("stamped.pdf").exists());
 }
 
 #[cfg(feature = "pdf-edit")]

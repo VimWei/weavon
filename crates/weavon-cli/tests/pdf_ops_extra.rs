@@ -557,6 +557,7 @@ fn fill_draws_text_outside_winansi_in_an_embedded_font_or_refuses_it() {
         .current_dir(&work.0)
         .env_remove("WEAVON_COMPAT")
         .env("XDG_DATA_HOME", &work.0)
+        .env("WEAVON_NO_SYSTEM_FONTS", "1")
         .args([
             "pdf",
             "fill",

@@ -48,6 +48,43 @@ pub(in super::super) fn face_covers_cluster(face: &Face<'_>, cluster: &str) -> b
     any
 }
 
+fn embeddable(face: &FaceData) -> bool {
+    !face.is_bitmap_only()
+        && !face.face().is_many_to_one_cmap()
+        && !(face.is_cid_keyed_cff() && face.face().cid_map().is_none())
+}
+
+const MAX_COVERING_CANDIDATES: usize = 8;
+
+/// Returns the first installed system font face, in fallback order, with a
+/// glyph for each visible character of `text`. It reads no face under
+/// `--sandbox` or with `WEAVON_NO_SYSTEM_FONTS`.
+pub fn system_font_covering(context: &mut Context, text: &str) -> Option<FaceData> {
+    let (index, _) = load_or_build(context);
+    let limits = FontLimits::default();
+    index
+        .candidates_for_cluster(
+            text,
+            ScriptId::for_cluster(text),
+            None,
+            FontClass::Sans,
+            400,
+            false,
+            false,
+            None,
+            MAX_COVERING_CANDIDATES,
+        )
+        .into_iter()
+        .filter_map(|candidate| {
+            let bytes = context
+                .host()
+                .read_font(&candidate.path, limits.max_collection_bytes)
+                .ok()?;
+            FaceData::new_index(bytes, candidate.face_index, &limits).ok()
+        })
+        .find(|face| embeddable(face) && face_covers_cluster(&face.face(), text))
+}
+
 /// Computes an optical size correction factor so a fallback face's x-height or
 /// ideographic height fits the primary face (and, for secondary CJK fallbacks,
 /// the primary CJK face).
@@ -210,11 +247,7 @@ pub(in super::super) fn discover_for_uncovered_clusters(
         };
         let face = bytes
             .and_then(|bytes| FaceData::from_arc_index(bytes, face_idx, &limits).ok())
-            .filter(|face| {
-                !face.is_bitmap_only()
-                    && !face.face().is_many_to_one_cmap()
-                    && !(face.is_cid_keyed_cff() && face.face().cid_map().is_none())
-            })
+            .filter(embeddable)
             .map(Arc::new);
         faces.insert(key, face.clone());
         face
