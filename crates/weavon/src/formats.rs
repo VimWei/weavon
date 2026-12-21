@@ -332,6 +332,8 @@ fn native_reader(name: &str) -> Option<Reader> {
         Some(FormatId::Confluence) => Some(Reader::Binary(Arc::new(ConfluenceReader))),
         #[cfg(feature = "reader-pdf")]
         Some(FormatId::Pdf) => Some(Reader::Binary(Arc::new(PdfReader))),
+        #[cfg(feature = "format-office")]
+        Some(FormatId::Docx) => Some(Reader::Binary(Arc::new(DocxReader))),
         _ => None,
     }
 }
@@ -355,6 +357,33 @@ struct ConfluenceReader;
 impl weavon_core::BinaryReader for ConfluenceReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
         crate::importers::confluence::read_confluence(bytes, options, context)
+    }
+}
+
+/// The native `docx` reader. It refuses a ZIP entry name that is not a
+/// relative path in the package, as the DOCX writer of `weavon edit` does.
+#[cfg(feature = "format-office")]
+struct DocxReader;
+
+#[cfg(feature = "format-office")]
+impl weavon_core::BinaryReader for DocxReader {
+    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
+        use weavon_archive::zip::{Archive, ArchiveLimits};
+        let limits = ArchiveLimits::from_limits(&context.limits);
+        if let Ok(archive) = Archive::open(bytes, limits)
+            && let Some(name) = archive
+                .entry_names()
+                .into_iter()
+                .find(|name| !weavon_core::is_relative_entry_name(name.as_bytes()))
+        {
+            return Err(Error::Parse(text_from(&format!(
+                "The DOCX file has the unsafe ZIP entry name '{name}'. An entry name must be a relative path with no .. segment and no backslash, so Weavon refuses the file."
+            ))));
+        }
+        match weavon_docx::reader("docx") {
+            Some(Reader::Binary(reader)) => reader.read(bytes, options, context),
+            _ => Err(Error::UnknownReader("docx".into())),
+        }
     }
 }
 
