@@ -44,3 +44,75 @@ fn an_html_book_copies_its_project_images_into_the_output_folder() {
         "{html}"
     );
 }
+
+/// The files under `dir` whose bytes hold `needle`.
+fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if std::fs::read(&path)
+                .is_ok_and(|bytes| bytes.windows(needle.len()).any(|part| part == needle))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// Regression: a folder build from the parent folder copied files of the
+/// working folder, and a folder build or a book copied a text file that
+/// an image link names.
+#[test]
+fn an_html_build_copies_only_media_files_of_the_input() {
+    let work = Work::new("media-only");
+    work.write("parent_secret.txt", b"PARENT_SECRET_7731");
+    let page = "# Doc\n\n![x](../parent_secret.txt) ![n](secret.txt) \
+                ![Chart](img/pic.png) ![s](logo.svg)";
+    for folder in ["untrusted", "book"] {
+        work.write(&format!("{folder}/img/pic.png"), b"\x89PNG inside");
+        work.write(&format!("{folder}/secret.txt"), b"BOOK_SECRET_5520");
+        work.write(
+            &format!("{folder}/logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "../parent_secret.txt",
+            work.path(&format!("{folder}/innocent.png")),
+        )
+        .expect("make a link");
+        let link = if cfg!(unix) {
+            " ![l](innocent.png)"
+        } else {
+            ""
+        };
+        work.write(&format!("{folder}/doc.md"), format!("{page}{link}\n"));
+    }
+    work.write(
+        "book/weavon.yaml",
+        "title: T\nchapters: [doc.md]\ntargets: [html]\n",
+    );
+
+    let built = run_in(
+        &work.path(""),
+        &["build", "untrusted", "--output-dir", "out", "-t", "html"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let book = work.path("book");
+    let built = run_in(&book, &["build"]);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    for out in [work.path("out"), book.join("dist")] {
+        for secret in [&b"PARENT_SECRET_7731"[..], b"BOOK_SECRET_5520"] {
+            let leaked = files_holding(&out, secret);
+            assert!(leaked.is_empty(), "{leaked:?}");
+        }
+        assert_eq!(files_holding(&out, b"\x89PNG inside").len(), 1, "{out:?}");
+        assert!(out.join("logo.svg").is_file(), "{out:?}");
+    }
+}
