@@ -380,18 +380,17 @@ fn convert_one(
                 && settings.css.is_empty()
                 && !settings.metadata.iter().any(|(key, _)| key == css_key)
         });
+    let read_roots: Vec<&Path> = project_root
+        .into_iter()
+        .chain(allowed_asset_roots.iter().map(PathBuf::as_path))
+        .collect();
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
-        if let (Some(key), Some(root)) = (css_key, project_root) {
+        if let Some(key) = css_key {
             let folders = &ctx.state.resource_path;
-            check_metadata_css(&mut doc.meta, key, folders, root, allowed_asset_roots)?;
+            check_metadata_css(&mut doc.meta, key, folders, &read_roots)?;
         }
-        if let Some(root) = project_root
-            && !settings.sandbox
-            && !formats::is_lua_script(to)
-        {
-            let mut roots = vec![root];
-            roots.extend(allowed_asset_roots.iter().map(PathBuf::as_path));
-            let policy = writer_read_policy(settings, &roots, ctx);
+        if !settings.sandbox && !formats::is_lua_script(to) {
+            let policy = writer_read_policy(settings, &read_roots, ctx);
             let host = CachedHost::new(ScopedNativeHost::new(), Arc::clone(cache));
             ctx.replace_host(Box::new(host.with_read_policy(policy)));
         }
@@ -412,17 +411,11 @@ fn convert_one(
         }
         Ok(())
     };
-    let post_process: Option<crate::convert::PostProcessHook<'_>> =
-        if optimizer.is_some() || html_output || project_root.is_some() {
-            Some(&mut post_hook)
-        } else {
-            None
-        };
     let mut bytes = None;
     let hooks = crate::convert::RunHooks {
         preloaded: None,
         capture,
-        post_process,
+        post_process: Some(&mut post_hook),
         output: (!matches!(target_format.parse(), Ok(weavon::FormatId::Chunkedhtml)))
             .then_some(&mut bytes),
         // Each worker has its own working directory and environment, so a

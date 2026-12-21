@@ -1759,8 +1759,12 @@ fn the_front_matter_of_a_chapter_names_only_style_sheets_in_the_project() {
     }
 
     work.write("proj/part/ch2.md", "---\ncss: ../theme.css\n---\n\n# Two\n");
+    let args = "build part/ch2.md --force --no-cache -t html -s --embed-resources";
+    let run = run_in(&proj, &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(run.stderr.contains(OUTSIDE), "{}", run.stderr);
     let part = || {
-        let args = "build part/ch2.md --force --no-cache -t html -s --embed-resources";
+        let args = [args, "--resource-path ."].join(" ");
         run_in(&proj, &args.split(' ').collect::<Vec<_>>())
     };
     let run = part();
