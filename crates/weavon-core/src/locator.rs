@@ -554,7 +554,7 @@ impl fmt::Display for LocatorError {
             LocatorError::EmptyPath => f.write_str("A locator has a path before the `#`"),
             LocatorError::EmptyPart => f.write_str("Not a valid part. The part is empty"),
             LocatorError::UnknownForm => f.write_str(
-                "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER` or `SHEET/CELL:CELL`",
+                "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER`, `SHEET/CELL` or `SHEET/CELL:CELL`",
             ),
             LocatorError::UpperCaseForm => {
                 f.write_str("Not a valid part. The forms `pN`, `bM` and `hNUMBER` use lower case")

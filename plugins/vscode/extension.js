@@ -278,7 +278,7 @@ const REFUSALS = Object.freeze({
   heading: { spreadsheet: "A spreadsheet has no headings. Use `SHEET/CELL:CELL`." },
   range: { fixed: NO_CELLS, flow: NO_CELLS },
 });
-const UNKNOWN_FORM = "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER` or `SHEET/CELL:CELL`.";
+const UNKNOWN_FORM = "Not a valid part. Use `pN`, `pN/bM`, `bM`, `hNUMBER`, `SHEET/CELL` or `SHEET/CELL:CELL`.";
 const MAX_NUMBER = 4294967295;
 const MAX_COLUMN = 16384;
 const MAX_ROW = 1048576;
@@ -336,6 +336,7 @@ function range(part) {
   const refused = sheet.match(/[\\?*[\]:]/);
   if (refused) throw new Error(`A sheet name holds no \`${refused[0]}\`.`);
   const ends = part.slice(slash + 1).split(":");
+  if (ends.length === 1) ends.push(ends[0]);
   if (ends.length !== 2) throw new Error("A cell has a column and a row, for example `B4`.");
   const [from, to] = ends.map(cell);
   if (from.column > to.column || from.row > to.row) throw new Error("The first cell is the top-left cell.");

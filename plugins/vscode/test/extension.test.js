@@ -424,6 +424,14 @@ test("parseAddress follows each test vector of ADR 0002", () => {
   }
 });
 
+test("parseAddress reads SHEET/CELL as the range of one cell", () => {
+  assert.equal(extension.parseAddress("book.xlsx#Data/B2").part.text, "Data/B2:B2");
+  assert.equal(extension.parseAddress("book.xlsx#p1/B2").part.text, "p1/B2:B2");
+  assert.equal(extension.parseAddress("report.pdf#p1/b2").part.kind, "pageBlock");
+  assert.throws(() => extension.parseAddress("book.xlsx#Data/"), /A cell has a column and a row/);
+  assert.throws(() => extension.parseAddress("notes.md#X9"), /`SHEET\/CELL` or `SHEET\/CELL:CELL`/);
+});
+
 test("parseAddress takes a SHA-256 after the address", () => {
   const sha = "6C8CA125EBCF84778F03A39E971A53DF3F886ADF2A6C1759F64107F8347D51A7";
   const address = extension.parseAddress(`book.xlsx#Sales Q1 2026/A1:Z99 ${sha}`);
