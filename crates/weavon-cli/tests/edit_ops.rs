@@ -613,6 +613,20 @@ fn each_format_edits_through_its_engine() {
         work.plain("fill.docx")
             .contains("Dear Ada, the total is due.")
     );
+    for (data, field) in [
+        (&br#"{"name": "Ada", "tags": ["a"]}"#[..], "tags[0]"),
+        (br#"{"order": {"lines": [{"n": 1}, 2]}}"#, "order.lines[1]"),
+    ] {
+        work.write("bad.json", data);
+        let args = [
+            "edit", "fill", "doc.docx", "--data", "bad.json", "-o", "bad.docx",
+        ];
+        let error = work.fails(&args);
+        assert!(
+            error.contains(&format!("{field} in the fill data is not a JSON object.")),
+            "{error}"
+        );
+    }
 
     work.ok(&[
         "edit",
