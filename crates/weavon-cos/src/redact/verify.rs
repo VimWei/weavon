@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use weavon_core::byte_source::{ByteSource, SliceSource};
+use weavon_core::byte_source::ByteSource;
 
 use crate::content::{self, Item};
 use crate::cursor::read_range;
@@ -17,9 +17,11 @@ use crate::page_edit::{content_refs, join_content};
 use crate::pages::Page;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{GlyphData, RedactTarget, cmap_text, glyph_data, image_text};
+use crate::redact::{
+    GlyphData, RedactTarget, cmap_text, glyph_data, image_text, inline_image, readable,
+};
 use crate::repair;
-use crate::stream::{self, Codec};
+use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
 
@@ -342,9 +344,7 @@ impl Check<'_> {
             self.unchecked.insert(r);
             return Ok(());
         }
-        if live && self.glyph_data.programs.contains(&r) {
-            return Ok(());
-        }
+        let program = live && self.glyph_data.programs.contains(&r);
         let is_map = live && self.glyph_data.maps.contains(&r);
         let Some((data, codec)) = readable(doc.decode_to_codec(stream))? else {
             self.unchecked.insert(r);
@@ -352,6 +352,7 @@ impl Check<'_> {
         };
         self.data(r, &data, &codec, is_map);
         if codec.is_empty()
+            && !program
             && !attached
             && !self.walked.contains(&stream.data_offset)
             && content::shows_text(&data, doc.limits())?
@@ -702,25 +703,8 @@ impl Check<'_> {
             let Item::Image { dict, data } = item else {
                 continue;
             };
-            let mut filters = Dict::new();
-            for (short, key) in [(&b"F"[..], "Filter"), (b"DP", "DecodeParms")] {
-                if let Some(value) = dict.get(short).or_else(|| dict.get(key.as_bytes())) {
-                    filters.insert(key, value.clone());
-                }
-            }
-            let direct = &mut |value: &Object| Ok(value.clone());
-            let Some((steps, codec)) =
-                skip_damage(stream::split_at_image_codec(&filters, 0, direct))?
-            else {
-                continue;
-            };
-            if codec.is_empty() || steps.is_empty() {
-                continue;
-            }
-            let source = SliceSource(data.as_slice());
-            let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
-            match readable(decoded)? {
-                Some(data) => self.data(r, &data, &codec, false),
+            match inline_image(dict, data, limits)? {
+                Some((data, codec)) => self.data(r, &data, &codec, false),
                 None => {
                     self.unchecked.insert(r);
                 }
@@ -746,19 +730,6 @@ impl Check<'_> {
                 }
             }
         }
-    }
-}
-
-fn readable<T>(result: Result<T>) -> Result<Option<T>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(
-            error @ (CosError::Cancelled
-            | CosError::Timeout
-            | CosError::Io(_)
-            | CosError::Limit(Limit::TotalDecodedLen)),
-        ) => Err(error),
-        Err(_) => Ok(None),
     }
 }
 

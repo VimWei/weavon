@@ -1,6 +1,7 @@
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Limit, ObjRef, RedactOptions, redact_pdf, verify_redaction,
+    CosDoc, CosError, CosLimits, LeakPlace, Limit, ObjRef, RedactOptions, redact_pdf,
+    verify_redaction,
 };
 
 use crate::common::{Pdf, no_repair, zlib};
@@ -223,4 +224,131 @@ fn a_form_that_inherits_another_font_through_a_second_form_is_redacted_there() {
     )
     .unwrap();
     assert!(!abc.clean, "the direct draw keeps its text: {abc:?}");
+}
+
+#[test]
+fn a_term_in_an_inline_image_behind_any_filter_fails_the_check_and_leaves_with_the_image() {
+    let a85 = b";0?SaF<GX9@rc.&~>";
+    let hex: String = zlib(b"CANARY_AHX_9")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let lzw = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
+    let cases: [(&str, Vec<u8>, &str); 4] = [
+        ("/Fl", zlib(b"CANARY_FL_7"), "CANARY_FL_7"),
+        ("/A85", a85.to_vec(), "Quiet secret"),
+        ("[/AHx /Fl]", format!("{hex}>").into_bytes(), "CANARY_AHX_9"),
+        ("/LZW", lzw.to_vec(), "-----A---B"),
+    ];
+    for (filter, data, term) in cases {
+        let mut content = b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET q 10 0 0 10 72 600 cm BI /W 1 \
+                            /H 1 /CS /G /BPC 8 /F "
+            .to_vec();
+        content.extend_from_slice(filter.as_bytes());
+        content.extend_from_slice(b" ID ");
+        content.extend_from_slice(&data);
+        content.extend_from_slice(b" EI Q");
+        let bytes = page_with_content(&content);
+        let found = verify_redaction(
+            &SliceSource(bytes.as_slice()),
+            &[text_target(term)],
+            no_repair(),
+        )
+        .unwrap();
+        assert!(!found.clean, "{filter}: {found:?}");
+        let (out, stats) = redacted(&bytes, &[text_target(term)], &RedactOptions::default());
+        assert_eq!(
+            (stats.images, stats.unchecked),
+            (1, 0),
+            "{filter}: {stats:?}"
+        );
+        let found = verify_redaction(
+            &SliceSource(out.as_slice()),
+            &[text_target(term)],
+            no_repair(),
+        )
+        .unwrap();
+        assert!(found.clean, "{filter}: {found:?}");
+        let hello = verify_redaction(
+            &SliceSource(out.as_slice()),
+            &[text_target("Hello")],
+            no_repair(),
+        )
+        .unwrap();
+        assert!(!hello.clean, "{filter}: the text stays");
+    }
+}
+
+fn page_with_content(content: &[u8]) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+        )
+        .stream(4, "", content)
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn a_term_in_a_live_font_program_fails_the_check_and_the_redaction_counts_it() {
+    let program = zlib(b"\x00\x01\x00\x00PADCANARY_FONTFILE_SECRET_9911END");
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /TrueType /BaseFont /Demo /FirstChar 72 /LastChar 111 \
+             /Widths [500] /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R>>",
+        )
+        .object(
+            6,
+            "<</Type /FontDescriptor /FontName /Demo /Flags 32 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 7 0 R>>",
+        )
+        .stream(7, "/Filter /FlateDecode", &program);
+    pdf.xref_table("/Root 1 0 R");
+    let term = [text_target("CANARY_FONTFILE_SECRET_9911")];
+    let found = verify_redaction(&SliceSource(pdf.bytes.as_slice()), &term, no_repair()).unwrap();
+    assert_eq!(
+        found
+            .leaks
+            .iter()
+            .map(|leak| leak.place)
+            .collect::<Vec<_>>(),
+        [LeakPlace::Stream(ObjRef::new(7, 0))],
+        "{found:?}"
+    );
+    let source = SliceSource(pdf.bytes.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let stats = redact_pdf(&doc, &term, &RedactOptions::default(), &mut Vec::new()).unwrap();
+    assert_eq!(stats.unchecked, 1, "{stats:?}");
+    let hello = verify_redaction(
+        &SliceSource(pdf.bytes.as_slice()),
+        &[text_target("Hello")],
+        no_repair(),
+    )
+    .unwrap();
+    let program = LeakPlace::Stream(ObjRef::new(7, 0));
+    assert!(
+        !hello.leaks.iter().any(|leak| leak.place == program),
+        "{hello:?}"
+    );
 }

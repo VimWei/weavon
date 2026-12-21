@@ -270,9 +270,10 @@ impl<'s> CosDoc<'s> {
     /// # Errors
     ///
     /// [`CosError::UnsupportedFilter`] for a filter other than
-    /// `FlateDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
+    /// `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode` and
     /// `RunLengthDecode`, [`CosError::Limit`] when the decoded data passes
-    /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for
+    /// [`CosLimits::max_decoded_len`] or
+    /// [`CosLimits::max_total_decoded_len`], and [`CosError::Malformed`] for
     /// data that the filter cannot decode.
     pub fn decode_stream(&self, stream: &StreamRef) -> Result<Vec<u8>> {
         self.decode_in(stream, &mut Vec::new())

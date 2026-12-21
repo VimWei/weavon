@@ -733,7 +733,7 @@ fn removed_glyphs_leave_one_total_advance_and_no_width_of_each_glyph() {
 }
 
 #[test]
-fn a_font_program_that_holds_the_term_by_chance_stays_and_another_stream_empties() {
+fn a_font_program_that_holds_the_term_stays_unchanged_and_fails_the_check() {
     let term = "\u{65E5}\u{672C}\u{8A9E}";
     let wide: Vec<u8> = term.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let mut glyphs = b"\x00\x01\x00\x00 glyph data ".to_vec();
@@ -771,7 +771,7 @@ fn a_font_program_that_holds_the_term_by_chance_stays_and_another_stream_empties
     let base = pdf.bytes;
 
     let (out, stats) = redacted(&base, &[text_target(term)], &RedactOptions::default());
-    assert_eq!(stats.streams, 1, "{stats:?}");
+    assert_eq!((stats.streams, stats.unchecked), (1, 1), "{stats:?}");
     let source = SliceSource(out.as_slice());
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let follow = |dict: &weavon_cos::Dict, key: &[u8]| doc.resolve(dict.get(key).unwrap()).unwrap();
@@ -791,7 +791,17 @@ fn a_font_program_that_holds_the_term_by_chance_stays_and_another_stream_empties
     );
     let catalog = doc.get_object(doc.root().unwrap()).unwrap();
     assert!(decoded(catalog.dict().unwrap(), b"Notes").is_empty());
-    assert!(report(&out, &[term]).clean, "{:?}", report(&out, &[term]));
+    let found = report(&out, &[term]);
+    assert!(!found.clean, "{found:?}");
+    let leaks: Vec<LeakPlace> = places(&found)
+        .into_iter()
+        .filter(|place| !matches!(place, LeakPlace::Bytes { .. }))
+        .collect();
+    let r = descriptor
+        .get(b"FontFile2")
+        .and_then(Object::as_reference)
+        .unwrap();
+    assert_eq!(leaks, [LeakPlace::Stream(r)], "{found:?}");
 }
 
 fn page_content(doc: &CosDoc<'_>) -> Vec<u8> {

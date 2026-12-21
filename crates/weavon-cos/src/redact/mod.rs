@@ -13,6 +13,8 @@ use std::ops::Range;
 
 pub use verify::{LeakPlace, RedactionLeak, RedactionReport, verify_redaction};
 
+use weavon_core::byte_source::SliceSource;
+
 use crate::content;
 use crate::doc::CosDoc;
 use crate::edit::Rect;
@@ -22,12 +24,13 @@ use crate::font::{Font, StandardFont};
 use crate::forms::FieldTree;
 use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
+use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
 use crate::page_edit::{PageEdit, content_refs, join_content};
 use crate::pages::{Page, PageTree};
-use crate::stream::Codec;
+use crate::stream::{self, Codec};
 use crate::text::{self, text_string};
 use pattern::Pattern;
 use rewrite::{Redactor, encoded};
@@ -99,9 +102,10 @@ pub struct RedactStats {
     /// The streams other than content that lost text, or that became
     /// empty because they held the text.
     pub streams: u64,
-    /// The streams that the redaction cannot decode or parse, and the images whose
-    /// data holds the text in a place that the redaction cannot change. A
-    /// match in them stays, and [`verify_redaction`] reports them.
+    /// The streams and the inline images that the redaction cannot decode
+    /// or parse, and the font programs and the images whose data holds the
+    /// text in a place that the redaction cannot change. A match in them
+    /// stays, and [`verify_redaction`] reports them.
     pub unchecked: u64,
 }
 
@@ -112,10 +116,10 @@ const GLYPH_DATA_KEYS: [&[u8]; 4] = [b"FontFile", b"FontFile2", b"FontFile3", b"
 
 #[derive(Default)]
 pub(crate) struct GlyphData {
-    /// The streams that hold glyph data and not text. A term can occur in
-    /// their bytes only by chance, for example in the ordered code points of
-    /// a subset font, and a font with no program breaks all the text that
-    /// uses it.
+    /// The streams that hold glyph data and not text. A redaction cannot
+    /// change them, because a font with no program breaks all the text
+    /// that uses it, so a term in their decoded bytes stays and counts as
+    /// unchecked.
     pub(crate) programs: BTreeSet<ObjRef>,
     /// The CMap streams (ISO 32000-1, 9.7.5.3 and 9.10.3).
     pub(crate) maps: BTreeSet<ObjRef>,
@@ -146,6 +150,43 @@ pub(crate) fn glyph_data(
     Ok(found)
 }
 
+/// The data of an inline image before its image codec, with the codec,
+/// or `None` when its filters cannot decode it.
+pub(crate) fn inline_image(
+    dict: &Dict,
+    data: &[u8],
+    limits: &CosLimits,
+) -> Result<Option<(Vec<u8>, Codec)>> {
+    let mut filters = Dict::new();
+    for (short, key) in [(&b"F"[..], "Filter"), (b"DP", "DecodeParms")] {
+        if let Some(value) = dict.get(short).or_else(|| dict.get(key.as_bytes())) {
+            filters.insert(key, value.clone());
+        }
+    }
+    let direct = &mut |value: &Object| Ok(value.clone());
+    let Some((steps, codec)) = readable(stream::split_at_image_codec(&filters, 0, direct))? else {
+        return Ok(None);
+    };
+    let source = SliceSource(data);
+    let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
+    Ok(readable(decoded)?.map(|data| (data, codec)))
+}
+
+/// Gives `None` for an error of the data, and the error for a stop of the
+/// read or the document budget.
+pub(crate) fn readable<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(
+            error @ (CosError::Cancelled
+            | CosError::Timeout
+            | CosError::Io(_)
+            | CosError::Limit(Limit::TotalDecodedLen)),
+        ) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>> {
     let (name, _) = codec.first()?;
     match name.as_bytes() {
@@ -159,7 +200,8 @@ pub(crate) fn image_text(codec: &Codec, data: &[u8]) -> Option<Vec<Range<usize>>
 ///
 /// A text target removes the glyphs of each match from the content of each
 /// page, of each form XObject, tiling pattern and soft mask, and of each
-/// annotation appearance. The next glyphs keep their places. Content that
+/// annotation appearance. The next glyphs keep their places. An inline image
+/// whose decoded data holds the text leaves the content. Content that
 /// holds the text in other bytes, such as in a comment, gets new bytes from
 /// its operations. A text target also removes the text from each string, such
 /// as the document information, an outline title or an annotation `/Contents`,
@@ -300,6 +342,7 @@ pub fn redact_pdf(
         paths: found.paths,
         shadings: found.shadings,
         strings: found.strings + run.stats.strings,
+        unchecked: found.unchecked + run.stats.unchecked,
         ..run.stats
     })
 }
@@ -511,8 +554,9 @@ impl Run<'_> {
                         stream.dict = clean;
                         changed = true;
                     }
-                    if !self.redactor.redacted.contains(&r)
-                        && !glyph_data.programs.contains(&r)
+                    if glyph_data.programs.contains(&r) {
+                        self.check_program(overlay, &stream)?;
+                    } else if !self.redactor.redacted.contains(&r)
                         && let Some(clean) =
                             self.scrub_stream(overlay, &stream, glyph_data.maps.contains(&r))?
                     {
@@ -617,6 +661,15 @@ impl Run<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Counts a glyph program that holds a text as unchecked, because a new
+    /// program would change the glyphs of each text that uses the font.
+    fn check_program(&mut self, overlay: &Overlay<'_, '_>, stream: &Stream) -> Result<()> {
+        let held = skip_damage(overlay.decode(stream))?
+            .is_none_or(|data| self.redactor.holds_pattern(&data));
+        self.stats.unchecked += u64::from(held);
+        Ok(())
     }
 
     fn scrub_stream(

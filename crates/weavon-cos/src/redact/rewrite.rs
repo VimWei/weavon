@@ -8,11 +8,11 @@ use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::Limit;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
-use crate::redact::RedactStats;
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
+use crate::redact::{RedactStats, image_text, inline_image};
 use crate::serialize::write_dict;
 use crate::text;
 
@@ -155,6 +155,30 @@ impl<'p> Redactor<'p> {
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
+        if !self.patterns.is_empty() {
+            for (index, item) in items.iter().enumerate() {
+                let Item::Image { dict, data } = item else {
+                    continue;
+                };
+                let Some((data, codec)) = inline_image(dict, data, overlay.limits())? else {
+                    self.stats.unchecked += 1;
+                    continue;
+                };
+                let holds = match image_text(&codec, &data) {
+                    Some(parts) => parts
+                        .iter()
+                        .any(|part| self.holds_pattern(&data[part.clone()])),
+                    None => self.holds_pattern(&data),
+                };
+                if holds {
+                    self.stats.images += 1;
+                    drop.insert(index);
+                    if let Some(Mark::Image(bounds)) = found.marks.get(&index) {
+                        boxes.push(*bounds);
+                    }
+                }
+            }
+        }
         for (&index, mark) in &found.marks {
             match mark {
                 Mark::Path {
