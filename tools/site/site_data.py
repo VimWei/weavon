@@ -884,11 +884,13 @@ V02_VS_V03_ROWS = [
         # facts:history-end
         f"Pandoc {PANDOC_VERSION} ({CONFORMANCE['passing']:,} of {CONFORMANCE['total']:,} stored conformance units, {_CONF_PCT}, {CONFORMANCE['deliberate']} intentional differences, {CONFORMANCE['regressions']} regressions) via `--compat=pandoc` and the `pandoc` link of `weavon setup pandoc`",
     ),
-    ("Embedded PDF engine", "Croscore fonts, presets, SVG vectors, basic layout", "Word to PDF with open substitutes for the Office fonts (`weavon setup --fonts office`), CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, colored code highlighting, SVG `<text>` and `<tspan>` hardening, `.ttc` font collections, CID CFF CJK fonts, prepend and append, watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks"),
-    ("PDF reading and redaction", "Tagged PDF and basic tables, basic redaction", "Layout-aware academic multi-column PDF reader with PDF/UA `/WritingMode` RTL and LTR fidelity and `weavon redact --verify`"),
+    ("Embedded PDF engine", "Croscore fonts, presets, SVG vectors, basic layout", "Word to PDF with open substitutes for the Office fonts (`weavon setup --fonts office`), CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, colored code highlighting, SVG `<text>` and `<tspan>` support, `.ttc` font collections, CID CFF CJK fonts, prepend and append, watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks"),
+    ("PDF reading and redaction", "Tagged PDF and basic tables, basic redaction", "Layout-aware academic multi-column PDF reader with PDF/UA `/WritingMode` for RTL and LTR text, encrypted PDF input, and `weavon redact --verify`"),
+    ("Office and PDF editing", "Lossless DOCX and PPTX round-trip", "`weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts in DOCX, XLSX, and PPTX files. `weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, optimizes, and redacts PDF files"),
+    ("Checks and search", "`weavon lint`, `weavon diff`, and `weavon extract`", "`weavon check --checks injection` finds hidden instructions to AI models in documents, PDF files, and mail. `weavon check --evidence` saves the input and findings in a signed ZIP file. `weavon preflight` finds page layout problems. `weavon index`, `weavon grep`, and `weavon read` search a folder of documents and read one part in a token limit"),
     ("Document workflows", "Batch build, watch, diff, chunk, MCP, LSP, HTML books", "Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields, CriticMarkup round-trips, Notion, Confluence, and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, `weavon audit` loss reports with one `W_PDF_MATH_FALLBACK` event for each formula that the PDF engine cannot typeset, book `syntax-definitions` and `.columns` CSS, cross-chapter `weavon lint`, grid-table code formatting in `weavon fmt`, bidirectional preview scroll sync, and terminal progress for long conversions, `weavon build`, and `weavon watch`"),
     ("Filters and source spans", "Lua 5.4, JSON 1.23, sandboxed WebAssembly filters", "Bidirectional 1.22 JSON filter support (`--filter-api=1.22`) and exact source spans for lint and LSP"),
-    ("CLI, multilingual, and fixes", "Flat help output, baseline script handling", "`--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo hints, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ hardening, `\\tag*` math, 41-language LaTeX `babel`, chained abbreviations, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, lossless WebP, PPTX SVG cache, PDF gradient fixes, and macOS APFS `ENOATTR` resilience"),
+    ("CLI, multilingual, and fixes", "Flat help output, baseline script handling", "`--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo hints, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ fixes, `\\tag*` math, 41-language LaTeX `babel`, chained abbreviations, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, lossless WebP, PPTX SVG cache, PDF gradient fixes, and a fix for macOS APFS `ENOATTR` errors"),
     (
         "Bindings, releases, and Rust",
         # facts:history-start
@@ -905,24 +907,29 @@ V03_HIGHLIGHTS = [
         "weavon setup pandoc",
     ),
     (
-        "Convert Word files to PDF",
-        "Weavon uses open fonts in place of the Office fonts, for example Carlito in place of Calibri. `weavon setup --fonts office` installs them.",
-        "weavon report.docx -o report.pdf",
+        "Edit Word, Excel, and PowerPoint files",
+        "`weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts. The other parts of the file keep their bytes.",
+        "weavon edit replace-text contract.docx --find Acme --replace Globex --track-changes --author Legal",
     ),
     (
-        "Set memory and input limits",
-        "`--max-memory` stops a native conversion above the limit and writes no output file. `weavon mcp --max-input` sets the largest input document of the MCP server.",
-        "weavon in.docx -o out.md --max-memory 512",
+        "Edit and redact PDF files",
+        "`weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, and optimizes PDF files. `weavon pdf redact` checks that no term remains before it writes the file.",
+        "weavon pdf redact filing.pdf --term 123-45-6789 -o redacted.pdf",
     ),
     (
-        "Create and check PDF files",
-        "Set page breaks with CSS. `weavon audit` reports each formula that the PDF engine cannot typeset, with its TeX and its place in the document.",
-        "weavon audit in.md -t pdf",
+        "Find hidden instructions to AI models",
+        "`weavon check --checks injection` reads hidden text, comments, metadata, and attachments of documents, PDF files, and mail. `--evidence` saves the input and the findings in a signed ZIP file.",
+        "weavon check --checks injection --evidence evidence.zip contract.docx",
     ),
     (
-        "Progress in the terminal",
-        "Long conversions, `weavon build`, and `weavon watch` show their progress in a terminal. Pipes, files, and `--quiet` get no progress display.",
-        "weavon build",
+        "Search a folder of documents",
+        "`weavon index` keeps a search index of a folder. `weavon grep` prints the address of the best block of each document, and `weavon read` prints that block in a token limit.",
+        "weavon grep termination docs",
+    ),
+    (
+        "Find page layout problems",
+        "`weavon preflight` finds layout problems in the PDF of a document. `--overlay DIR` marks them on PNG pages and saves their coordinates in JSON.",
+        "weavon preflight report.docx",
     ),
     (
         f"Weavon {HEADLINE_BENCH['versions']['weavon']} is {HEADLINE_SUMMARY['speedGeomeanText']} faster than Pandoc {HEADLINE_BENCH['versions']['pandoc']}",

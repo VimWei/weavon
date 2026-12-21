@@ -9,6 +9,7 @@ use crate::incremental::IncrementalWriter;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::page_range::PageRange;
 use crate::pages::Page;
+use crate::sort::insert_all;
 use crate::text::text_string;
 use crate::xref::XrefEntry;
 
@@ -259,11 +260,7 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
     let mut writer = IncrementalWriter::new(doc)?;
     writer.set_object(root, Object::Dict(node));
     if let Some(tree) = catalog.get(b"StructTreeRoot") {
-        let ranks = order
-            .iter()
-            .enumerate()
-            .map(|(rank, &i)| (all[i].r, rank))
-            .collect();
+        let ranks = insert_all(order.iter().enumerate().map(|(rank, &i)| (all[i].r, rank)));
         reading_order::reorder(doc, &mut writer, tree, &ranks)?;
     }
     for page in all

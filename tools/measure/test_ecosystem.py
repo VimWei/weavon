@@ -54,7 +54,7 @@ VSCODE = ROOT / "plugins" / "vscode"
 NVIM = ROOT / "plugins" / "weavon.nvim"
 VIM = ROOT / "plugins" / "vim-weavon"
 GUIDE = ROOT / "docs" / "INTEGRATIONS.md"
-TAG = "v0.3.1"
+TAG = "v0.3.2"
 NEXT_RELEASE = "8.2.0"
 LINUX_TARGET = "x86_64-unknown-linux-gnu"
 EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
@@ -178,7 +178,7 @@ class ActionStructureTest(unittest.TestCase):
 FAKE_WEAVON = b"""#!/bin/sh
 case "$(basename "$0")" in
   pandoc) echo 'pandoc 3.14' ;;
-  *) echo 'weavon 0.3.1' ;;
+  *) echo 'weavon 0.3.2' ;;
 esac
 """
 
@@ -268,12 +268,12 @@ class ActionRunTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         bin_dir = self.runner_temp / "weavon-bin"
         self.assertEqual(outputs["resolve"]["tag"], TAG)
-        self.assertEqual(outputs["check"], {"version": "0.3.1", "path": str(bin_dir / "weavon")})
+        self.assertEqual(outputs["check"], {"version": "0.3.2", "path": str(bin_dir / "weavon")})
         self.assertEqual(paths, [str(bin_dir)])
         self.assertFalse((bin_dir / "pandoc").exists())
 
     def test_install_as_pandoc_and_a_version_without_v(self):
-        outputs, paths, result = self.run_action("0.3.1", "true")
+        outputs, paths, result = self.run_action("0.3.2", "true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs["resolve"]["tag"], TAG)
         pandoc = self.runner_temp / "weavon-bin" / "pandoc"
@@ -678,7 +678,8 @@ class PackagingTest(unittest.TestCase):
     def test_a_new_pkgrel_starts_at_1_and_the_same_release_keeps_it(self):
         pkgbuild = self.packaging / "aur" / "PKGBUILD"
         pkgbuild.write_text(pkgbuild.read_text().replace("pkgrel=1", "pkgrel=3"))
-        self.update.update(TAG, self.sums(TAG), self.packaging, date="2026-12-12")
+        published = f"v{self.pkgbuild('$pkgver')[0]}"
+        self.update.update(published, self.sums(published), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgrel"), ["3"])
         self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])

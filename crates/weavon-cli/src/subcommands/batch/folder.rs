@@ -312,9 +312,6 @@ fn batch_input_roots(inputs: &[String]) -> Vec<PathBuf> {
 }
 
 fn batch_allowed_asset_roots(settings: &Settings, inputs: &[String]) -> Vec<PathBuf> {
-    if settings.sandbox {
-        return Vec::new();
-    }
     let mut roots = batch_input_roots(inputs);
     for dir in settings.named_resource_folders() {
         if !dir.is_empty()
@@ -384,13 +381,15 @@ fn convert_one(
         .into_iter()
         .chain(allowed_asset_roots.iter().map(PathBuf::as_path))
         .collect();
+    file_settings.native.read_roots =
+        Some(read_roots.iter().map(|root| root.to_path_buf()).collect());
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
         if let Some(key) = css_key {
             let folders = &ctx.state.resource_path;
             check_metadata_css(&mut doc.meta, key, folders, &read_roots)?;
         }
         if !settings.sandbox && !formats::is_lua_script(to) {
-            let policy = writer_read_policy(settings, &read_roots, ctx);
+            let policy = crate::convert::build_read_policy(settings, &read_roots, ctx);
             let host = CachedHost::new(ScopedNativeHost::new(), Arc::clone(cache));
             ctx.replace_host(Box::new(host.with_read_policy(policy)));
         }

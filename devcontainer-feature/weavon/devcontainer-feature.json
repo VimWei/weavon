@@ -1,12 +1,12 @@
 {
   "id": "weavon",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "name": "Weavon",
   "description": "Install the Weavon document converter and MCP server on Linux.",
   "options": {
     "version": {
       "type": "string",
-      "default": "0.3.1",
+      "default": "0.3.2",
       "description": "The Weavon release number, with or without a leading v."
     }
   }

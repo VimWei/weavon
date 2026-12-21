@@ -14,6 +14,7 @@ mod output;
 mod pdf_output;
 mod pipeline;
 mod plugin;
+mod read_policy;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
@@ -34,6 +35,7 @@ pub(crate) use metadata::{citation_keys, yaml_references};
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};
 pub(crate) use output::replace_atomically;
 pub(crate) use pipeline::apply_filters;
+pub(crate) use read_policy::{build_read_policy, local_candidates};
 pub(crate) use resources::read_syntax_definition_paths;
 pub use resources::{
     SandboxHost, check_highlight_style, data_file, data_path, print_highlight_style,

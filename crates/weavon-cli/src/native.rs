@@ -138,6 +138,10 @@ pub struct NativeSettings {
     pub trusted: Option<std::sync::Arc<trust::TrustedScripts>>,
     /// `--include-root=DIR` names the folder that `x_include` files must be in.
     pub include_root: Option<String>,
+    /// The folders in which the citation step of a `weavon build` reads.
+    /// The data folders and the files that an option names stay readable.
+    /// `None` sets no limit.
+    pub read_roots: Option<Vec<std::path::PathBuf>>,
     /// `--allow-include-outside` lets `x_include` read each file.
     pub allow_include_outside: bool,
     /// `--preserve-yaml-types` keeps the text of each plain YAML scalar in

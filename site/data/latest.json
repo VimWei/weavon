@@ -1,11 +1,11 @@
 {
   "$schema": "./dashboard.schema.json",
   "schema": 1,
-  "weavonVersion": "0.3.1",
+  "weavonVersion": "0.3.2",
   "pandocVersion": "3.14",
   "siteCommit": "0ce1977",
-  "measuredRelease": "v0.3.1",
-  "measuredDate": "2026-12-12",
+  "measuredRelease": "v0.3.2",
+  "measuredDate": "2026-12-21",
   "generatedDate": "2026-12-13",
   "sources": [
     "spec/capabilities.json",
@@ -72,7 +72,7 @@
       ]
     },
     "server": {
-      "recordedFor": "v0.3.1",
+      "recordedFor": "v0.3.2",
       "oracle": "Pandoc 3.14",
       "parityGroups": 97,
       "parityGroupsPass": 93,
@@ -123,7 +123,7 @@
           ]
         }
       ],
-      "measured_by": "tools/server/server.py --timeout 30 at b9af89cf, Apple M5 Max (arm64), 2026-12-17"
+      "measured_by": "tools/server/server.py --timeout 30 at 280681ef with version 0.3.2, Apple M5 Max (arm64), 2026-12-21"
     },
     "lua": {
       "equal": 468,

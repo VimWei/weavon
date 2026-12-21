@@ -20,6 +20,8 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::{CompatMode, Context, PureHost, ReaderOptions, default_extensions, formats};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
+#[path = "wave5_books/citations.rs"]
+mod citations;
 #[path = "wave5_books/html_assets.rs"]
 mod html_assets;
 #[path = "wave5_books/mobile_sidebar.rs"]
@@ -80,6 +82,10 @@ fn trust_state(dir: &Path) -> PathBuf {
 }
 
 fn run_in(dir: &Path, args: &[&str]) -> Run {
+    run_in_env(dir, args, &[])
+}
+
+fn run_in_env(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Run {
     let output = Command::new(WEAVON)
         .args(args)
         .current_dir(dir)
@@ -88,6 +94,7 @@ fn run_in(dir: &Path, args: &[&str]) -> Run {
         .env("HOME", dir.join(".home"))
         .env("XDG_STATE_HOME", trust_state(dir))
         .env("LOCALAPPDATA", trust_state(dir))
+        .envs(env.iter().copied())
         .output()
         .expect("run weavon binary");
     Run {

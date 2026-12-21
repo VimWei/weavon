@@ -111,7 +111,8 @@ fn is_vault(folder: &Path) -> bool {
 }
 
 fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
-    let kept: BTreeSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    let mut kept = BTreeSet::new();
+    kept.extend(files.iter().map(|file| file.path.as_str()));
     for owned in OWNED_FOLDERS {
         let Ok(entries) = std::fs::read_dir(folder.join(owned)) else {
             continue;

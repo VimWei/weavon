@@ -1,4 +1,0 @@
-### Added
-
-- `weavon check --checks injection` and its alias `weavon scan` read the document with the scan of `weavon::shield`. The scan finds text that invisible Unicode characters hide in a text document such as plain text, Markdown, HTML, or LaTeX. It finds tag characters (U+E0000 to U+E007F), bidirectional overrides and isolates, zero-width characters, and variation selectors that carry data. Each finding has the code `W_SHIELD_HIDDEN_CHANNEL`, the line and the column of the hidden characters, a message that names the rule and the hidden text, and a fix as its help. For example, the rule `SHIELD-UNI-TAG` gives the decoded text of tag characters. A finding with high severity is an error, and a finding with medium severity is a warning.
-- The command reports `W_SHIELD_INCOMPLETE` if it cannot read part of a document or identify a binary format. With the default `--fail-on error`, the command then exits with 1.

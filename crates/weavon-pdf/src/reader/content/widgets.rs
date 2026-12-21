@@ -112,7 +112,7 @@ impl Interpreter<'_, '_> {
             stack.extend(kids.map(|kid| (kid.clone(), depth + 1)));
         }
         let mut nodes: Vec<u32> = nodes.into_iter().collect();
-        nodes.sort_unstable();
+        nodes.sort();
         let nodes: Rc<[u32]> = nodes.into();
         self.cache.form_nodes = Some(Rc::clone(&nodes));
         Ok(nodes)

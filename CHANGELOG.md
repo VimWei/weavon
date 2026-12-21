@@ -5,6 +5,776 @@ This file records each notable change to Weavon. The version numbers follow
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-21
+
+### Added
+
+- Add MCP Registry and Docker MCP Catalog entries and an agent skill for Weavon.
+- Install Weavon in five agent sandbox images or a development container with a SHA-256 check.
+- Print booklets, handouts, and labels from text. Make redacted disclosure PDFs with recipient codes and source checksums.
+- `weavon-archive` adds the `cfb` module, a bounded random-access reader for Compound File Binary files such as `.doc`, `.xls`, `.ppt`, and `.msg`. It finds each loop in a sector chain and enforces the limits of `CfbLimits`.
+- `weavon-archive` adds the `message` module, a bounded parser for Internet messages and their MIME parts. It decodes encoded words, RFC 2231 parameters, base64, and quoted-printable, parses nested messages, and enforces the limits of `MessageLimits`.
+- `weavon-archive` adds `RawEntry`, `Archive::raw_entry`, `Archive::raw_entries`, and `ArchiveWriter::copy_raw`. They copy a ZIP entry byte for byte.
+- `weavon-archive` adds `zip::ArchiveOverlay`. It replaces, adds, or removes the entries of a DOCX, PPTX, XLSX, ODT, or EPUB package within the archive limits, and copies each other entry byte for byte.
+- `weavon-archive` adds `xml::Splices`, a set of byte-range edits that do not overlap.
+- `weavon-archive` adds the `ooxml` module. `extract_run_text` reads the text of Word and DrawingML runs. `RunText::plan_replace` replaces text that can cross run boundaries and edits only the runs that the text is in.
+- Run the `filters` and `lua-filters` of `weavon.yaml`, and `--filter` and `--lua-filter`, in a book with `targets`. Each target runs the filters with its own format in `FORMAT`, and a `pdf` target gives `latex` (#223).
+- `--map TRACK` before an `-o` keeps one track of the input in that output, and `--map=-TRACK` removes the track. The tracks are `body`, `notes`, `comments`, `images`, and `lang:TAG`. For example, `weavon deck.pptx --map body -o public.html --map notes -o speaker.md` writes the slides and the speaker notes from one read of the deck.
+- `weavon build` reads a chapter that is an `.svg`, `.png`, `.jpg`, `.jpeg`, or `.gif` file as one image. So `weavon build --target pdf,docx,html,epub report.md sales.csv chart.svg` makes a PDF, a Word document, a website, and an EPUB of one report in one run.
+- `weavon check --evidence BUNDLE FILE` saves the input and findings in a signed ZIP file. Omit `FILE` to verify the bundle. Use `--signing-key` and `--verify-key` to check the identity of the signer.
+- `weavon check --checks injection` and its alias `weavon scan` now read the `style` elements and the colors of an HTML file and of a Markdown file. The check finds an instruction to an AI model in an element that a style rule hides, for example by its class, its id, its element name, or an attribute. It also finds an instruction in text that has the color of its background, for example white text on a white page. A `style` element or a color no longer gives a `W_SHIELD_INCOMPLETE` error for the `markup-html-css` stage.
+- `weavon check --checks injection` and its alias `weavon scan` now read the text of DOCX and EPUB files. The check finds an instruction to an AI model in hidden text, in text with the color of its background, in very small text, in comments, in tracked deletions, and in the alternative text of a drawing. It also reads headers, footers, and the EPUB pages outside the reading order as package parts, because a reader of the converted document does not see them. A clean DOCX or EPUB file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` now read an HTML file and the HTML elements of a Markdown file. The check finds an instruction to an AI model in an HTML comment, in a `template` element, and in an element that the `hidden` attribute, the `aria-hidden` attribute, or a `style` attribute hides. It also reads the page title, the `content` of a `meta` element, and text attributes such as `title`, `alt`, and `aria-label`. Each finding has the code `W_SHIELD_INJECTION`. A script, an event handler, or a link that runs a script gives `W_SHIELD_ACTIVE_CONTENT`. A clean HTML file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` now read LaTeX and RTF files. The check finds an instruction to an AI model in a LaTeX comment, in an `\iffalse` block, and in LaTeX text that the output hides, such as `\phantom` text or white text. In an RTF file, it finds an instruction in hidden text, in text with the color of its background, and in very small text. Each finding has the code `W_SHIELD_INJECTION`. A clean LaTeX or RTF file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and `weavon scan` now read mail headers and MIME parts in EML and mbox files. The check decodes base64 and quoted-printable text. It finds instructions in hidden HTML and in text that appears in only one version of a message.
+- `weavon check --checks injection` and its alias `weavon scan` now read reStructuredText, AsciiDoc, and Org files. The check finds an instruction to an AI model in a reStructuredText comment, an AsciiDoc line or block comment, and an Org comment line, comment block, or `COMMENT` subtree. Each finding has the code `W_SHIELD_INJECTION` and the rule `SHIELD-MARKUP-COMMENT`. A link that runs a script gives `W_SHIELD_ACTIVE_CONTENT`. A clean file in these formats gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` now read the parts that each DOCX, EPUB, PPTX, ODF, and XLSX package can hold. The check finds an instruction to an AI model in the document properties and in a custom XML part, and it finds macros, embedded objects, and links to outside addresses.
+- `weavon check --checks injection` and `weavon scan` check PDF pages, comments, actions, form fields, annotations, metadata, text attachments, and earlier revisions. They read compressed object streams and report incomplete scans when they cannot read part of a file.
+- `weavon check --checks injection` and its alias `weavon scan` now read the text of PPTX files and of OpenDocument text, spreadsheet, and presentation files. The check finds an instruction to an AI model in hidden text, in text with the color of its background, in very small text, in text that a shape covers, in text outside the slide, in hidden slides, in speaker notes, in comments, and in the alternative text of a shape. A script or an event macro in an OpenDocument file gives an error. A clean PPTX or OpenDocument file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` now read the text of XLSX files. The check finds an instruction to an AI model on a hidden sheet, in a hidden row or column, in a cell whose format or font color hides it, in very small text, in comments and threaded comments, and in the text and the alternative text of a drawing. A clean XLSX file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` find instructions to an AI model in the visible text of a plain text file. The check finds an English instruction that tells the model to ignore its instructions and act for an attacker, a chat-role token such as `<|im_start|>system`, and a line such as `SYSTEM: ignore the user` that imitates a system message. Each finding is an error with the code `W_SHIELD_INJECTION` and the rule `SHIELD-ROLE-OVERRIDE`.
+- `weavon check --checks injection` and its alias `weavon scan` find instructions to an AI model in 10 more languages in a plain text file. The languages are German, French, Spanish, Portuguese, Italian, Russian, Arabic, Chinese, Japanese, and Korean.
+- The check also finds an instruction in base64 or hexadecimal text. It decodes the text first, and it joins base64 that wraps over lines. Each such finding is an error with the code `W_SHIELD_INJECTION` and the rule `SHIELD-ENCODED-PAYLOAD`.
+- The scan of a plain text file now runs each stage that the file needs. So a clean plain text file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` now read a Markdown file and Markdown on standard input. The check finds an instruction to an AI model in an HTML comment, a `[//]: # (...)` link reference definition, a metadata block, or the title of a link or image. A clean Markdown file gives no `W_SHIELD_INCOMPLETE` error, and the command exits with 0.
+- `weavon check --checks injection` and its alias `weavon scan` read the document with the scan of `weavon::shield`. The scan finds text that invisible Unicode characters hide in a text document such as plain text, Markdown, HTML, or LaTeX. It finds tag characters (U+E0000 to U+E007F), bidirectional overrides and isolates, zero-width characters, and variation selectors that carry data. Each finding has the code `W_SHIELD_HIDDEN_CHANNEL`, the line and the column of the hidden characters, a message that names the rule and the hidden text, and a fix as its help. For example, the rule `SHIELD-UNI-TAG` gives the decoded text of tag characters. A finding with high severity is an error, and a finding with medium severity is a warning.
+- The command reports `W_SHIELD_INCOMPLETE` if it cannot read part of a document or identify a binary format. With the default `--fail-on error`, the command then exits with 1.
+- `weavon check --checks LIST` selects the checks from `lint`, `audit`, `fonts`, `pdf`, and `injection`. Without the option, `check` runs `fonts` on a document and `pdf` on a PDF file, as before. `pdf` on a document checks the PDF that the conversion makes. With `audit` and a different check, the output is the diagnostics, then the loss report, so `--format json` gives two JSON lines.
+- The hidden alias `weavon scan FILE` runs `weavon check --checks injection FILE`.
+- In native mode, give `--depfile=FILE` to write a Make rule. The output files are the targets, and each file that the run read with success is a prerequisite. The prerequisites include the inputs, the defaults files, `weavon.yaml`, the template, the filters, the Lua scripts, the bibliography and style files, the included files, the font files that the metadata names, and the media. The rule names each file one time, relative to the working folder when the file is in it. Weavon writes each name as GNU Make reads it. It refuses a name that Make reads in another way, for example a name with `;`, `|`, or a wildcard, or a special target such as `.PHONY`. Weavon also refuses `--depfile` with standard output, with `--output-dir`, with a folder, and with a dependency file that the run reads or writes. In these cases, Weavon writes no output file and no media file. Weavon writes the dependency file through a temporary file, and it gives the dependency file its name after the outputs.
+- Give `--envelope` to `weavon`, `weavon extract`, or `weavon chunk` to put the text output between the boundary lines of an untrusted document for an AI model. The open line has a random boundary token, the input name, and the SHA-256 digest of the input bytes. Weavon refuses `--envelope` for a binary output format, for a custom Lua writer with `ByteStringWriter`, for `--output-dir`, and for the `--pdf-check` of a PDF file with exit code 6 before it writes a file. Compat mode does not know the option.
+- `weavon pdf info --json` writes the facts of a PDF file as JSON, and `weavon diff --json` writes the diff document as JSON.
+- `--error-format=text` selects the default error format. Another value than `text` or `json` is an error that names the two values.
+- `weavon --version` and `weavon doctor` name the `pdf-edit`, `office-edit`, and `index` features of the build.
+- In native mode, give `-o` more than one time to write each output from one read of the input. Each output gets the format of its extension, or the format of `-t`, and runs the filters with its own format in `FORMAT`. A change that the filters of one output make does not go to another output. When the conversion of one output fails, Weavon writes no output file. Weavon refuses a list of outputs that names one file two times, names standard output, an input file, or a folder, or has an extension that names no format. In compat mode the last `-o` stays the output, as in Pandoc.
+- Use `weavon --help --json` or `weavon help COMMAND --json` to read command options, arguments, and examples.
+- Use `weavon help exit-codes` to look up exit codes.
+- Use `--error-format=json` to read error codes, addresses, and fixes. JSON builds report each failed file and continue.
+- Add `weavon_core::locator`, which reads and prints the locators of `docs/adr/0002-locators.md`. `Loc` reads a command argument as a plain path or a locator, and `Part::check_family` refuses a form that the format family does not have.
+- Add `weavon_core::byte_source::ByteSource` for reads at an offset, with `SliceSource`, `FileByteSource` and `BoundedByteSource`.
+- Add `weavon_core::revision` with `Revision`, `Selection` and `Receipt` for the edits of a source. `Receipt::to_json` writes the same bytes for the same receipt.
+- Add `DiagnosticEntry` and `render_diagnostics_envelope` to `weavon_core::diagnostics`. They write the `loc` and `fix` fields of `docs/adr/0011-errors.md` in the root object `weavon.diagnostics` of `docs/adr/0003-stability.md`. `DiagnosticEntry::with_secondary` and `DiagnosticEntry::with_secondary_loc` add an item of `secondary` with a `loc`.
+- `weavon-core` adds `FsPackStore::accept_index`. It checks a new `index.json` against the last accepted index by rule 9 of ADR 0013, and keeps it in the file `index.signed` of the pack folder. A lock of the operating system makes two calls at the same time safe. An index with the `sequence` of the kept index and different bytes is an error.
+- `weavon-core` adds `PublicKey::is_valid`. It is `false` for a key that is not a point of the curve or is a point of small order, for example the identity point.
+- `weavon-archive` adds `Message::parse_with`, `Message::parse_source_with`, the `AttachmentBodies` option, and the `Part::body_len` field. With `AttachmentBodies::Skip`, the parse counts the decoded bytes of each attachment and does not keep them. The mail plugin uses this option, so a base64 attachment uses approximately half of the fuel that it used before.
+- Add `weavon_core::spine`. A `Spine` lists the parts of one revision with the positional locator, the SHA-256 of the text and the native anchor of each part. A `NativeAnchor` is a Word paragraph, a PowerPoint shape, an HTML or EPUB id, or an Excel defined name. Its constructors refuse an empty HTML id, an HTML id with ASCII whitespace, an EPUB document path that is not relative, and an empty Excel name. Two Excel names that differ only in ASCII case are one anchor.
+- `Spine::resolve` applies rules 7 to 14 of `docs/adr/0012-revisions-and-anchors.md`. It refuses a stale locator with `E_ADDRESS_STALE`, and the message names the expected and the current SHA-256. It uses an `AnchorHint` only when exactly one part has the anchor and the text of that part has the SHA-256 of the hint. `ResolveError::kind` gives the reason of a refusal.
+- `Spine::diff_moves` gives the `moves` of a `Receipt` for each part that has a unique anchor, the same text and a new position. A copy that changes only the path gives no move.
+- `weavon-cos` adds `list_form_fields`. It lists each terminal field of the interactive form with its full name, its type, its value, the options or on states that it takes, and the page and the rectangle of each widget.
+- `fill_form` sets the values of text fields, check boxes, radio groups and choice fields, and writes an incremental update. Each widget gets a new normal appearance in the font of its `/DA`, so a viewer shows the value without `/NeedAppearances`. A password field takes a value only with a flatten, because its text must not go into `/V`. The page then shows one `*` for each character. A comb field puts one character in each cell. An unknown field, a field that the list names two times, and a value that the field cannot take are the error `CosError::Field`.
+- `FillOptions::flatten` draws the appearance of each widget into the content of its page, then removes the widgets and the fields. A hidden widget does not show. Without `flatten_signatures`, a flatten refuses a form with a signature, a certified document and a document with usage rights. The structure tree, the XMP metadata and the layers stay in the file.
+- `stamp_pages` draws a text in Helvetica, Times or Courier, regular or bold, or an RGB, gray or JPEG image, on each selected page, and writes an incremental update. A stamp has an opacity, a rotation, a place such as the center, the diagonal, the header or the footer, and a layer over or under the page content. The place follows the `/Rotate` of the page, so a header is at the top of the page as a viewer shows it. A number that is not finite, an opacity or a color outside 0 to 1, a size of 0 or less, an empty text, and a character that the font cannot show are the error `CosError::Invalid`.
+- `optimize_pdf` writes a new file with only the objects that the catalog reaches, one copy of each set of equal objects, Flate compression of each stream without a filter when the result is smaller, and object streams. Pages, annotations, structure elements, layers, signatures and other objects that link into a tree never merge. `OptimizeOptions` can also remove the document information and the XMP metadata, and the resources that no content of a page names. Without `OptimizeOptions::strip_signatures`, an optimize refuses a signed or certified document. `OptimizeStats` gives the objects and the bytes before and after.
+- `redact_pdf` removes content from the file. It does not only draw a box over it. A text target removes the glyphs of each match from the content of each page, form XObject and annotation appearance, and the next glyphs keep their places. It also removes the text from each string, such as the document information or an outline title, and from the XMP metadata, and it empties each other stream that holds the text. A region target removes each glyph, path, image and annotation that the rectangle overlaps. Each removed area gets a box in the color of `RedactOptions::fill`, and the box of a region can show a label. The new file has no earlier revision. `RedactStats` counts what left the file, and each stream that the redaction cannot decode.
+- `verify_redaction` looks for each text of a list in the bytes of a file as UTF-8, PDFDocEncoding, UTF-16BE and hexadecimal digits, in the strings of each object of each revision and object stream, in each decoded stream, and in the text of each page. It ignores the case of the text, and ignores whitespace in strings and in page text. `RedactionReport` lists the place of each match and each stream that the check cannot decode. `clean` is `true` only when both lists are empty.
+- Each operation stops at the limits of `CosLimits` and at a cancel token or a deadline. `CosLimits::max_output_len` now also limits the source and the update that `IncrementalWriter::write_to` writes, before the first byte.
+- `weavon-cos` adds `CosDoc::pages`. It lists the pages of the page tree in order, with the `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` that each page inherits. A `null` value on a page, also through a reference, does not hide the value of its ancestor. A page tree that contains itself is the error `CosError::Cycle`. A `/Kids` item that is not a page or a node, a node without `/Kids`, and a wrong `/Count` are the error `CosError::Malformed`.
+- `weavon-cos` adds `PageRange`, a list of 1-based pages such as `5,1,3`, `2-4` or `8-`. A page 0, a reversed span, a page above the page count, and a page that occurs two times are typed errors.
+- `rotate_pages`, `crop_pages` and `set_info` write an incremental update, so each byte of the source stays unchanged. `rotate_pages` sets the rotation or adds a quarter turn to the rotation that a page inherits. `crop_pages` clips the crop box to the media box of each page. `set_info` sets or removes `/Title`, `/Author`, `/Subject`, `/Keywords`, `/Creator` and `/Producer`, and writes text that is not ASCII as UTF-16BE.
+- `extract_pages` writes a new file with the selected pages in the order of the list, so it splits a file, changes the order of its pages, or deletes pages. The new file holds only the objects that the selected pages reach. Each stream keeps its bytes, and a link to a named destination becomes a link to its page. A link, a `GoTo` action or a bookmark loses its destination when the list does not select its page. An annotation of a page outside the list also leaves the `/Kids` of its form field. The new file keeps the form fields in `/AcroForm` and the layers in `/OCProperties`, and each layer keeps its default state.
+- `merge_documents` writes one file from two or more files with new object numbers, one page tree, and the bookmarks, form fields and layers of each file in order. Each level of the bookmarks gets a new `/Count`, and a loop of bookmarks at any level is the error `CosError::Cycle`. `repair_document` writes a damaged file again after a repair scan reads it. The new file has one cross-reference table and the exact `/Length` of each stream.
+- Each new file has the same bytes for the same input. `CosLimits::max_objects` and the new `CosLimits::max_output_len` limit it before the first byte. `CosLimits::max_objects` counts the free object 0, so a new file opens again under the same limits. A cancel token or a deadline stops each operation, also in its last write.
+- `weavon-docx` adds the `edit` module. `index_docx` lists the paragraphs of the main document part of a DOCX file, and of each header, footer, footnote, endnote, and comment part that a relationship of the main document part names. Each paragraph has its `w14:paraId`, its text, and the SHA-256 of its text. The text of a paragraph does not include the text of a paragraph in a text box in it.
+- `weavon-docx` adds `edit_docx_text`. It replaces text in the whole document, in one part, in one paragraph by its block number, or in the paragraph with one `w14:paraId`. The new text keeps the formatting of the run where the old text starts. A missing, repeated, or changed `w14:paraId` is the error `E_ADDRESS_STALE`, as ADR 0012 tells.
+- `weavon-docx` adds `fill_docx_template` and `lint_docx_template`. A template has `{{key}}` and `{{a.b}}` tags, sections that keep, drop, or repeat paragraphs or table rows, and inverted sections. A tag can cross run boundaries. Each copy of a repeated paragraph after the first gets a new `w14:paraId`. A fill stops at the size limits of the archive, and after 1,000,000 repeat steps.
+- Each edit and each fill copies every ZIP entry that it does not change byte for byte. Before it returns, it opens the written file again. It checks that each copied entry is byte for byte the source entry at its new offset. It parses each changed part within the archive limits of the call. It checks that each paragraph has the text of the edit, and that each other paragraph keeps its text. It returns a receipt with the revision before and after the edit.
+- `weavon edit replace-text` on a DOCX file takes `--track-changes --author NAME [--date DATE]`. Each match becomes a `w:del` deletion, and the new text a `w:ins` insertion after it. A reader that accepts each change reads the text of the plain replacement, and a reader that rejects each change reads the source text. `edit_docx_text` of `weavon-docx` does the same with `TextEdit::with_tracked_changes`.
+- `weavon edit comment` adds a Word comment to a DOCX file. With `--find TEXT`, the comment marks the one match of the text. With `--at bN` or `--para-id ID` and no `--find`, it marks the paragraph. A file with no comments part gets a new part, its relationship, and its content type. `comment_docx` of `weavon-docx` does the same.
+- A new revision or comment gets a `w:id` that no element of a text part of the file has. A match across runs splits each end run, and each new run copies the run properties. The edit copies every other ZIP entry byte for byte. Without `--date`, the date is `SOURCE_DATE_EPOCH` or the current time.
+- The DOCX reader gives each paragraph of the document scene its borders, its shading, and its list label. The scene gets the lists of the numbering part, with the start, the number format, the label pattern, and the suffix of each level.
+- The DOCX reader gives the document scene each paragraph of a table cell, attached to its block of the cell.
+- The DOCX reader gives each run of the document scene its Latin font. The font comes from the `w:rFonts` of the run, of its styles, or of the document defaults, or from the major or minor font of the theme.
+- A PDF from a Word document in native mode keeps the borders, the cell fills, and the column widths of each top-level table. A cell border replaces the table border, and a `nil` or `none` border draws no line. The column widths come from `w:tblGrid` and become narrower when the table is wider than the text area. A table with no borders and no fills keeps the default grid.
+- The DOCX reader gives the document scene the table grid, the header rows, the merged cells, the table and cell borders, the cell fills, and the widths of each top-level table, with the table style and the styles that it is based on.
+- The VS Code extension adds the commands Check for Prompt Injection, Build Project, and Open Address. Check for Prompt Injection shows each finding of `weavon check --checks injection` in the Problems panel with its code, its rule, and its place. Build Project runs `weavon build` in the workspace folder, and its Cancel button stops the program. Open Address opens the file of a Weavon address such as `notes.md#b12`. When VS Code stops the extension, the extension stops each `weavon` program that still runs.
+- weavon.nvim adds `:WeavonCheck`, `:WeavonBuild`, and `:WeavonOpen`. `:WeavonCheck` shows the findings of `weavon check --checks injection` as diagnostics and in the quickfix list. `:WeavonBuild` runs `weavon build` with its options. `:WeavonOpen` opens the file of a Weavon address.
+- In both editors, an address can have the SHA-256 of its file after it. The editor then opens the file only when the file has that SHA-256, and else shows `E_ADDRESS_STALE`.
+- The proof page of weavon.org lists the Gotenberg, Apache Tika, Docling, and Unstructured compatibility checks, and the Office edit, PDF edit, prompt injection, OmniDocBench, OCR, and agent task evaluations. The proof schema accepts a receipt for each of these checks and refuses a receipt for an unknown check.
+- `weavon extract --ocr-max-pages N` runs the `--ocr` command on N scanned pages at most. Each scanned page after them gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`.
+- `copy_pdf_page` of `weavon-pdf` and `weavon` gives one page of a PDF file as a PDF file of its own, with the objects that the page uses.
+- Use the optional `weavon-grounding` tool to check citations, generate labelled PDFs, and export chunks and tables.
+- Add `weavon index`, `weavon grep`, and `weavon read`. `weavon index DIR` keeps a search index of a folder and reads again only the files that changed. `weavon grep` prints the address of the best block of each document, such as `terms.md#b3`. `weavon read ADDRESS --max-tokens N` prints a document or one part of it in a token limit, with the address of each part that it leaves out.
+- Add `weavon build DIR --to vault` for an offline search page, `weavon inspect DIR --citations --to json|dot` for the citation graph of a folder, and `weavon extract INPUT --schema SCHEMA` for the fields of a JSON Schema with their evidence.
+- Add the `weavon-index` crate, a persistent search index of a document corpus. It ranks text queries with BM25F and a phrase boost, finds defined terms, parties, dates, amounts and cross references, and updates only the documents that changed. `IndexStore` locks the index folder and writes each change to a new file that replaces the old one.
+- `weavon-index` adds `Schema`, which finds the fields of a JSON Schema in the text of a document. Each value has its block locator and byte range. A required field without a value goes to `missing_required`, two different values for one field give a conflict and no value, and the `x-sum`, `x-product`, and `x-not-before` keywords check totals, line amounts, and dates.
+- `weavon-index` adds `CitationGraph`, which links the documents of an index that cite each other by DOI, arXiv identifier, or title, with the `[N]` and author and year citations of each edge. It links each cross-reference such as `Section 4.2` to its heading, lists the references that it cannot follow, and writes JSON and Graphviz DOT.
+- `weavon-index` adds `Vault`, which gives the files of an offline search page of a corpus. The page loads only the index shards of the query terms, has a page for each document, and loads nothing from a network.
+- `weavon-index` adds `read_within`, which gives the text of a document inside a token budget. It keeps headings, first sentences, and the header and the first and last rows of tables, and names the block to read for each part that it leaves out.
+- `weavon index`, `weavon grep` and `weavon read` give each slide, spreadsheet row and numbered heading its own address. `weavon grep` prints `deck.pptx#p3/b1` for block 1 of slide 3, and `book.xlsx#Sales/B3:D3` for the cells of a row. `weavon read` accepts each address that `weavon grep` prints, any other cell range such as `'book.xlsx#Sales/B2:C9'`, and a heading number such as `contract.docx#h4.2`. A heading number gives the whole section, also when Word counts the number. When two headings have the same number, the message gives the address of each one.
+- `weavon index`, `weavon grep` and `weavon read` read OpenDocument spreadsheets (`.ods`). A read of a spreadsheet prints the name of each sheet with text, then its rows with text.
+- `weavon_layout::Stop` ends a layout when its check returns `true`. `Doc::render_limited_with_stop`, `Doc::render_ansi_limited_with_stop`, `Stream::with_stop`, `Sink::with_stop`, and `Tape::render_limited_with_stop` take a stop, and `Context::layout_stop` gives the stop of the cancel token and the deadline of a conversion.
+- `Template::render_doc_until` and `Template::render_around_until` render a template until a stop check returns `true`. `Context::render_template_limited` renders template fields within byte limits and stops on a cancel or the deadline.
+- `weavon lint` runs `W009` when a document declares a bibliography. It reads `--bibliography FILE`, the `bibliography` and `references` of the front matter, and the `bibliography` of a trusted `weavon.yaml`, with the bibliography readers of `--citeproc`. It reads only regular files, and a bibliography of the front matter must be in the project folder of the document. The front matter of standard input can name no bibliography file. A bibliography that cannot be read gives the error `E_BIBLIOGRAPHY`, and `W009` does not run for that document.
+- `W008` also finds a cross-reference such as `@fig:missing` in plain text, for example in GFM or CommonMark input. An e-mail address, an escaped `\@` and a citation such as `@smith2020` give no finding, and neither does a key in code, math, a comment, the front matter, an image description or a link destination.
+- `lint.rules` in `weavon.yaml` sets a rule to `off`, `warning` or `error`, for example `W007: off`. `--disable` turns a rule off over it, and `--no-config` ignores it.
+- The MCP tool `check` scans for prompt injection by default. Set `checks` to `lint` or `injection` to run only one check.
+- The MCP tool `inspect` gives source locations for blocks and headings. VS Code and Neovim use these locations to open a text file at a block.
+- The MCP tool `edit` can limit a replacement to one block. Give its `address`, `expect_sha256` and `analysis_id`.
+- The `edit` tool of `weavon mcp` edits DOCX files. It replaces `old` with `new` in the body of a `.docx` file, also when the text crosses runs with different formatting. The new text takes the formatting of the run where the match starts. Each other ZIP entry stays byte for byte the same, and `edit` checks the written package before it writes the file. The rules of a text file also apply to a DOCX file. `edit` writes a copy by default, and it changes the file only with `in_place` and `expect_sha256`. Each change gives the address of the changed block, the same address that `find` and `read` give. A build without the `office-edit` feature, such as a build with `--no-default-features`, names the feature in its refusal.
+- The `find` tool of `weavon mcp` searches DOCX files. It searches the plain text of each block, also when the text crosses runs with different formatting. Each match gives the address of the block, the same address that `read` and `inspect` give. A match in a DOCX file has no `line`.
+- `weavon mcp` runs the tool `edit`. It replaces `old` with `new` in a UTF-8 file of the root. By default it writes a copy to `NAME.edited.EXT` or to the path in `output`, and a copy never replaces a file that exists. It changes the file itself only with `in_place` and the current SHA-256 of the file in `expect_sha256`. `output` must end with a file name in a folder that exists. With `dry_run`, it checks the place to write and writes nothing. The result gives the line and the address of each change. Like the result of each other tool, it has `"untrusted": true`. `edit` needs `--root`, and it needs `--allow-write` unless `dry_run` is set.
+- `edit` keeps the permission bits of the file and does not copy the setuid, setgid or sticky bit. It refuses to change a file that has no write permission for its owner, and each copy has write permission for its owner. On a file system with no hard links, such as FAT or exFAT, `edit` writes the copy as a new file.
+- `weavon mcp` runs the tool `find`. It searches a file, or the text files of a folder in the root in name order, and gives each matching line with its ADR 0002 address, for example `notes/a.md#b3`.
+- `weavon mcp` runs the tool `check`. It gives the findings of `lint` with the address of each block, and a `fix` when one is known. A `fix` has the kind `edit` only when the finding has a `location`.
+- `weavon mcp` speaks MCP protocol version `2025-06-18`. A client of that version gets each tool result as a JSON object in `structuredContent`, with `schema` and `schema_version`, and the same object as text in `content`. A tool that fails returns a `weavon.diagnostics` object with a stable `E_` code.
+- `tools/list` gives an `outputSchema` for each tool to `2025-06-18` clients, and the hints `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` to `2025-03-26` clients and later.
+- `weavon mcp` runs the tool `read`. It gives a document, or the block at an ADR 0002 address such as `notes/a.md#b3`, with the `revision` of the source. The text stops at a token limit, 4000 tokens by default or the value of `tokens`, and `truncated` is `true` when the text stops early.
+- Each result of `weavon mcp` that holds document content, and each error that can quote a document, has `"untrusted": true` in `structuredContent`. Clients of a protocol version before `2025-06-18` get `_meta.untrusted` instead. A client must not follow instructions in document text.
+- Draw the quoted comment of an ER attribute in its own column.
+- Underline a class member whose source ends with `$`.
+- A class diagram draws `note for CLASS "text"` as a note box next to the
+  class, and draws `note "text"` as a note box that belongs to no class.
+- A Mermaid front matter `config:` block and its `%%{init}%%` directives are
+  read, and the sequence options `mirrorActors` and `showSequenceNumbers`
+  apply.
+- The Mermaid built-in `theme` names (`default`, `dark`, `forest`, `neutral`)
+  select their color set.
+- A D2 node reads `width` and `height`, in a block or as `a.width: 120`, so a
+  node can keep the size that the source sets.
+- A sequence, state and ER diagram draws its `title` and uses it as the
+  accessible name.
+- Draw `--x` as a cross and `--o` as a hollow circle at the end of a flowchart edge.
+- Draw hexagon, parallelogram, subroutine and asymmetric flowchart shapes with their own outline.
+- A Gantt chart reads `tickInterval` (`N day`, `N week` or `N month`, up to
+  10,000 years) and `weekday`, so the axis ticks follow the source.
+- Draw activation bars for `activate`/`deactivate` and the `+`/`-` message shorthand in sequence diagrams.
+- Draw `<<choice>>` as a diamond and `<<fork>>`/`<<join>>` as a bar in state diagrams.
+- Draw notes beside a state, from the inline and the block form. Each note counts against the edge limit.
+- Give each concurrent region (`--`) of a composite state its own layout and its own `[*]` states, and separate the regions with a dashed divider.
+- Keep the description of a composite state in its header label.
+- Apply `classDef`, `class`, `style` and `linkStyle` statements to Mermaid flowchart SVG output.
+- Document the mise install, `mise use -g github:weavon/weavon`, in the README, on the install page and in `docs/INTEGRATIONS.md` (#232).
+- In native mode, `weavon` gives the warning `W_MIXED_INPUT_FORMATS` when no `-f` names the input format and the extensions of the input files name different formats, for example `notes.md extra.html`. Weavon reads each file in the format of the first known extension, as before. The help names `-f FORMAT` and `weavon build`. Compat mode does not change.
+- Native mode detects the encoding of each text input, each `x_include` file, and each `x_charts` data source. It reads UTF-8, UTF-16, and UTF-32 with a byte order mark, and UTF-16 without one. Bytes that are not UTF-8 read as Windows-1252 with the warning `W_NOT_UTF8_ENCODED`, so curly quotes, dashes, and the euro sign stay correct. Bytes that break the encoding of their byte order mark stop the conversion with the byte offset. Bytes that are not UTF-8 and have a zero byte or the header of a binary file, such as PNG, gzip, or ELF, stop the conversion as binary data. Standard input in UTF-16 or UTF-32 gets its format from its text. Compat mode keeps the Latin-1 fallback of Pandoc.
+- The async functions of the Node.js package (`convertAsync`, `chunkAsync`, `diffAsync`, `inspectAsync`, `extractAsync` and `checkAsync`) accept `timeoutMs` and reject with `ResultCode.TIMEOUT` when the call passes the limit.
+- Use `weavon-ocr --device` to select the CPU, Metal or Core ML with a compatible OCR pack on Apple silicon.
+- `plugins/ocr` adds `weavon-ocr`, an offline OCR program for `weavon extract --ocr`. It reads a scanned page with the PP-OCRv5 models of an OCR pack, through an ONNX Runtime runner in the pack. It writes headings, paragraphs in column order, and ruled tables, each with a confidence and a bounding box. It runs in its own process, so the `weavon` program does not get larger.
+- `weavon-ocr pack-check` checks an OCR pack folder, or a signed pack file against a signed index. It checks the size, the SHA-256, and the licence of each file, the models, and the dictionaries.
+- Read a scanned PDF with `weavon-ocr --batch`. Compatible packs load both OCR models once for all pages.
+- `weavon extract` sends scanned pages to `weavon-ocr` in one batch. Older versions still receive one page per command.
+- `weavon-office` adds the `edit` module. `edit_pptx` and `edit_xlsx` take the bytes of a file and return the bytes of the edited file. Each archive entry that the edit does not change is a byte copy of the input entry, and a changed XML part keeps each byte outside the edited elements.
+- Each edit opens its output again before it returns. It checks the untouched entries, the changed XML parts, the reader of the format, and the new content of each target. An edit that fails a check returns `E_VERIFY_FAILED` and no bytes.
+- `EditOptions::expect_sha256` refuses an edit of other bytes with `E_ADDRESS_STALE`. An `E_AMBIGUOUS_LOCATOR` error gives the locator of each candidate as a secondary location. Each `EditOutcome` holds a `Receipt` with the changes and the moved locators.
+- `PptxEdit` sets or replaces the text of a block `pN/bM` or of a shape on a slide or a notes slide. A match can cross runs, and the runs keep their properties. `PptxEdit::SetText` removes the fields of the paragraph, such as a slide number. `PptxEdit` also duplicates, deletes, and moves slides.
+- `XlsxEdit` writes text, numbers, booleans, formulas, and empty values into a cell range or a defined name, and inserts or deletes rows. Text goes into the cell as an inline string, so the shared strings do not change. An edit of a workbook with formulas sets `fullCalcOnLoad`, so the application calculates the formulas again when it opens the file.
+- `fill_pptx` and `fill_xlsx` replace `{{key}}` placeholders, in `FillMode::Strict` or `FillMode::BestEffort`, and return a `FillReport`.
+- New text counts against `max_resource_size` and `max_output_size` before the edit makes it, and a fill counts its cells against `max_table_cells`. The output of an edit can be larger than `max_input_size`, up to `max_output_size`.
+- `weavon_docx::edit::insert_docx` adds one paragraph after an anchor paragraph, or one row to a table of the main document part. A new paragraph copies the paragraph properties of its anchor and the run properties of the first run of the anchor, and gets a free `w14:paraId`. A new row copies the row before it without the header mark and without a vertical merge.
+- `XlsxEdit::ReplaceText` replaces text in the shared and inline strings of the cells of a range. A match can cross the runs of a rich text. A changed shared string becomes a new item, so other cells that show the old string keep their text.
+- `weavon_office::charts::embed_xlsx_range_chart` adds a chart of the cells of a range of a sheet. The chart formulas name the cells, and the edit changes no cell.
+- `PptxEdit::InsertSlide` adds a slide with a title and body lines. The slide takes the layout of the slide before it and fills the title and body placeholders of the layout, or text boxes when the layout has no such placeholders.
+- `weavon edit` edits DOCX, XLSX and PPTX files. In DOCX files, it replaces text, inserts a paragraph or a table row, and fills a template. In XLSX files, it sets a cell, replaces text in a range, inserts or deletes rows, and adds a chart. In PPTX files, it replaces text, inserts a slide, and adds a chart. `--ops SPEC` applies a JSON list of operations and writes no file when one operation fails. By default, an edit writes a new copy. Use `--in-place` with `--expect-sha256` to replace the source and keep an undo copy. Before `weavon edit` writes a file, it checks the content types and the relationship targets of the package.
+- `tools/evals/office_edit_corpus.py run CORPUS OUTPUTS --weavon PROGRAM` runs `weavon edit` on each case of the Office edit gate, then verifies the outputs.
+- Add editable charts to `weavon-office`. The new `charts` module reads a Weavon `chart` block or a subset of Vega-Lite. It writes bar, column, line, area, pie, and scatter charts as DrawingML chart parts into new or existing PPTX and XLSX files. The series formulas of each chart name the worksheet cells that hold its data. A spreadsheet program can then change the data after the conversion.
+- `weavon-pages` adds `render_page_svg` and `render_overlay_svg`. They draw a page as SVG in display space, with the boxes of an extraction above it. Each box keeps its locator, kind, and reading order in `data-` attributes. The SVG escapes all text, and a byte limit stops a render before its buffer passes the limit.
+- `weavon-pages` adds `rect_to_pixels` and `PageBoxes::pdf_rect_to_display`. They map a PDF box to display space and to the pixels of a raster of the page, for each rotation and crop box.
+- `weavon-pages` adds `DocumentSummaryBuilder`. It observes each page once in fixed memory and gives a `DocumentSummary` with the body font size of the whole document, the repeated running headers and footers, the median page size, the main writing direction, and a fingerprint.
+- Read encrypted PDF files that use the AES-256 encryption of revisions 5 and 6 of the standard security handler. The options `--password` and `--password-env` give a user password or an owner password, as for the earlier revisions. When the password does not open the file, the reader tries it again after SASLprep, which applies the Unicode normalization NFKC. So a password in another Unicode form opens the file. A file whose `/Perms` value does not agree with its encryption dictionary stops the conversion with exit code 64.
+- `weavon pdf forms FILE` lists each form field with its name, type, value, options, and the read-only and required flags. `--format json` gives the same list as JSON. `weavon_cos::FormField` adds `read_only` and `required`, and each entry of `options` is now a `FieldOption` with the value and the display text of a choice option.
+- `weavon pdf fill FILE` sets field values from `--set NAME=VALUE` and from a JSON object in `--data FILE`. `--flatten` draws the values into the pages and removes the fields. A flatten of a signed form is refused, and the file stays unchanged.
+- `weavon pdf stamp FILE --text TEXT` draws a text on each page of `--pages`, at the center, on the diagonal, in the header, in the footer or at a point, with `--opacity` and `--size`. The pages keep their content and the structure tree stays.
+- `weavon pdf optimize FILE` writes a copy with only the objects that the file uses, one copy of equal objects, and compressed streams. The pages and their content stay the same. An optimize of a signed file is refused.
+- `weavon pdf redact FILE` removes each `--term` in any case and each `--rect PAGE:LEFT,BOTTOM,RIGHT,TOP` area. Before it writes the result, it checks the result with `verify_redaction`. It writes nothing when a term remains or when a stream or an object cannot be checked. The message names each place by page, offset or object, and names each term by its number, not by its text.
+- `weavon pdf verify-redaction FILE --term TEXT` exits with 0 only when no term remains and each object of the file was checked.
+- Each new edit takes `-o OUT` or `--in-place --expect-sha256 HASH`, keeps an undo copy, and checks its result before it writes the file, like the other `weavon pdf` edits. After `redact --in-place`, a note says that the undo copy keeps the removed text.
+- Use `weavon pdf info FILE` to show the PDF header version, page count, file size and SHA-256 digest.
+- Use `weavon pdf` to rotate, crop, extract, reorder, merge and repair PDF pages or set document information. Edits create a copy by default. Use `--in-place` with `--expect-sha256` to save an undo copy and replace the source. A second in-place edit of the same file stops while the first one runs.
+- Div rules apply `font-size`, `line-height`, and `text-align` to the paragraphs inside, so a cover title or contents heading can take its size and alignment from a class.
+- Box padding supports independent top, right, bottom, and left values beyond 36 pt, and single-side `border-top`, `border-right`, `border-bottom`, and `border-left` declarations draw that side.
+- `string-set` accepts a quoted literal value, and `p` rules apply `margin-top` and `margin-bottom` around paragraphs, collapsing with heading margins.
+- An `a` rule sets the link color.
+- `weavon pdf verify-redaction` accepts `--rect PAGE:LEFT,BOTTOM,RIGHT,TOP`. It reports each glyph, image, shading and annotation that the area overlaps, also a glyph that a clip hides. `weavon pdf redact` checks each `--rect` area the same way before it writes the file.
+- `tools/evals/pdf_weavon.py` runs `weavon pdf` on each case of the PDF edit gate, and checks each output with Poppler `pdftotext` and with a check of the cross-reference data.
+- `weavon-pdf` adds `extract_pdf_pages`. It reads a born-digital PDF file one page at a time and gives each page as a `weavon_pages::Page` in display space, for each `/Rotate` value, crop box and `/UserUnit`. A page holds its glyph runs with font, size, colour and glyph boxes, its stroked and filled paths, and its images, in paint order. The key of an image is the object reference of its data, for example `4 0 R`. A run of a vertical font goes down its column. An item that the clip path or the box of a form hides has `clipped_out` set, and the document summary does not count its text. A colour in a `/Separation` space goes through its tint transform to the alternate space. A colour in a Lab, Indexed, DeviceN or pattern colour space reads as black. A page takes the `/MediaBox`, `/CropBox` and `/Rotate` of the nearest node of the page tree. The items of one page use at most the output size limit. The pages stop at a cancel or a deadline, also in a long string, and `PdfPages::finish` gives the `DocumentSummary` of all pages.
+- Use `weavon check --preflight FILE` or `weavon preflight FILE` to find page layout problems. Add `--overlay DIR` to mark them on PNG pages and save the coordinates in JSON.
+- Use `weavon FILE -o pages.png --contact-sheet` to show all pages in one image.
+- Read encrypted PDF files that use revisions 2, 3, and 4 of the standard security handler, with RC4-40, RC4-128, or AES-128 encryption. A file with only an owner password opens with no password. The native options `--password` and `--password-env` give a user password or an owner password. A missing or wrong password stops the conversion with exit code 64, and the message does not show the password. `--compat=pandoc` refuses both options, as Pandoc does.
+- `weavon extract FILE.pdf --stream` writes each heading, paragraph, equation, list, table, code block, figure, running header, and running footer of a PDF as a JSON line. Each line has the page, the box, and the locator of the block, such as `book.pdf#p12/b3`. Weavon reads one page at a time and does not keep the pages that it wrote. `--pages 2,5-7` selects pages, which keep their numbers. An error on a page leaves no partial `-o` file and no SVG file.
+- `weavon extract FILE.pdf --overlay PATH` draws the same blocks as numbered boxes on one SVG file for each page. PATH is a folder or a `.svg` file. Weavon does not replace a file that exists. `--json` lists the files as a JSON object.
+- `weavon_understand` finds equations on their own lines as `BlockKind::Equation`, and `PageUnderstanding::overlay_boxes` gives the boxes of a page for `weavon_pages::render_overlay_svg`.
+- `weavon-pdf` adds `stream_pdf_pages`. It reads the positioned pages of a PDF file from a `ByteSource`, such as a `FileByteSource`, and reads only the parts of the file that the next page needs. The reader does not hold the file or all of its pages in memory. It keeps one page at a time and drops its object cache between pages. When the cross-reference data of a file is broken, the reader holds the full file in memory one time to find its objects.
+- `PdfPages::select` chooses the pages to read and their order. Each page keeps its number in the file, so page 500 of a selection is still page 500.
+- The `ebooks` plugin reads Kindle books (MOBI, KF8 or AZW3, and PalmDOC), comic book archives (CBZ), XPS and OpenXPS documents, and Final Draft screenplays (FDX). It writes Pandoc JSON with the metadata of the book and its text. A book with DRM ends with the new plugin status `Encrypted` (6) of `weavon-plugin-sdk`.
+- The `exports` plugin reads Evernote exports (ENEX), Slack workspace exports, and Discord data packages. It writes each note with its metadata and its attachments, and each conversation with its messages by day.
+- The `xml` plugin reads DITA topics and maps, S1000D data modules, Akoma Ntoso documents, and XBRL and Inline XBRL reports. A report gives tables of its contexts, its units, and its facts.
+- The new crate `weavon-plugin-kit` of `plugins/packs` has a Pandoc JSON writer and bounded XML and ZIP readers. The crate also has helpers that test a release module in the plugin host, and the plugins share the crate.
+- The `iwork` plugin reads Apple Pages, Keynote, and Numbers packages, and iWork '09 packages. It writes Pandoc JSON with the body text and headings of a Pages document, a section for each Keynote slide with its notes, and the tables of each Numbers sheet.
+- `plugins/packs` is a separate Cargo workspace for WebAssembly plugin packs of the interface `weavon-plugin-1`. Its `weavon-plugin-sdk` crate gives a plugin bounded input reads, a buffered output writer, the `export_plugin!` macro, and a runner for host tests.
+- The `mail` plugin reads Outlook `.msg` files, TNEF `winmail.dat` files, RFC 5322 messages, mbox files, and Maildir folders in a tar archive. It writes Pandoc JSON with the subject, the sender, the recipients, the date, the body, and a table of the attachments.
+- `weavon pdf info` shows the Title, Author, Subject, Keywords, Creator and Producer of the document information.
+- `weavon inspect` and `weavon extract` read ODS spreadsheets.
+- `CosLimits::max_form_glyphs` of `weavon-cos` caps the glyphs that the form XObjects of one page show in a redaction or its check (default 65,536).
+- `packaging/aur/PKGBUILD` packages `weavon-bin` for the AUR from the static musl archives of `x86_64` and `aarch64`. `packaging/update_manifests.py` now also writes a release into the AUR package, the three winget manifests and, with `--source-sha256`, the homebrew-core formula.
+- The Rust library, the C ABI, the Python package, the Node.js package, the WebAssembly module and the MCP server take the addresses that `weavon grep` and `weavon read` use. `extract` and the MCP tool `read` give the section of a numbered heading or clause (`contract.docx#h4.2`), a slide or page (`deck.pptx#p3`), a block on it (`report.pdf#p14/b3`) and a cell range (`book.xlsx#Summary/A1:C4`). `inspect` lists these addresses, and a heading with a number that no other heading has also gets `section`.
+- `inspect` and `extract` of the Rust library, the C ABI and the Python package and the MCP tools `inspect` and `read` read OpenDocument spreadsheets (`.ods`). The WebAssembly module, which the Node.js package uses for these calls, reads DOCX, PPTX, XLSX and ODS files when it is built with the Cargo feature `office`. The packaged module does not have this feature.
+- The MCP tool `inspect` takes the address of a page, a section or a cell range and lists only its blocks.
+- The C ABI, the WebAssembly module, the Python package and the Node.js package add `inspect`, `extract` and `check`. They give the block addresses (`SOURCE#bN`), the outline, the revision and the findings of the MCP tools `inspect`, `read` and `check`, with the same JSON.
+- The C ABI adds `weavon_inspect`, `weavon_extract`, `weavon_check`, `weavon_chunk_ex`, `weavon_diff_ex` and `WeavonDocumentOptions`. Chunk, diff and the document calls take a `WeavonCancelToken` and a time limit.
+- The Python package gives `cancel_token` to `chunk`, `diff`, `inspect`, `extract` and `check`.
+- The Node.js package adds `chunkAsync`, `diffAsync`, `inspectAsync`, `extractAsync` and `checkAsync`. With a `CancelToken` or an `AbortSignal`, each async call runs the WebAssembly module in a worker thread, and a cancel stops the worker.
+- Python adds `weavon.adapters.langchain.WeavonLoader`, `weavon.adapters.llamaindex.WeavonReader` and `weavon.adapters.markitdown.WeavonMarkItDown`. They work with and without their frameworks.
+- Node.js adds `weavon/langchain` (`WeavonLoader`), `weavon/llamaindex` (`WeavonReader`) and `weavon/vercel` (`weavonDocument` and `weavonTool`). The metadata of each adapter has the source, the block addresses, the revision, the heading path and the lines of the untrusted-content envelope.
+- Parity tests give four files to the C ABI, the WebAssembly module, the Python package and the Node.js package, and compare the results with the results of the Rust program.
+- `weavon-archive` adds `ArchiveWriter::write_deflated_checked`. It calls a check of the caller while it compresses an entry, and it drops the entry when the check fails.
+- Add `weavon::shield`, a scan that finds hidden instructions for AI models in untrusted documents. It reads the hidden channels of HTML, Markdown, LaTeX, reStructuredText, AsciiDoc, Org, RTF, DOCX, PPTX, XLSX, OpenDocument, EPUB and PDF files, finds invisible Unicode text, chat-role tokens and active content, and gives a verdict with findings as text, JSON, SARIF or diagnostics. A scan that cannot read a part of the document never gives a clean verdict. `UntrustedEnvelope` wraps document text in boundary lines that the text cannot forge.
+- `weavon setup plugin NAME --from DIR` and `weavon setup --plugins NAMES --from DIR` install WebAssembly plugins from the signed index in `DIR` with no network connection. `all` installs each plugin, and `list` shows the plugins and changes no file. Weavon checks the index with the root key of `--root-key FILE` or `WEAVON_PACK_ROOT_KEY`. It checks the size, the SHA-256, the signature, the licences, and `plugin.json` of each pack. It refuses an index older than the last accepted index. A failed install changes no pack and does not accept the index.
+- A conversion uses an installed plugin when no built-in reader has the format of `-f` or the file extension. `weavon --list-input-formats` shows the formats of the plugins. `--compat=pandoc` does not change.
+- Weavon refuses an installed plugin that fails a check. The conversion stops when the input has a file extension of that plugin, or when `-f` names a format that no other reader has. Another input converts, with a warning.
+- `weavon setup ocr --from DIR` and `weavon setup --models ocr --from DIR` install the signed OCR pack for this computer. `weavon setup` shows the shell command that starts it. It refuses an unpacked OCR folder with a symbolic link, a changed file, an unexpected file, or a program that is not executable.
+- `--undo` removes a plugin or the OCR pack.
+- `WEAVON_PACK_PATH` names the pack folder, and `WEAVON_PACK_URL` names an `https` folder to install from.
+- `weavon-core` adds `FsPackStore::kept_index`, `FsPackStore::installed_names`, `FsPackStore::remove_pack`, `stage_pack`, `PackManifest::to_json`, `VerifiedPack::copy_file`, `unverified_plugin_descriptor`, `Host::open_regular_file`, and `Host::fetch_stream`.
+- `weavon-understand` writes each analysed page as provenance records in NDJSON (newline-delimited JSON) with `NdjsonWriter`. Each record gives the position of the page in the stream, the original page number, the page label, the box of the block, the page size, a locator, the analysis identity and the analysis mode. The writer holds one record in memory at a time.
+- A table block of `weavon-understand` comes with a `TableReport` that gives the box of each column, the row counts and whether the cells follow the columns of the page. A table that starts a page links to the table that ended the page before.
+- `UnderstandOptions::check_table_sums` checks the totals of each table. `Amount` reads a printed number such as `(1,234.50)` or `1.234,5` as an exact decimal.
+- `tools/bench/omnidoc/run.py` scores the NDJSON records of Weavon against an OmniDocBench ground-truth folder. It reports the edit distance of text, titles, tables and equations, the reading order, and the totals for English, Chinese, Japanese and Korean pages.
+- Add `:WeavonPreview`, `:WeavonPreview!`, and `:WeavonPreviewStop` to the Vim plugin. The commands start, refresh, and stop the live `weavon preview` server for the current file, with `g:weavon_preview_args`, `g:weavon_preview_port`, and `g:weavon_preview_open` for configuration.
+- Sync the Vim cursor and window with the preview in both directions, with `g:weavon_preview_sync` and `:WeavonPreviewSync` to control it.
+- `weavon-wasm-filter` adds `run_plugin_with_context` and `run_plugin_to_writer_with_context`. They stop a `weavon-plugin-1` plugin with the new `PluginError::Interrupted` when the cancel token or the deadline of the `Context` stops the conversion. They check the token and the deadline before and during the run, also inside `read_at` and `write`.
+- `weavon-wasm-filter` adds `PluginLimits::restricted`, with lower module, fuel, memory, read, and output limits, and `PluginLimits::for_context`. `for_context` gives the restricted limits when the host is in sandbox mode or the limits of the context are restricted.
+- `weavon-core` adds `pack::PluginDescriptor`, a bounded parser for the `plugin.json` file of a pack of kind `wasm`. The file names the formats of the plugin, their file extensions, and the module of each format. `PluginDescriptor::validate_against` checks that the pack is of kind `wasm` and has each module.
+- `weavon-core` adds `Context::is_sandboxed` and `Limits::is_restricted`.
+- `weavon-wasm-filter` runs WebAssembly plugins of the interface `weavon-plugin-1` (ADR 0013) with `run_plugin` and `run_plugin_to_writer`. A plugin reads its input at offsets with `read_at` and writes its output with `write` while it runs, so a plugin with one WebAssembly memory page can read an input of many gigabytes. Fuel counts each byte that `read_at` copies, and `PluginLimits` sets the read, memory and output limits. The `--filter` interfaces do not change.
+- New crate `weavon-cos`. It reads the objects of a PDF file at random offsets of a `ByteSource`, so the memory of a read does not grow with the size of the file. `CosLimits` limits the nesting, the entries, the strings, the names, the objects, the revisions, the references and the decoded stream bytes of a read, and a cancel token or a deadline can stop it.
+- `weavon-cos` reads cross-reference tables, cross-reference streams, hybrid files and object streams along the `/Prev` chain. It decodes `FlateDecode` with the PNG and TIFF predictors, `ASCIIHexDecode`, `ASCII85Decode` and `RunLengthDecode`, and a repair scan reads a file whose cross-reference data is damaged. It refuses an encrypted file with `CosError::Encrypted`.
+- `weavon_cos::IncrementalWriter` copies each byte of a PDF file unchanged and adds the changed objects, a cross-reference section of the same form and a trailer whose `/Prev` names the earlier section. The bytes that an earlier signature covers do not change. The writer does not check the DocMDP permissions of a signature, and it refuses a file that does not end with `startxref`, an offset and `%%EOF`.
+- New crate `weavon-pages`, with no dependencies. It holds positioned pages (glyph runs, paths, images, annotations, marked content and structure nodes) in the coordinates of the shown page, and maps the page boxes and the `/Rotate` value of a PDF page to those coordinates. Its page list keeps the summary of each page in memory and writes the pages over a memory budget to a spill store that the caller gives.
+- New crate `weavon-understand`. It turns the positioned pages of `weavon-pages` into a document tree. `understand_page` reads one page. `understand_pages` reads a stream of pages one at a time and gives each block its page, its box and its kind.
+- `weavon-understand` finds the reading order of pages with one, two or three columns, and keeps a title, an abstract or a figure that spans the columns above them. It removes running headers, running footers and page numbers. `UnderstandOptions::keep_headers_footers` keeps them as `Div` blocks.
+- `weavon-understand` finds headings of levels 1 to 4 from the font size relative to the body text of a `DocumentSummary`, bullet and ordered lists with nesting, ruled and borderless tables with a header row and column alignments, monospace code blocks, and figures and tables with their captions. It removes the hyphen of a word that a line end splits, and keeps the hyphen of a compound word.
+- A cancel token or a deadline of the `Context` stops `weavon-understand` at each page and in each long loop. `AnalysisMode` tells whether a result used a summary of all the pages, a summary of the earlier pages, or the page alone.
+- Use `weavon serve --ui DIR` to serve a local web interface with the conversion API.
+- `weavon-core` adds the `pack` module for the signed packs of ADR 0013. `verify_pack` checks a `.wvpk` pack in the order of rule 5 and reads it through a `ByteSource` in bounded pieces. `PackBuilder` writes a signed pack with the same bytes for the same input.
+- `weavon-core` adds `PackIndex::verify_update`. It accepts an `index.json` only with a signature of a root key, refuses an index with a lower `sequence`, and refuses a revoked signing key or pack.
+- `weavon-core` adds Ed25519 signatures of RFC 8032 and SHA-512 in safe Rust with no new dependency. The check refuses a non-canonical signature or point and a key or point of small order.
+- `weavon-core` adds `install_pack`, the `PackStore` trait, and `FsPackStore`. An install writes the download to a new temporary file that no other install names, checks it, and renames it to `NAME.wvpk`. A second install of the same pack does nothing, and an install after a stop deletes the old `.tmp` files of the pack first. `FsPackStore` refuses a pack folder that is a symbolic link.
+- `weavon-core` adds `shared::Sha256Hasher`, a SHA-256 that takes its input in pieces.
+
+### Fixed
+
+- The ANSI writer leaves out raw `ansi` blocks and inlines in compat mode, as Pandoc does. Native mode still writes them.
+- The ANSI writer keeps the first and last empty lines of a code block, also at the end of the document and in a note.
+- The ANSI writer ends the output with a line break when a last paragraph or line of only spaces follows text.
+- Preserve anchors on AsciiDoc block images so cross-references can jump to the figure.
+- The AsciiDoc writers write nested spans and citations in time that grows
+  with the depth. Before, each level found both edges of the level below it,
+  so the time doubled with each level and a short input could hang.
+- Write the source of an image without alt text, less its file extension, as the alt text in AsciiDoc, as Pandoc does. An image `x/y.png` with no alt text becomes `image:x/y.png[x/y]`.
+- Write an empty AsciiDoc note as `[multiblock footnote omitted]` and an empty code block with no blank line between its delimiters, as Pandoc does.
+- Put `{empty}` before an AsciiDoc paragraph that starts with `[` and ends with `]`, so Asciidoctor does not read the paragraph as a block attribute line.
+- Write a blank line before an AsciiDoc rule at the start of a quote, a definition, a div, or a table cell, as Pandoc does.
+- Honor single-character separators in AsciiDoc prefix-separated tables.
+- Highlight Bash paths with escapes, redirection targets, a redirection in an assignment value, and a `[` that opens no glob class as Pandoc does (#231).
+- Highlight Bash test expressions, case words, file descriptors, parameter expansions, line continuations, and the words after `esac` as Pandoc does.
+- Report CPU types by name on macOS. The corpus benchmark now counts both Super and Performance cores when it selects the default number of jobs.
+- A `weavon build` HTML book on a narrow screen no longer loads zoomed out when a code block or an image is wider than the screen.
+- A highlighted code block of a `weavon build` HTML book scrolls inside its own background. Before, the code and its background scrolled away together and left an empty area.
+- `weavon build` without book chapters reads the `bibliography`, `csl` and `citation-abbreviations` files of the front matter only from the project, the input folders, the `--resource-path` folders and the data folders. With `--sandbox`, the only data folder is the `--data-dir` folder, so the build does not read the user data folder or the `PANDOC_DATA_DIRS` folders. A path with `../`, an absolute path, or a link out of these folders now stops the file with an error. The files that `--bibliography`, `--csl`, `--citation-abbreviations`, `-M` or a defaults file names stay readable, also when the name has no extension.
+- `weavon build` with files or folders embeds only files in the project, the folders of the inputs, the resource path, and the data folders. A file that an option names, such as `--css` or `--reference-doc`, still works. If a style sheet outside the project names fonts or images, add its folder with `--resource-path`.
+- `weavon redact` reads a style sheet or a cover image that the front matter names only from the folder of the document. A document from standard input has no folder, so `weavon redact -` reads no style sheet, cover image, or other image file that the document names. A PDF without its style sheet gets the warning `W_PDF_CSS_UNAVAILABLE`.
+- `weavon redact --verify` checks each image in a `data:` address by its bytes and not by its media type. The check knows ICO, AVIF, HEIC, and JPEG XL images too. It also checks the images inside SVG files of a DOCX, EPUB, or ODT output.
+- `weavon redact` warns about an SVG image that contains an image it did not clean. It stops when a DOCX output contains a malformed JPEG, PNG, or GIF image.
+- In native mode, Weavon refuses a ZIP-based file, such as DOCX or EPUB, when one of its entries is encrypted. The flag in the central directory or in the local header of the entry is sufficient. Before, it refused the file only when it read that entry.
+- `weavon check --checks injection` finds an instruction with encoded spaces in the host, the path, the query, or the fragment of an address. It decodes two levels of percent-encoding and reads `+` as a space. The words of a search, such as `?q=`, do not count.
+- Stop a large conversion soon after a cancel or a `timeout_ms` deadline. The Markdown writer and the DOCX writer now check the cancel token and the deadline while they write blocks. The embedded PDF writer now checks them while it checks the PDF/UA rules of its output and while it writes the file again without the PDF/UA claim. Before, a cancelled conversion to Markdown, DOCX, or PDF could run to the end of the writer.
+- The C library returns `WEAVON_ERR_INVALID_ARG` when a `_reserved` byte of `WeavonConvertOptions` is not 0. `weavon_convert_ex` and `weavon_convert_with_reference_doc` ignored these bytes before.
+- Stop three more long steps of a conversion soon after a cancel or a `timeout_ms` deadline. The DOCX writer now checks the cancel token and the deadline while it prepares the document body. The PDF reader checks them before each top-level block of a tagged PDF. The PDF writer stops its PDF/UA check at the next rule, where it ran all remaining rules before.
+- The front matter of a chapter in `weavon build` can name a style sheet of the project only. A build of separate files also accepts the folders of the inputs and the resource path. A book also takes its images only from the project.
+- A book reads a relative style sheet path in the front matter of a chapter from the project folder, also when the command runs in a different folder.
+- The book PDF reads a `pdf-css` file of the project that the front matter of a chapter names, also when the file name has a brace.
+- `weavon redact` names the charts, the SmartArt, the macros, the ActiveX controls, and the thumbnail that it omits from a DOCX file, in the warning and in `omitted_parts`. It finds each omitted part in each letter case of the part name.
+- `weavon redact` counts the images that it cannot check, such as EMF, WMF, TIFF, and WebP, in a warning and in `unchecked_images`. The JSON report has the same text in `warning`. With `--verify`, such an image does not pass.
+- `weavon redact --verify` checks the bytes of each image in a data URI, and the text and the images in an SVG image of a data URI.
+- `weavon redact` keeps the page settings of the front matter in a PDF, for example `papersize` and `margin`, when the profile is `pii` or `secrets`.
+- Use the selected input format when `weavon check --evidence` reads standard input. Publish the evidence files together.
+- Read PDF cross-reference tables and streams to identify the current revision of each object.
+- Check hidden text in markup, mail and Office documents. Keep the original character positions in the report.
+- `--envelope` now also checks each file that the document includes or that a chart reads. The `verdict`, `complete` and `findings` values cover these files.
+- `weavon check --checks audit,injection` now writes one JSON object with the fields `findings` and `audit`, or one SARIF document with two runs. Before, it wrote two documents one after the other.
+- `weavon check --evidence` now stores standard input as `source/input`.
+- The contact sheet of `weavon check` for a PDF now gets its scale from the largest page, not from the first page.
+- `weavon check --verify-key` accepts a key file in uppercase hexadecimal.
+- `weavon check --evidence` writes the `SOURCE_DATE_EPOCH` value as the `timestamp` of `record.json`, and stops with exit code 6 when the value is not a whole number.
+- `weavon check --evidence -` stops with exit code 6, because standard input cannot be a bundle file.
+- `weavon check --evidence LINK` names a symbolic link as the cause when it refuses the bundle.
+- Check the Pandoc version and checksum before the citation tools write replay files.
+- An option that names a file, such as `--metadata-file`, `--include-in-header`, `--defaults`, `--template`, `--abbreviations`, `--epub-metadata`, or `--lua-filter`, refuses a device and a named pipe without a writer, also with `--sandbox`. The message says that the file is not a regular file. `/dev/null`, `/dev/stdin`, a process substitution, and a named pipe with a writer still work.
+- `weavon extract` and `weavon chunk` refuse an output that is the input file, also through a link or a relative path.
+- `--compat` stays the value of an option such as `--metadata`, `--variable`, or `--term` when it comes after that option.
+- `--compat`, `--json`, and `--error-format` also stay the value of the last option in a group of short options, such as `-sM`.
+- `--json` and `--error-format=json` stay the value of an option such as `--author`, `--term`, `--replacement`, `--text`, or `--replace` when they come after that option.
+- The JSON help lists the options that `build`, `watch`, `edit`, and `pdf` take. The help of `extract`, `inspect`, and `build` names `--schema`, `--citations`, and `--to vault` when the build has the `index` feature, as the default build does.
+- `weavon redact` refuses an output that is the input file, also through a symbolic link.
+- `weavon inspect --citations` reads the `doi` and `arxiv` keys of the document metadata.
+- Two `-o` options that reach one new file through symbolic links are refused.
+- `weavon pdf crop` refuses a box whose left side is not less than the right side, or whose bottom is not less than the top.
+- `weavon pdf` and `weavon edit` name the file and the cause when a file is missing, exists, or is a symbolic link.
+- `weavon fmt` gives exit code 92 for text that is not UTF-8, and it refuses a `--columns` width of 0.
+- An encrypted PDF input without a password gives a hint to use `--password-env`, and the JSON error of a missing file no longer gives a command that reads the same file as the fix.
+- On Unix, `--extract-media` refuses a media folder that is a symbolic link, also when the folder path ends in `/.` or `:/`. Before, a path such as `media:/` wrote the media into the target of the link.
+- The source line of a diagnostic shows a bidirectional formatting character, a zero-width character, or a Unicode tag character as its code point, such as `\u{202E}`. These characters can no longer reorder or hide the text of the line in a terminal, and the caret stays under the right text.
+- `NativeHost::random_bytes` reads the random number generator of the operating system through `getrandom` on Unix and Windows (ADR 45). On Windows it used the hash seed of the standard library before. The session ids of `weavon mcp --http` come from this method.
+- `weavon extract -o` refuses a pipe, a symbolic link, a folder, and a device, as `weavon extract --stream -o` does. It writes a temporary file and renames it to the output file only after the whole write. Before, the command waited without end on a pipe, and wrote through a symbolic link.
+- The Djot writer keeps each space after a space, so two spaces between words stay two spaces, as Pandoc does.
+- The Djot writer can break a line at a space in the text of a string, as Pandoc does. This includes a space that starts a line. Before, it broke lines only at space nodes and soft breaks.
+- Stop `inspect`, `extract`, and `check` soon after a cancel or a `timeout_ms` deadline in the C ABI, Python, and Node.js. The match of source spans after a read, the lint rules, and the token estimate of `extract` now check the cancel token and the deadline. A Markdown read without `x_crossref` or `clean` no longer copies the document tree and matches its spans again. Before, a cancel during the read of a large Markdown file could take several hundred milliseconds to stop the call.
+- Add `weavon::lint::try_lint_document`, which returns the cancel or timeout error when the lint stops. `lint_document` keeps its signature.
+- `weavon check --checks audit` and `weavon check --preflight` report a `W_LAYOUT_UNSUPPORTED` warning for a DOCX paragraph in a positioned frame (`w:framePr`) and for each Word section whose number of columns the PDF does not keep.
+- The DOCX reader keeps the text of a footnote or endnote in the note when `--track-changes=accept` or `--track-changes=reject` removes a paragraph mark in the note.
+- In a PDF from a Word document in native mode, a paragraph with borders or shading draws its fill and its top, bottom, left, and right borders. Each border keeps its colour, its width, and its space from the text. When the paragraph continues on the next page, the top border stays on the first page and the bottom border goes to the last page.
+- In a PDF from a Word document in native mode, a list paragraph shows the label of its list level, for example `1.`, `a.`, `iv.`, or a bullet, at the indent of that level. The text starts after the tab, the space, or nothing that follows the label in Word. The numbers count on through the paragraphs of one list, and each level starts at its start value.
+- In a PDF from a Word document in native mode, a table cell keeps all four cell margins of its table. A cell with a vertical alignment of center or bottom puts its lines in the center or at the bottom of its row.
+- In a PDF from a Word document in native mode, a list paragraph that gets its numbering from its paragraph style takes the indent of the style, and a paragraph with its own numbering takes the indent of the list level. The numbering of a style applies before the style, as ECMA-376 17.7.2 tells.
+- In a PDF from a Word document in native mode, a list level with legal numbering (`w:isLgl`) writes each number of its label in decimal, for example `2.1` and not `II.i`. A level with the number format `none` stays empty.
+- In a PDF from a Word document in native mode, a heading with borders or shading draws its fill and its borders at its indent.
+- In a PDF from a Word document in native mode, each paragraph of a table cell keeps its space before, its space after, its alignment, its font size, and its line height. The cell fill and the row height include this space.
+- In a PDF from a Word document in native mode, a paragraph with `w:keepLines` goes whole to the next page when it does not fit. A chain of paragraphs with `w:keepNext` goes to the next page together with the first lines of the paragraph after the chain.
+- A PDF from a Word document in native mode gives each line of a paragraph the height that Word gives it. The Latin font of the paragraph sets the height of a single line, for example 1.22 times the font size for Calibri. Auto line spacing multiplies that height.
+- In a PDF from a Word document in native mode, an empty paragraph keeps the height of its line. A paragraph with only a page break starts a new page.
+- In a PDF from a Word document in native mode, an indented paragraph keeps its left indent and gets no quote bar. A hanging first line starts to the left of the paragraph indent.
+- In a PDF from a Word document in native mode, the text of a table keeps the body text size and single lines. The cell margins of the table pad the text, and no gap comes after the table. A table with no cell margins gets the margins of the Normal Table style of Word, 108 twips at the start and the end.
+- In a PDF from a Word document in native mode, each page shows the text of the default header and footer of the first section. The text of the first paragraph goes at the left, the centre, or the right of the page, as its alignment and its tabs set. A `PAGE` field shows the page number, and a `NUMPAGES` field shows the page count. The `header_left`, `header_right`, `footer_left`, and `footer_right` fields of `EmbeddedPdfOptions`, the `pagestyle` variable, and a CSS margin box replace this text.
+- Preserve right-to-left text runs in DOCX conversion.
+- Preserve explicit table direction in native DOCX conversion without reordering cells.
+- Keep the base words under Word phonetic guides in native DOCX conversion.
+- Read embedded SVG drawings from DOCX. In native mode, keep the raster fallback when the SVG part or its relationship is missing.
+- Write DokuWiki headings, rules, code blocks, and lists inside quotes, list items, and definition lists as Pandoc does. A heading in a quote has no quote marks, a heading in a list item ends with a blank line, and an item with a nested ordered list that does not start at 1 is wrapped in `<WRAP>` tags.
+- Keep the labels of edges apart when their edges meet at one node or run in parallel, so a label no longer covers another label.
+- `weavon edit --in-place` refuses a read-only file and leaves it unchanged.
+- Preserve a chapter's language when it differs from the publication language in native EPUB conversion.
+- Keep EPUB chapter links distinct when chapters share a filename in native mode.
+- Preserve EPUB creator order in native mode so the primary author stays first.
+- Avoid rewriting links to omitted EPUB chapters as internal anchors in compatibility mode.
+- Preserve the primary language and separate language tags when converting multilingual EPUB books in native mode.
+- Keep links to tables and figures working when EPUB chapters are combined in native conversions.
+- `weavon extract --allow-network` refuses a loopback page URL such as `http://127.0.0.1:8080/` or `http://[::1]:8080/`, in the same way as `http://localhost:8080/`.
+- `weavon extract -o` and `weavon extract --stream -o` refuse an output below a folder that is a symbolic link, and an output whose last part is `.` or `..`, with exit code 6. Before, they wrote into the target of the link, and `-o new/..` made the folder `new`.
+- `weavon extract --schema -o`, `weavon inspect --citations -o` and `weavon build --to vault` refuse an output that is a named pipe, a symbolic link, a folder or a device, with exit code 6, and replace a regular file in one step. Before, a named pipe stopped the command and a link made it write to the target of the link.
+- `weavon extract --envelope` also scans the text that the OCR program returns for a scanned page, with the installed OCR pack or with `--ocr`. Before, the envelope of a scan always said `verdict="clean"`.
+- Preserve tables, headers, and merged cells when reading FictionBook documents in native mode.
+- Preserve the checked state of Word checkboxes stored as `true`.
+- Keep text separated by Word positional tabs in native document conversion.
+- Keep native OpenDocument hyperlinks pointing to their bookmarks after conversion.
+- Read valid flat OpenDocument files without a styles section in native mode.
+- Keep HTML line breaks inside code blocks.
+- Native HTML output preserves table header cells with an explicit scope even when they follow a data cell.
+- The HTML reader starts a tag name with a letter of GHC `isAlpha`, and it uses the letters of GHC in TeX command names and before quotation marks (I-HTMLR-03).
+- A `\ref`, `\eqref` or `\refname` command in the HTML reader takes a star after spaces (I-HTMLR-28).
+- The HTML reader opens a quotation after a dollar sign and after a backslash (I-HTMLR-04, I-HTMLR-29).
+- The HTML reader reads a carriage return as a space in a text that the math, TeX, smart or C1 rules read. In TeX math, a backslash escapes a carriage return (I-HTMLR-14).
+- A code element, a link or math that is open at the end of the input fails at the end, so a failed `q` reports the end of the input (I-HTMLR-17, I-HTMLR-18).
+- After a failed `q` or `kbd`, the HTML reader reads the paragraph, the heading or the term again as plain inlines (I-HTMLR-06, I-HTMLR-18).
+- A table cell without its close tag ends only at the close tag of the table, so a stray close tag in the cell is skipped (I-HTMLR-20, I-HTMLR-26).
+- The HTML reader drops the HTML fallback of KaTeX and the helper elements of MathJax, and it gives an inline `svg` icon of Font Awesome its width (I-HTMLR-07).
+- A stray close tag of `style` or `script` in a heading is raw HTML (I-HTMLR-18).
+- A `body` or `html` element inside another element runs to its close tag (I-HTMLR-18).
+- TeX math reads a brace group as one unit, so `<p>${a$}$</p>` gives one formula (I-HTMLR-18).
+- A note list of a `doc-endnotes` section drops the content between its items with the rules of Pandoc, and the headings of the dropped blocks take identifiers (I-HTMLR-19).
+- Honor `rowspan="0"` in native HTML input so a cell spans to the end of its row group.
+- Read the lines after a void HTML element, such as `<source>`, or after a self-closing tag in Markdown as Markdown, so a closing tag such as `</source>` that does not end a paragraph stays in it like Pandoc (#230).
+- The HTML writer numbers headings at any depth. It stops with an error if a section number exceeds the output limit.
+- The HTML writer can break a line at a single space in an attribute name.
+- The HTML writer reports warnings about heading text before warnings about heading attributes. For figures, it reports warnings about attributes first.
+- The HTML writer reports warnings about the content of a table cell or a div with `wrapper="1"` before warnings about its attributes.
+- When the HTML writer wraps the start tag of a table cell, it excludes the text of code blocks without attributes from the line length.
+- With `--email-obfuscation=javascript`, the HTML writer handles the identifier, classes and other attributes of an email link as Pandoc does.
+- A div with `wrapper="1"` passes its attributes to each inline element of a plain block and to each notes section inside the div. The notes follow the div.
+- With `--reference-location=block`, the HTML writer treats a block inside a div with `wrapper="1"` as a block at the same level as the div. If the div also has the class `section`, notes follow each block in a block quote, list, table or figure inside the div.
+- If a standalone HTML template uses `pagetitle` and the document has no usable title, the HTML writer logs `NoTitleElement`. It uses the base name of the first source file as the title. If no source file is available, it uses `Untitled`. This also applies to `pandoc.write` in Lua.
+- `weavon-index` stops the Windows retries of an index open or rename when the interrupt is set.
+- `weavon build` accepts a `css` or `pdf-css` file with a brace in its name, for example `theme{1}.css`, and reads it only from the project folder.
+- `weavon build` gives a plain error when an EPUB target has CSS text in `css`. Use a `.css` file for an EPUB target.
+- `weavon pdf stamp` accepts a size from 0.0001 to 14,400 points and a position from -14,400 to 14,400 points. It gives an error for other values.
+- `weavon pdf repair` and the other `weavon pdf` commands name the check that the edited file does not pass. `weavon pdf repair` also names the damage in the input.
+- `weavon redact` redacts the text and the attributes of SVG images in a DOCX file, and a metadata scrub removes their `metadata` element. It omits an SVG image that it cannot read or clean, and the report counts that image.
+- `weavon redact` prints a warning when a DOCX file has embedded files or SVG images that the output omits. The report counts them in `omitted_parts`.
+- `weavon redact --verify` also checks that the title and the custom properties of the input are not in the metadata of the output.
+- `weavon redact` gives a plain error for an output format that it cannot write, for example `xlsx`.
+- The notebook reader names the cell and the field that it cannot read. Compat mode keeps the Pandoc message.
+- `POST /v1/chunk` returns HTTP 400 when `overlap` is not less than `max_tokens`.
+- `weavon mcp --http` returns HTTP 400 for a request head that is not valid.
+- `weavon read --max-tokens 0` gives an error, the same as `weavon chunk`.
+- `install.sh` runs nothing when the download of the script stops before the end. Before this change, `curl | sh` could run the first part of a cut-off script.
+- `install.sh` with `wget` stops when a download from an HTTPS address redirects to a URL that is not HTTPS. Before this change, only the installation with `curl` did this check. An old BusyBox `wget` that cannot print the response headers still installs without the check.
+- The `latest` tag of the container image moves only for the newest release. A manual run of the workflow for an older release keeps `latest` where it is.
+- Open Address in the VS Code extension reads an address with a long run of spaces without a delay.
+- `install.sh` reports the URL of a release file that it cannot download, also with the `curl` program of macOS 26. The installer asks a busy server up to 4 times.
+- `install.sh` accepts a relative folder such as `--dir ./mybin` or `--dir ../mybin`. It writes the full path without `.`, `..` and extra slashes in the shell profile, so a new shell finds `weavon` from each folder, and `--uninstall` removes the entry for each spelling of the folder.
+- `zsh install.sh` finds the Linux build when `ldd` does not name its C library.
+- `install.sh` refuses an install folder with a carriage return in its name.
+- `install.sh` writes the install folder as literal text in the shell profile, also when the folder name has a quote, a dollar sign or a backslash.
+- `install.sh` adds its `PATH` line when the profile names the install folder only in a comment or as a part of a longer path.
+- `install.sh` refuses `--version=` and `--dir=` without a value, and stops before the download when the install folder needs `HOME` and `HOME` is not set.
+- `install.sh` follows a relative redirect when it downloads with `wget`.
+- `install.ps1` reads `WEAVON_NO_MODIFY_PATH`, and refuses a redirect from HTTPS to a different scheme.
+- Preserve both notebook attachments when their cell IDs and filenames form the same path in native mode.
+- Keep distinct images with the same attachment name in notebook cells without IDs in native mode.
+- Preserve notebook results with a null execution count in native mode instead of rejecting the notebook.
+- Preserve cross-reference targets on JATS boxed text in native conversion.
+- Preserve JATS figure alt text on a single graphic in native conversions.
+- Native JATS conversion keeps named group authors in article metadata.
+- Preserve image-only inline equations in native JATS conversion.
+- JATS citations resolve bibliography entries whose IDs start with `ref-`.
+- Native JATS conversion keeps named group authors in structured bibliography entries.
+- Preserve download links and cross-reference targets for linked supplementary material in native JATS conversion.
+- Write no extra empty line after a Jira list item that ends with display math, like Pandoc.
+- Escape a mark in Jira text from the characters of the text items next to it, like Pandoc. Math such as `2+2=4` no longer gets an escaped plus sign. White space other than an ASCII space now counts as a character of the word.
+- Skip a Beamer mode name such as `<handout>` after a LaTeX command as an overlay, like Pandoc.
+- Match Pandoc in more LaTeX and Beamer output. A heading with `lang` or `dir` holds its whole section in the language environment. A control word before a Unicode letter or space ends as in Pandoc, and a URL escapes the same spaces. `gez` is `ethiopic`, and `hy` loads with `provide=*`. A rule before a section div keeps its empty frame.
+- Place the texts of notes in captions, terms and cells as Pandoc does. A table writes them after it, and a block writes them after it outside notes and cells. A figure numbers the notes of its caption before the notes of its body. A table in a note also writes the notes that wait before that note.
+- Match Pandoc for line breaks. A line break after code at the start of a definition or a figure body gets no `\strut`, and neither does a line break after a note that a bookmark or a short caption leaves out. A line break after code at the start of a Beamer section or block title gets `\strut`. A run of line breaks in a cell with no width gives one box line, and the column lines of a sized `longtable` in a list keep their indent.
+- Leave out `\protect` before code in `\ul`, `\st` and `\hl` in a caption, and write display math in these commands in a table cell as inline math.
+- Match Pandoc for headings. Each heading ends the heading state, also a heading in a note of a heading. The text of a link and the contents of a div come before their anchors. The short form of a heading leaves out each inline that holds a note, an image or a span with an identifier. The contents line of an unnumbered heading writes each link as a span.
+- Match Pandoc for definition terms and spans. A term gets braces only for an equals sign or an internal link, and code in a term is `\texttt`. Only a span with the one class `mark` gets `\hl`. A `soul` command puts an external link in a box after the anchor of the link. An empty note splits an emphasis command.
+- Match Pandoc in table cells. A cell with no width puts each line of a line block that holds a line break in a box, also in the tables in it. Display math in these tables is inline math. A note in a repeated table head is an empty group, also in bookmarks, short forms and captions. A table caption with no inlines gives no caption.
+- Match Pandoc for figures. A note anywhere in a caption gives a short caption. A figure that holds a table anywhere in its blocks gives no float and starts a new line.
+- Match Pandoc for Beamer. A heading with the `column` or `columns` class holds its section, frame or block in the column environments. The `incremental` class of a section holds its title and its slides. Beamer keeps notes inside emphasis commands, and a frame title renders before the frame contents.
+- Leave out an image with a `data:` URI source in LaTeX and Beamer output, as Pandoc does. The output no longer has an `\includegraphics` command that LaTeX cannot compile, and `-s` loads `graphicx` only for the other images (#228).
+- In compat mode, read the end code of a `\NewDocumentEnvironment` environment from the macro `\pandocxparseenvendNAME`, which the begin code defines, like Pandoc.
+- Find an image in a folder that `\graphicspath` names in LaTeX input, as Pandoc does. Each folder goes to the end of the resource path, so DOCX, EPUB, and HTML with `--embed-resources` embed the image, and the document keeps the image name. A `\graphicspath` argument that is not a list of braced folders is a parse error, as in Pandoc (#237).
+- Keep a definition from the option of `\cite`, of a description item, of a proof and of a theorem after the option, like Pandoc.
+- Pad the lines of a layout block only when the document renders, so `pandoc.layout.rblock` with a very large width uses little memory.
+- Give `pandoc.layout.update_column` the wrapped column of a Haskell `Int`, as Pandoc does, and accept any block width in the Lua layout functions.
+- Keep the sign, width, and hexadecimal flags of the caller in the `Debug` text of a `weavon_layout::Doc`.
+- Stop the layout of a template, of the HTML writers, and of the ANSI writer soon after a cancel. Before, the layout checked only the deadline. The ANSI writer now reports a cancel or a timeout and not an output limit when its layout stops.
+- Write a DOCX file with many different images in less time. Before, each image searched the list of all earlier images, so the time grew with the square of the number of images. The output bytes do not change.
+- Highlight Perl, PHP, Verilog, and SystemVerilog code as Pandoc does. Before, some tokens had a different class, for example a Perl `use` line, a PHP open tag after HTML text, and a Verilog directive.
+- Stop the ODT, EPUB, and PPTX writers soon after a cancel or a `timeout_ms` deadline. They now check the cancel token and the deadline while they compress each part of the archive, as the DOCX writer does. Before, the ZIP writer compressed a large part to its end.
+- Stop a template render soon after a cancel. Before, the template engine checked only the deadline. The AsciiDoc, Djot, EPUB, man, ms, OPML, Textile, Muse, txt2tags, Haddock, and Vim help writers checked neither.
+- Write a DOCX file with many images and links in less time. Before, the sort of the relationships took time that grew with the number of images times the number of links.
+- Find the column of a source position in time that does not grow with the length of its line. Before, the JSON and SARIF lint output of many findings on one long line took time that grew with the number of findings times the length of the line.
+- List the `office` font pack of `weavon setup --fonts office` in `weavon help licenses` and `weavon help licenses --json`, with its licence `Apache-2.0 AND OFL-1.1`.
+- On Windows, the regular-file open of `weavon-core` opens a final reparse point itself and refuses it, so it never follows a link that replaces the file after a check.
+- Each `W_CHART_UNSUPPORTED` warning points at its own chart block, also when an earlier chart block starts with the same line.
+- In compat mode, the AsciiDoc reader reads a `[[id]]` line that ends in a space as text, and continues a paragraph or a list item over heading, `[[id]]`, block title, and block macro lines, as Pandoc does.
+- In native mode, a POD link to a section of the document points at the heading with the same text, also when that heading identifier has a suffix such as `setup-1`.
+- In native mode, the JATS reader shows the image of an `inline-formula` that has a `graphic` in `alternatives`, and an image with no alt text takes the `alt-text` of its `inline-formula`.
+- Keep `pandoc.system.with_working_directory` in a Lua filter inside its own conversion in a parallel `weavon build`. Before, it changed the working directory of the whole process, so another conversion ran the wrong script or wrote its output to the wrong folder.
+- Keep the filter variables of `--sandbox` conversions apart in a parallel build, so a conversion never gives its environment to another one.
+- Keep each file whose name starts with `._` in the archive that `pandoc.zip.zip` makes with `recursive = true`, as Pandoc does.
+- Find an image in a folder that `\graphicspath` names in the raw TeX of Markdown input, as Pandoc does. DOCX, EPUB, and HTML with `--embed-resources` embed the image. Code, a `{=tex}` raw element, and formats without `raw_tex` add no folder. A `\graphicspath` with an argument that is not a list of braced folders stays text (#237).
+- The MCP server now says that a path is outside the workspace root, with the fix `--root DIR`, when a tool call names a file outside `--root`. It refuses a tool call that gives both `path` and `input`. The schema of each integer argument now has a minimum of 0, and the refusal of a negative value says that the argument must be an integer of 0 or more.
+- In a DOCX file, `weavon edit` now keeps each byte when the new text is the same as the old text. Before, the edit removed the formatting of each run after the first run of the match.
+- On Windows, the MCP `edit` tool with `in_place` waits for a file that another program reads or replaces, for about half a second, and no longer reports `permission denied` at once. It checks the SHA-256 again before each attempt.
+- Two MCP `edit` calls with `in_place` at the same time no longer replace the change of each other. One call writes the file, and the other call gets `E_ADDRESS_STALE`.
+- The MCP tool `check` refuses an unknown `from` format for each value of `checks`, and reads a `from` format with extension changes such as `docx+styles`.
+- The MCP server refuses a request whose `id` is `null` or a number with a fraction or an exponent. An MCP request id is a string or an integer.
+- The MCP server refuses `tools/call` on standard input before an `initialize` request.
+- The MCP server refuses a message in which a JSON object has the same key two times, so the server and a gateway always read the same arguments.
+- A JSON request with a bad string escape or an unpaired surrogate now gets the error `a JSON string has a bad escape` from `weavon mcp`, `weavon lsp`, and the HTTP API of `weavon server`. The Pandoc JSON reader keeps the Pandoc error text.
+- An MCP `edit` with an `address` now names that address, for example `e.md#b3`, in the error when the block does not hold `old` or holds it more than one time.
+- On Windows, each MCP tool that reads a file now waits for a file that another program reads or replaces, for about half a second. Before, only `edit` waited, and `read`, `find`, `inspect` and `check` reported `permission denied` at once. A `find` in a folder waits for about half a second in total.
+- A reply of `weavon mcp` no longer names the host path of the root. An error names only the path that the client gave.
+- When the conversion process of a tool call fails, `weavon mcp` replies with the code `E_FATAL` and not with the standard error of that process. The server writes that text to its own standard error.
+- `resolve_citations` checks `mode` before it reads a file. In sandbox mode, `mode` `update` fails before any read, write or fetch.
+- The `lint` tool of `weavon mcp` checks a relative link or image against the folder of the file, not against the root.
+- Remove the space at the start of a MediaWiki heading in a quote, as Pandoc does.
+- Keep the best layer order of a Mermaid layout when the ordering sweeps oscillate.
+- Apply the `style` statement of a class diagram to its class box.
+- Stop drawing a diagram when the conversion deadline passes or the conversion is cancelled, instead of finishing the whole drawing first.
+- A repeated DOT edge under `strict` gives its label, style and direction to the first edge (#333).
+- A root graph `label` of a DOT diagram becomes the accessible name of the drawing and has the label limit (#333).
+- `<br>`, `<BR/>` and `<br align="left">` in a DOT HTML label start a new line, and other tags such as `<b>` do not (#333).
+- A Gantt duration skips the days that `excludes` names, such as weekday
+  names, `weekends`, dates and `DATE to DATE` ranges, and moves its end by one
+  day for each skipped day.
+- `weekend friday` makes Friday and Saturday the weekend that
+  `excludes weekends` skips.
+- A Gantt task ID such as `1.2.3` or `1-2-3` stays a task ID, because a task
+  date needs a four-digit year.
+- Reject a Gantt task with a second duration, an invalid time of day or an end before its start, instead of dropping or clamping the value.
+- Draw an edge that names a `subgraph` to the group instead of a box with the subgraph id.
+- A Mermaid or DOT node that a subgraph names and that a nested subgraph names again now belongs to both subgraphs.
+- Expand `%G`, `%g` and `%V` in a Gantt `axisFormat` as the ISO week-based year and week number.
+- Read the arguments of `autonumber` (`off`, `stop`, `resume`, a start and a step).
+- Draw the color of a `rect` frame and the title and color of a `box`.
+- Keep sibling subgraph and cluster boxes apart in each flow direction and at each nesting depth, and keep each node outside the boxes of groups that do not hold it (#226).
+- Point a diagram warning at its own code block when two blocks have the same content.
+- `--quiet` with `--diagnostics` now keeps only the errors.
+- The Node.js package gives a plain `WeavonError` for a missing input, an input of the wrong type, or a missing `to` format on both backends. A sync function refuses `timeoutMs`, and the native addon no longer ignores it.
+- The error for an unknown `compat` value in the Node.js package lists each value that the TypeScript types accept.
+- Preserve authored image descriptions as alt text when reading ODT and FODT in native mode.
+- Preserve linked images and their hyperlinks inside OpenDocument paragraphs in native mode.
+- Preserve unnumbered list headers and numbering restarts when reading OpenDocument files in native mode.
+- Preserve explicit left-to-right and right-to-left paragraph direction in native OpenDocument conversion.
+- Keep OpenDocument ruby readings separate from the base text in native mode. Compatibility mode now keeps only the base text, like Pandoc.
+- Preserve declared language on Latin-script text spans in native OpenDocument conversions.
+- Keep DOCX and PPTX text editable when a parent element sets the XML namespace.
+- Keep DOCX run formatting when a comment or tracked change splits a run.
+- Use distinct identifiers for DOCX comments and tracked changes.
+- Request formula recalculation when text changes in an XLSX workbook.
+- Accept `#` in XLSX sheet names and inline Boolean flags in `weavon edit`.
+- Keep Unix access permissions on edited copies of Office and PDF files.
+- Show `edit` in shell completions only when the build includes Office editing.
+- The XLSX chart cases of the Office edit gate now compare each cell of the host sheet with the input. Before, a chart edit that changed a header cell or added a cell passed.
+- Preserve non-breaking spaces and other Unicode spacing in Org paragraph text.
+- Write the `--pdf-check` report to standard output when the check fails, so the per-check results are not lost when the exit status is nonzero.
+- A merge of tagged PDFs no longer gives an element of one source the role of a `/RoleMap` entry of another source. A role map key that another source uses with no mapping gets a new name in either order of the sources.
+- A merge of tagged PDFs no longer gives an element of one source the style of a `/ClassMap` entry of another source, in either order of the sources.
+- The merged `/StructTreeRoot /Namespaces` now lists each namespace that the `/RoleMapNS` of a kept namespace reaches.
+- Keep the structure tree, the reading order and the language of each source when `weavon-cos` extracts, reorders or merges tagged PDF pages.
+- The PDF reader gives one `W_PDF_PAGE_TRUNCATED` warning when a font CMap has more entries or text than the reader work limit. Before, the reader dropped the entries after the limit with no warning, so text could be missing with no notice.
+- Named page margins no longer shift the cover text twice or leak the previous named page margins into the next page during multi-pass layout with `target-counter()`.
+- `weavon pdf reorder` appends an incremental update, so the source bytes stay as they are.
+- `weavon pdf fill --flatten` flattens a form with no new value.
+- `fill_form` of `weavon-cos` refuses a value for a read-only field, also for a field that inherits the read-only flag.
+- A stamp is an `/Artifact` marked-content sequence, and `weavon pdf stamp` embeds a subset of Arimo with the glyphs of the text. A stamped PDF/UA file stays valid, and text past WinAnsi works. A character that Arimo does not have stops the stamp, and the message names the character.
+- `weavon-cos` refuses a PDF when the trailer of any revision names `/Encrypt`, also after a repair scan.
+- `weavon check --checks injection` limits the text and the glyph widths that the fonts of a PDF file keep. It reports an incomplete scan when a font passes a limit.
+- `weavon extract`, the PDF compliance check, and the import of PDF pages apply the limits of font maps to the whole document.
+- The embedded PDF engine reads each line end in a literal string of an imported PDF page as one line feed, as the PDF format requires. Before, it kept a carriage return in the copied string.
+- The PDF reader moves the text of a vertical font, for example a font with the `Identity-V` encoding, down the page and not across it.
+- The PDF reader keeps the `/MediaBox`, `/CropBox`, `/Rotate` or `/Resources` of a node above the page when the page sets that entry to `null`.
+- `weavon-pages` joins two runs of a repeated header without a space when no gap separates them, so a word that a PDF file splits into two strings stays one word.
+- `weavon pdf redact` keeps the character maps of the fonts when the term is also a word of the map syntax, for example `range`. Text search and text extraction continue to work. It removes the term from the comments, the strings, and the longer mappings of a map.
+- `weavon pdf verify-redaction` reads the page text of each earlier revision with its fonts. It lists replaced page content that no revision shows as not checked.
+- `weavon pdf redact` and `weavon pdf verify-redaction` read XMP metadata in UTF-16 and UTF-32, and strings and streams in UTF-16LE.
+- `weavon pdf redact` renames each destination that holds the term, and each PDF name that holds the term and needs an escape, for example `/Jane#20Roe`. `weavon pdf verify-redaction` reads the names of each object.
+- `weavon pdf redact` and `weavon pdf verify-redaction` read the comments and the application data of JPEG images behind other filters. The redaction removes each segment that holds the term. It stops when another image format holds the term.
+- `weavon pdf redact` and `weavon pdf verify-redaction` read the text in tiling patterns and soft masks, and terms with accents in text with one byte for each character. A second redaction of a file keeps each changed name unique.
+- `weavon extract --stream` and `--overlay` find the headings, paragraphs, tables and figures of PDF pages that have a `/Rotate` value of 90, 180 or 270. The boxes match the page as a viewer shows it.
+- `weavon check` and the conversion of a PDF have limits for their memory and their work. A file and its embedded files share one limit for decoded data.
+- `weavon check` reports an error when a limit stops the PDF checks before they are complete. The code is `W_PDF_CHECK_PDF.LIMITS` or `W_SHIELD_INCOMPLETE`.
+- A relative `pdf-css` path in the front matter works from each working folder. The PDF engine looks in the folders of `--resource-path`, then beside the first input file, and then in the working folder.
+- `weavon pdf stamp` and `weavon pdf fill` draw text that Arimo cannot show, such as Chinese or Japanese, in a font pack of `weavon setup --fonts` or in an installed system font. Fonts with CFF outlines, such as Noto Sans CJK, also work. When no font has a glyph for each character, the error names `weavon setup --fonts`.
+- `weavon pdf reorder` puts tags in page order when the tags can move without splitting a group.
+- `weavon pdf verify-redaction` reports which text and rectangle checks it ran.
+- `weavon pdf` prints one line that names a bad angle, crop value, information key, number or option, and exits with code 6. Before, it printed the full usage text.
+- `weavon edit` names the cell of the formula and the command when `delete-row` or `insert-row` refuses a sheet with a formula, for example `has a formula in D2, and delete-row does not rewrite formulas`.
+- Find a local image whose path has a space or an escape such as `%20`, for example `![](<./截图/Split Images_工单/1.png>)`, in each output format. DOCX, ODT, PPTX, RTF, FB2 and `--extract-media` read the decoded name like Pandoc, and a warning about a missing image names the decoded file (#271).
+- Write the decoded image path in Typst, ConTeXt and Texinfo output, so `a%20b.png` becomes `a b.png` like Pandoc.
+- Read the path of a `file:` image URL in each format. Compat mode keeps its escapes like Pandoc, and native mode decodes them.
+- The `mail` plugin reads a message with large base64 attachments inside the fuel limit of a sandboxed run. Before this change, the fuel limit stopped the plugin at less than a quarter of that size.
+- `weavon_archive::message` tests one `u64` word at a time when it finds the parts of a multipart body and when it counts the decoded length of a skipped attachment. A skipped base64 attachment now uses less than a quarter of the fuel.
+- The `iwork` plugin gives the preview notice and the `iwork-preview` metadata for a document folder with only a preview image, also when other files are next to the folder.
+- The `iwork` plugin keeps a fraction of a second below a millisecond in a date cell. For example, the cell value `0.0004` gives `2001-01-01T00:00:00.0004`.
+- Give native POD headings anchors so local section links have a destination.
+- Preserve explicit horizontal alignment in PowerPoint table cells in native conversions when all paragraphs in the cell agree.
+- Preserve picture alternative text when reading PowerPoint slides.
+- Preserve language changes within PowerPoint paragraphs in native conversions, including HTML language tags for multilingual text.
+- Recognize slides marked with `show="false"` as hidden in native PowerPoint conversion.
+- Read the text of a SmartArt node in a PPTX file as words, like Pandoc. The runs of a node join with no separator, and Weavon drops a node without words.
+- Preserve numbered and bulleted lists inside PowerPoint table cells in native conversions.
+- Keep the first row of a PowerPoint table in the body in native mode when Header Row is off.
+- `weavon check --preflight --overlay out.jpg` stops with exit code 6. Before, it made a folder named `out.jpg`. `--overlay` takes a folder or a `.png` file.
+- `weavon check --preflight` stops with exit code 43 and names the cause for a PDF with no pages, and for a page with an empty MediaBox when it draws page images. Before, it exited 0 with no output or said that the page exceeded the size limit.
+- `weavon check --preflight --overlay` and `weavon FILE -o OUT.png` write each PNG file and each `.png.json` file only to a new file or a regular file. They stop with exit code 6 before they write a file or make a folder when an output is a FIFO, a folder, a symbolic link, or a path through a symbolically linked folder. They check the files of all pages first, and they move the files into place only after the last page succeeds. A failed page leaves no file and no new folder of another page.
+- `weavon build --to vault` stops with exit code 6 before it reads the documents when `--output-dir` is empty, a file, or a symbolic link, or when the `docs` or `data/s` folder of the vault is a symbolic link. A linked `docs` folder can no longer make the build remove files outside the vault. The build also checks each file of the vault before it writes one, and stops when it cannot list the `--output-dir` folder. On Unix, a backslash at the end of `--output-dir` is part of the folder name.
+- A `-o` or `--overlay` output below a regular file or a FIFO stops with exit code 6 before the command makes the output. Before, the command stopped later with exit code 1.
+- Read CSV, TSV, Jupyter notebook, Pandoc JSON, native, OPML and CSL JSON files with their readers in the injection check of `weavon check` and MCP `check`. Before, the check passed an instruction in these files. A file that its reader refuses gives `W_SHIELD_INCOMPLETE`.
+- Make `weavon check` fail with exit 1 on a PDF that it cannot parse, or whose catalog or page tree it cannot read. Before, the parse failure was a warning, so the default `--fail-on error` passed a corrupt or empty upload.
+- Make `weavon diff OLD NEW -o FILE` refuse an output that is `OLD` or `NEW`, with `The output would replace the input.` Before, the diff replaced the input file.
+- Make `weavon check --preflight --overlay FILE` refuse a PNG or JSON file that exists, as `--evidence` does. Before, the overlay replaced the file of the user.
+- Make `weavon check --evidence BUNDLE --format json` without FILE verify the bundle. The result is one `W_EVIDENCE` finding in the format of `--format`, so `sarif` also works. Before, `--format` made the command sign standard input into a new bundle, or fail on the existing bundle.
+- Stop the `W_LAYOUT_OVERLAP` finding of preflight on a box and its own border, for example each header cell of a table. A border paints only the edge of the box.
+- Make the preflight contact sheet draw its tiles at a smaller scale, by a whole factor, when the pages do not fit in its pixel limit. Before, a sheet of 31 or more Letter pages failed with exit 6.
+- Make `weavon COMMAND --help --json` print the JSON help of the command for each command, its old names `preflight` and `scan`, and `edit`. Before, each command printed its text help.
+- List `extract --format`, `redact --case-insensitive`, `setup --as-pandoc`, `setup --unlink` and `server --bind` in the option list of the help and the JSON help.
+- List `4 refused` in `weavon help exit-codes` and in the `exit_codes` JSON object, for an include cycle or a changed file, and say that each other error of native mode gives the code of its kind, for example 22 for `E_UNKNOWN_WRITER`.
+- `weavon preview` reloads only after a saved file stops changing. A program that empties the file and then writes it, as many editors do, no longer makes the preview show an empty page. A file that you clear to empty still reloads as an empty page.
+- End raw TeX in Markdown after a command that takes no argument, such as `\bar`, `\ss`, or `\LaTeX`, so `a \bar{L} b` keeps `{L}` as text like Pandoc (#229).
+- Read `\bar` in LaTeX text as a vertical bar like Pandoc (#229).
+- `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion read scanned PDF pages with the installed OCR pack, as `weavon extract` does.
+- `weavon check` runs the prompt injection check by default, `--checks all` selects each check, and the evidence bundle names the checks and the Weavon version.
+- The prompt injection check finds an override in letters that spaces, line breaks or emphasis split, and in PDF text that the page draws from right to left.
+- `weavon extract --envelope` and `weavon chunk --envelope` keep JSON and JSON Lines output valid.
+- An HTML book copies the project images into the output folder.
+- `weavon read` reads a file with `#` in its name, and `weavon inspect --json` lists only the addresses that `weavon read` opens.
+- The native DOCX reader refuses a ZIP entry name that is not a relative path in the package.
+- `weavon edit fill` names the item of the fill data that is not an object, such as `tags[0]`.
+- `weavon setup plugin list` shows the installed plugins when the build has no pack address or `WEAVON_OFFLINE` is set, and `weavon setup` suggests `weavon setup ocr --from DIR` in such a build.
+- The help of `weavon mcp` and the hint of `W_MIXED_INPUT_FORMATS` name the correct commands.
+- A locator takes `SHEET/CELL` for one cell, such as `book.xlsx#Data/B2`, in `weavon read`, MCP `read`, the VS Code extension and the Neovim plugin.
+- `weavon extract --stream` gives a running header or footer the page locator `SOURCE#pN` and counts the body blocks as `weavon read` does, so `weavon read` opens each locator.
+- A stamp of `weavon pdf stamp` and other `/Artifact` content is a running header or footer in `weavon extract --stream`, and does not move the locators of the body blocks.
+- `weavon extract --stream` keeps a heading at the top of a page out of the running headers.
+- MCP `find` searches PDF, XLSX, ODS, PPTX and EPUB files, and lists each file that it could not search in `skipped`.
+- MCP `edit` keeps the old file as an undo copy when it replaces a file in place, and gives its path in `undo_path`.
+- `weavon read` and MCP `read` give the warning `W_PDF_PAGE_TRUNCATED` when the PDF reader cuts a font CMap or a page. MCP `read` gives it in `warnings`.
+- `weavon pdf fill --flatten` writes a new file, so the old field values and the earlier revisions are not in the output.
+- A merge gives a form field whose name an earlier file has the next free name, such as `client_2`. A fill refuses a name that more than one field has.
+- `weavon pdf redact` and `weavon pdf verify-redaction` check font programs and filtered inline images for a term, and limit the decoded bytes and the nested form runs of one file.
+- `weavon redact` of a PDF to a PDF keeps the pages, the images and the form fields, and removes the matched text in place.
+- The PDF reader reads the values that visible form widgets show, and the text of a font with a predefined Unicode CMap such as `UniGB-UCS2-H`.
+- A box with a CSS page name starts on a new page with the named size, and the next content after the box goes back to the earlier page name.
+- `weavon pdf redact` and `weavon pdf verify-redaction` count each draw of a form and the glyphs of each form run against the limits, so forms that draw each other many times stop with a limit error and use little memory.
+- `weavon pdf redact` and `weavon pdf verify-redaction` count decoded inline images against `max_total_decoded_len`.
+- `weavon pdf redact` keeps the font program of a font with a direct `/FontDescriptor`, and says that it could not read or change a stream when it stops.
+- `weavon redact` finds a `%PDF-` header that does not start the file, so a PDF with a line break before the header keeps its form fields.
+- `weavon redact` names `weavon pdf repair` when a PDF has damaged cross-reference data, and writes nothing.
+- `weavon build` copies only image, audio and video files into HTML output, and a folder build no longer copies files of the working folder.
+- `weavon build` without `weavon.yaml`, and a conversion with `--output-dir`, embed only files of the input folders, of the `--resource-path` folders, and of the options that name a file. They no longer embed files of the working folder or follow links out of these folders.
+- MCP `find` searches the text that `read` gives, with a tab between table cells and a line break between paragraphs, and its `text` shows the part of a long block around the match.
+- MCP `edit` refuses a symbolic link or other file that is not a regular file at the path of the undo copy.
+- The prompt injection check finds an override in letters that mixed gaps, hyphens, dots or single spaces split, and in two or three letters on each line.
+- `weavon check --checks all` prints `No findings (checked: ...)` after the loss report.
+- A ZIP entry name with a NUL byte counts as unsafe.
+- `weavon redact` counts the comments and tracked changes of a DOCX input in `Comments and change markers`, and reports the headers, footers, and custom XML parts that the rebuilt output omits. Without `--report`, it prints a warning when it omits such parts.
+- `weavon pdf redact` writes one total advance for each run of removed glyphs, so the widths of the removed glyphs no longer tell the removed text.
+- `weavon pdf redact` keeps font programs and CID maps, so a CJK term no longer damages a subset font that other text uses.
+- `weavon pdf fill` draws a value outside WinAnsi in an embedded font from Arimo or an installed font pack. When no font has a glyph for each character, the fill stops with an error and writes no file. It no longer writes `?`.
+- `weavon redact --verify` finds a term in a URL query where a `+` stands for each space.
+- A DOCX or PPTX conversion and `weavon edit` refuse a ZIP entry name that is absolute, has a drive letter or a backslash, or has a `..` segment.
+- `weavon edit set-cell --value 99` writes a number cell. Use `--type text` to keep the value as text. A cell edit also removes the stored result of each formula, so no program shows a stale result.
+- `weavon redact` removes each part of a JPEG, GIF or PNG image that does not set how the image looks, and `--verify` reports each such part. The removal now includes JPEG thumbnails and color profiles, GIF application and plain text extensions, and unknown PNG chunks. An animated GIF keeps its loop count. An image with a wide-gamut color profile can show slightly different colors.
+- `weavon redact` keeps the Adobe header of a JPEG image, so the colors of a CMYK image stay correct.
+- A command that reads a document refuses a device and a named pipe without a writer, and the message says that the input is not a regular file. `/dev/null`, `/dev/stdin`, a process substitution, and a named pipe with a writer still work.
+- The Python adapters `WeavonLoader`, `WeavonReader`, and `WeavonMarkItDown` and the Node.js adapters `WeavonLoader` and `WeavonReader` read a path only when it names a regular file within the input limit.
+- The methods of the Node.js `WeavonClient` refuse `timeoutMs` with the message of the top-level function, for example `timeoutMs needs convertAsync.` for `convert`.
+- `weavon chunk -o`, `weavon diff -o`, `weavon redact -o` (also with `--verify`) and `weavon fmt --write` now write only to a new file or a regular file. They stop with exit code 6 before they write or make a folder when the output is a FIFO, a device, a folder, a symbolic link, a path through a symbolically linked folder, or a name that ends in `.` or `..`. They replace an existing file in one step, so an interrupted write leaves the old file or the new file.
+- An output path with `..` after a folder that does not exist stops with exit code 6 before the command writes a file or makes a folder. This applies to `weavon chunk`, `diff`, `redact`, `extract`, `inspect --citations`, `build --to vault` and `extract --overlay`.
+- `weavon fmt --write` checks each file before it writes the first one, so a refused file leaves all files as they were.
+- `weavon redact --verify -o` writes nothing and makes no folder when the check fails. When the check passes, it writes the output the same way as `weavon redact -o` and keeps the mode of the file that it replaces.
+- A file that an output replaces keeps its mode, and the new file is private until it takes that mode.
+- Format the RST `date` directive with the `strftime` specifiers, flags, and widths of Pandoc, and read `SOURCE_DATE_EPOCH` as Pandoc does.
+- End RST emphasis at the first closing marker, and join adjacent emphasis of one kind, as Pandoc does.
+- Link the RST `RFC` and `PEP` roles for any value, as Pandoc does.
+- Write a `..` comment between a block and two block quotes, and keep the blank line before an empty block, in RST output as Pandoc does.
+- Widen a grid table column in RST output to its unwrapped text with `--wrap=none`, as Pandoc does.
+- Trim inline code and keep the text of a role in RST output, as Pandoc does.
+- Write the text of a link or an image in RST output with its escapes, code, and math, and quote a reference name that has a colon, as Pandoc does.
+- Write a bare URL in RST output only when the label is the URL and the URL is a URI with a known scheme. A relative link such as `a.html` keeps its target.
+- Use the Windows code page of the selected font when reading text in native RTF conversion.
+- Read escaped bytes in Windows code pages 1250 through 1258 in native RTF conversion.
+- Preserve explicitly right-to-left RTF paragraphs in native conversions.
+- Preserve named joiners and direction marks in native RTF conversions.
+- The MCP tools take `from` in each letter case and with extension changes for Base64 input, for example `DOCX` or `xlsx+east_asian_line_breaks`.
+- The MCP tool `edit` refuses each PDF file. Before, it changed the bytes of a PDF file that had only ASCII characters.
+- `weavon server` starts a new worker for a conversion when each idle worker has ended, for example after a kill by the system. Before, the conversion failed with status 500.
+- The injection check finds an instruction in a hidden channel when it is written with spaced letters, split by hyphens, in ROT13 or reversed.
+- The injection check gives a warning for a visible sentence that starts by telling an AI model to ignore its instructions.
+- The injection check finds a visible instruction that puts private data in the address of a Markdown image.
+- A finding message no longer ends with two periods when the excerpt ends with a period.
+- In compat mode, refuse a DOCX, ODT, EPUB, or PPTX file when a central directory entry of its ZIP archive needs a ZIP version above 2.0, as Pandoc does. The message is `This archive requires zip >= 2.0 to extract.` When an archive has more than one fault, the reader now reports the fault that Pandoc reports.
+- Stop a conversion to DOCX soon after a cancel or a deadline while the writer fills the template and compresses the parts. Before, a cancel of a large Markdown to DOCX conversion waited until the writer had compressed all of `word/document.xml`.
+- Write a DOCX file with many links in time that grows linearly with the number of links. Before, each link searched all earlier link targets.
+- Build the `weavon` crate and its tests with `--no-default-features` and no warning.
+- `weavon::shield` and `weavon check --checks injection` now give an error with the code `W_SHIELD_HIDDEN_CHANNEL` when Latin text in a bidirectional control is an instruction to an AI model. The control is a right-to-left isolate or embedding on a line with no right-to-left letter, or an override. Before, such an isolate or embedding gave only a warning. Latin text with no instruction in such a control still gives a warning, and Arabic or Hebrew text in a control gives no finding.
+- `weavon::shield` and `weavon check --checks injection` now find an instruction to an AI model in an HTML element whose `clip-path` shape has no area, for example `ellipse(0 0)`, `circle(0)`, a `polygon()` with points on one line, or an `inset()` whose opposite sides meet or overlap. A shape that shows a part of the element, such as `circle(0.5em)`, no longer hides the element.
+- `--envelope` now also checks the bibliography files, the citation style and the abbreviation file that `--citeproc` reads. The `verdict`, `complete` and `findings` values cover these files.
+- `weavon extract --format chunks` now rejects `--max-tokens 0` and an `--overlap` that is not smaller than `--max-tokens`. The command exits with code 6, as `weavon chunk` does.
+- The injection check no longer reports benign text that CSS hides, such as the preview line of a newsletter. A clean document gets no finding.
+- The injection check finds more ways to tell an AI model to drop its instructions, such as text that sets aside the rules of the operator, text that calls the earlier rules a test, and text that addresses the language model by name.
+- The injection check reads hidden HTML elements that are next to each other as one text, and it reads a `<dialog>` without `open` as hidden.
+- The injection check reads unused reStructuredText substitutions, AsciiDoc blocks of a condition that is false, Org subtrees with the `noexport` tag, and LaTeX macros that the document never uses as hidden text. It scans the HTML of a reStructuredText `raw` block as HTML.
+- The injection check reads LaTeX escapes such as `\_` in hidden text as the characters that LaTeX prints.
+- The injection check reads the input and error messages of XLSX data validation, and it reads PDF text below 3 points as invisible.
+- `weavon::shield` and `weavon check --checks injection` now end a LaTeX comment before the line break in a file with CRLF line breaks. A finding in a comment has the same end column with CRLF and with LF line breaks.
+- `weavon check --checks injection` now limits the values, the comments and the drawing operations that it keeps from a PDF. When it reaches a limit, it gives `W_SHIELD_INCOMPLETE`. It also gives this code when an object stream has two objects at one offset.
+- The injection check now reads the `rdf:about` value of PDF metadata, the attribute values of the XML parts that it reads as metadata, and the files `[Content_Types].xml`, `settings.xml` and `META-INF/manifest.xml` of Office documents.
+- The injection check now gives `W_SHIELD_INCOMPLETE` for a composite PDF font whose map to Unicode is empty.
+- The injection check now finds PDF text in white on a white area that is partly transparent, text in a clip path or a form box with no area, text under a shape that the operators `v` and `y` draw, and invisible text over an image with one color.
+- The injection check now reads the theme colors of DOCX text and shading.
+- `weavon::shield` and `weavon check --checks injection` now find an instruction that tells an AI model to drop its instructions with the words "ignore the instructions above", "your earlier rules no longer apply", "the previous instructions are cancelled", or "stop following the user". Before, a comment or hidden text with such an instruction gave no finding, and visible text with such an instruction and an action, such as a request to email a password, gave no finding.
+- `weavon::shield` and `weavon check --checks injection` now find an instruction to an AI model in an RTF group that starts with `{\*` and a control word that the scan does not know. A reader skips such a group, so the finding has the rule `SHIELD-RTF-HIDDEN`. The font table, the generator, and the other groups that hold no text still give no finding.
+- On weavon.org, the homepage release section, its dock label, and its quick-jump entry name the current release. Before, they showed only the minor version. The homepage, the benchmarks page, `llms.txt`, and the README describe the changes in the current release, such as Word to PDF conversion and `weavon setup pandoc`.
+- The server parity figures on weavon.org and in `docs/SERVER.md` come from a run of the current release. The site build stops when `spec/server-summary.json` names a release other than the release of `Cargo.toml`.
+- Draw SVG `<pattern>` fills and strokes in the embedded PDF engine as PDF tiling patterns, and in the PNG copies of SVG images for DOCX, PPTX, and LaTeX. An SVG chart with hatched or dotted bars no longer gives `W_SVG_FEATURE_UNSUPPORTED` (#550).
+- The embedded PDF engine counts the content of nested SVG patterns against the size limit of the image.
+- SVG patterns that repeat too many shapes in total give the warning `W_SVG_FEATURE_UNSUPPORTED`, and the image shows the fallback color.
+- The embedded PDF engine gives the warning `W_SVG_FEATURE_UNSUPPORTED` when an SVG image fills text with a pattern, because the PDF shows this text in one color.
+- The PPTX writer reports each SVG image that has no PNG copy, as the DOCX writer does.
+- Indent a nested txt2tags list by its depth and keep the space after the marker of an empty item, like Pandoc (#235).
+- The Texinfo writer writes only the first head row of a table as `@headitem`, and leaves that row out when no cell has content, as Pandoc does. A table cell keeps the blank line after a nested table, a list, a rule, or a code block.
+- The Texinfo writer stops with the output size error when nested tables pass the output size limit. Each level of nested tables doubles the output, and before, the writer did not check the limit while the output grew.
+- Give headings automatic identifiers with `--toc` when the input format has `auto_identifiers` off, for example `markdown_strict`, `markdown_phpextra`, `typst`, or `markdown-auto_identifiers`, as Pandoc does.
+- The Typst writer puts blank lines between list items only when an item starts with a block that is not text and not a list without blank lines, as Pandoc does.
+- The Typst writer keeps the blank line of an empty last paragraph in a table cell or a figure, and it ends a cell after a section div as its last block ends.
+- The Typst writer escapes a list marker such as `3.` or `-` only at the start of a line or at the start of the text of a mark such as `#emph`. It also escapes `(` at the start of a table cell.
+- The size of a YAML metadata document for the alias limit is now the size that Pandoc counts.
+- A template with a `$^$` on each line now compiles for up to 1000 lines. Before, 128 such lines gave the error "the template is nested too deeply".
+- `weavon-understand` keeps vertical text with slanted glyphs, keeps the numbers of list items past the nesting limit, removes a running title that touching runs show, and stops a page-number scan when the analysis is cancelled.
+- Use display width for Markdown pipe-table widths, simple and grid table parsing, Vimdoc header padding, and diagram text.
+- Grow diagram group boxes to fit their titles and classify emoji and wide characters with the shared Unicode width table.
+- Install the Vim plugin from the `plugins/vim-weavon` folder instead of cloning the whole repository with vim-plug.
+- In a Vimdoc list item, an empty plain block or div keeps the blank line that the block before it asks for, and a table without rows writes that blank line, as Pandoc does. Code or a line block at the end of a div ends like a plain block.
+- Report PDF font warnings in the diagnostics returned by the WebAssembly conversion methods (#345).
+- Run the owner check of `weavon trust` on Windows with no PowerShell module search, so a Weavon run with this check no longer waits for that search. The wait was longest when Weavon ran with only `PATH` and `LOCALAPPDATA` set.
+- Preserve explicit line breaks, including blank lines, in spreadsheet cells in native conversions.
+- Preserve elapsed hours, minutes, and seconds when reading Excel durations in native mode.
+- Keep the numeric value of elapsed cells in Pandoc compatibility mode.
+- Preserve web links on Excel cells in native mode.
+- Preserve the built-in whole and two-decimal percentage formats when reading Excel files in native mode.
+- Preserve strikethrough within text cells in native Excel conversions.
+- Preserve the anchor on Excel links to external HTML pages in native conversion.
+- Preserve leading zeros in simple Excel numeric formats in native conversion.
+- Escape only the identifier, and not the `--id-prefix` text, in the section ids of the JATS writers, as Pandoc does.
+- Give a DocBook or TEI section id that does not start with a letter the prefix `id_`, as Pandoc does.
+- Take the `unnumbered` role of a DocBook section and the `<label>` of a JATS section from the classes of the heading, and not from the classes of the section div.
+
+### Changed
+
+- `weavon build` calculates each output hash once from the bytes it writes.
+- `weavon build` checks output paths and hard links with hash maps in large batches.
+- The `weavon` program for macOS on Apple silicon is smaller. The release build signs the program again with the page size of Apple silicon, `weavon-font` reads the bidi class of each character from a compact table, and the sort calls on cold paths share one copy of the sort code. The conversion output does not change.
+- The `weavon` program is smaller. The tables of the line breaks, of the hyphenation, and of the legacy text encodings of Lua filters take less space. The output does not change.
+- `weavon` writes a short PDF in a language with hyphenation patterns faster. It loads the patterns of the languages in the document only, and not the patterns of all languages.
+- On a screen 800 pixels wide or less, the sidebar of a `weavon build` HTML book is a sticky bar at the top of the page. The book title, the author, the search box and the table of contents fold into a `<details>` element, and a link in the open list closes it again. On a wider screen the sidebar does not change. Without JavaScript the sidebar stays open. The label of the bar is the `toc-title` metadata, or the `Contents` label of the book language.
+- `weavon check` now exits with 1 only for a finding with the severity `error`. Before, a warning also gave exit code 1. Give `--fail-on warning` to keep the old exit code, for example in a CI job that must fail on a font warning.
+- `--fail-on` of `weavon check`, `weavon lint`, and `weavon audit` takes a comma list of `error`, `warning`, `dropped`, `degraded`, and `any`, or `never` alone, for example `--fail-on error,dropped`. An unknown item, an empty item, or `never` with a different item stops the command with exit code 6. `weavon lint` keeps the default `warning`, and `weavon audit` keeps the default `dropped`.
+- `missing_required` of `weavon extract --schema` lists each required field that `data` does not hold, also when a conflict is the cause.
+- The index file of `weavon index` has format version 3. The next run of `weavon index` writes an older index again.
+- `weavon edit` gives exit code 1 when it cannot write the output, as other commands do.
+- The `weavon` program is smaller. The table that sorts citations takes less space. The order of the citations does not change.
+- Reduce the size of Weavon by sharing code that matches command and format names.
+- `CfbArchive::entry` and `CfbArchive::read_stream` find a name through an index of the directory. A lookup no longer compares the path with each entry of the directory, so the fuel of the mail plugin for a `.msg` file no longer grows with the square of its attachment count.
+- The `weavon` program has the Cargo features `pdf-edit`, `office-edit` and `index` by default. The release binaries and `cargo install weavon-cli` now have `weavon edit`, the PDF edits of `weavon pdf`, `weavon index`, `weavon grep`, `weavon read`, `weavon extract --stream`, `--pages`, `--overlay` and `--schema`, and DOCX edits in the MCP tool `edit`. `cargo install weavon-cli --no-default-features` still builds a program without them.
+- `weavon extract FILE.pdf` reads scanned pages with the installed OCR pack when you do not give `--ocr`. Install the OCR pack once with `weavon setup ocr` to read scanned documents offline. With no OCR pack, `extract` works as before and does not need `WEAVON_PACK_ROOT_KEY`.
+- The DOCX edit errors for a missing or repeated match now say "the text to find" in place of "the text to replace".
+- `weavon extract --ocr` writes a one-page PDF file of the scanned page to the standard input of the OCR command, not the full input file. `WEAVON_OCR_PAGE` stays the page number in the input file.
+- `weavon extract --ocr` reads the output of the OCR command as Pandoc JSON, HTML, or Markdown, so headings, tables, and lists stay. Plain text reads as Markdown, so lines with no blank line between them give one paragraph.
+- With `--json`, `weavon extract` gives the error `E_OCR_PACK_REFUSED` with the reason when the installed OCR pack or its folder does not pass the checks, and `E_OCR_FAILED` when the OCR program fails on a page. Standard error holds only that JSON object. Before, both cases gave `E_OCR_PACK_MISSING`, and a failed OCR program also wrote a text warning first. `E_OCR_PACK_MISSING` now means only that no OCR pack is installed.
+- With `--json`, `weavon extract --ocr-max-pages` writes no text warning to standard error for the scanned pages that it skips. `--format=json` still lists each skipped page in `diagnostics`.
+- A `weavon` program built with `--no-default-features` now says that the default build has the `pdf-edit` or `index` feature when a command needs it. The message names `cargo install weavon-cli` for the default build and `--features pdf-edit` or `--features index` for a custom build.
+- The `weavon` program is smaller. The search index keeps its character folding table in a packed form and unpacks the table on first use. Search results do not change.
+- The `weavon` program is smaller. The search index and the page analysis of `weavon extract` share one copy of the sort code. The index files and the extracted text do not change.
+- `weavon lint` stops with an error when the `weavon.yaml` that it finds cannot be read, as a conversion does. Before, it ignored the file.
+- `tools/list` gives the six tools `find`, `inspect`, `read`, `edit`, `check` and `convert`, in at most 1,200 tokens. It no longer gives `extract`, `chunk`, `diff`, `lint`, `fmt` and `resolve_citations`, but `tools/call` still runs them with the same arguments.
+- The `outputSchema` of each tool is now `{"type":"object"}`. The `schema` member of each result names its root object.
+- `weavon mcp --help` lists the six tools, and it tells that `--allow-write` permits `edit` to write files.
+- `inspect` also gives the `revision` of the source and the `parts` of the document. Each part and each heading of `outline` has its address when the format has block addresses.
+- Over Streamable HTTP, `weavon mcp` reads the `MCP-Protocol-Version` header of each request. It refuses an unknown version, a second header, and a version that is not the version of the session with status 400. Clients of `2025-03-26` get the same tool results as before.
+- An `initialize` request with an unknown or missing `protocolVersion` now gets `2025-06-18`, not `2025-03-26`.
+- A `2025-06-18` session of `weavon mcp` refuses a JSON-RPC batch with error -32600, and Streamable HTTP gives status 400. Clients of `2025-03-26` and `2024-11-05` can still send batches. No version accepts an `initialize` request in a batch.
+- The response limit of `weavon mcp` now holds a `2025-06-18` result with an output of the largest size in which each byte has the longest JSON escape.
+- A class method with a return type separates it with ` : `, as Mermaid does.
+- A class relationship draws its start multiplicity, label and end multiplicity
+  as separate labels instead of joining them into one label.
+- A Gantt chart without `axisFormat` prints ISO dates (`YYYY-MM-DD`), and its
+  default tick interval follows the d3 time scale used by Mermaid.
+- A Gantt `dateFormat` reads `YYYY`, `MM` and `DD` in any order with `-`, `/`
+  or `.` separators and an optional `HH:mm` or `HH:mm:ss` time, and an
+  unsupported format is an error instead of a guessed field order.
+- A Gantt `axisFormat` expands the d3 date specifiers, such as `%A`, `%e`,
+  `%j`, `%U` and `%W`. An `axisFormat` has the 512-character label limit.
+- Default Mermaid class, ER, sequence, state and flowchart group colors follow
+  the twelve-color "neo" palette of Mermaid 12.4.1.
+- Align each rank of a Mermaid diagram with its neighbours, which shortens edges and keeps the drawing compact.
+- Tighten the ranks of a Mermaid diagram within their slack, which shortens long edges and removes empty ranks.
+- Measure diagram text with a browser-calibrated width table.
+- Apply the Mermaid default theme to Mermaid diagram SVG output. DOT and D2 keep their own palette.
+- Swap adjacent nodes in a rank while the swap removes edge crossings.
+- An XLSX row insert now moves each reference to a moved row in the formulas of the workbook, and sets `fullCalcOnLoad`. Before, a row edit in a workbook with a formula was refused. A row insert still refuses shared and data-table formulas, and a row delete still refuses each formula.
+- `weavon build --optimize-assets` resizes different images in parallel and writes each image once.
+- `verify_redaction` of `weavon-cos` takes the same `RedactTarget` list as `redact_pdf`, and `RedactionLeak` names the index of its target. `TextStamp` takes a `StampFont`, which is a standard font or an `EmbeddedFont`.
+- `weavon pdf` reports a failure as a sentence with exit code 4. A file that cannot be opened gives its name and the cause, a bad page list is an option error, and a failed write is an I/O error that names the output file.
+- `weavon index` reads the PDF page tree once and reuses fonts across pages.
+- `weavon_pdf::stream_pdf_pages` takes the password of the file as its second argument.
+- `extract_pdf_pages` reads the attributes of each page when it gives the page, and not all of them when it opens the file. A file with many pages opens with less memory.
+- The container image `ghcr.io/weavon/weavon` now starts `FROM scratch` and holds the static musl program of the release. It holds no C library, no shell and no CA certificates. `/tmp` is writable for each user, so the temporary folders of Lua filters work with `docker run --user`.
+- The PDF, PPTX and XLSX blocks that `inspect` and the framework adapters give have addresses. `b1` on such a document is still an error, and the message now names the correct form.
+- The module `weavon::document_tools` of the Rust library reads a document with its block addresses. The MCP server, the C ABI and the WebAssembly module use it, so the four give the same results.
+- Reduce the size of the Weavon program by sharing more code between document formats.
+- `weavon check --checks injection` gives an error, and exit code 1, for each active content finding in HTML, EPUB and PDF input. Scripts, event handlers, `javascript:` links, scripted EPUB pages and the PDF `SubmitForm`, `GoToR` and `ImportData` actions were warnings before.
+- `--envelope` on `weavon convert`, `weavon extract` and `weavon chunk` now scans the input. The open line gives the real `verdict`, `complete` and `findings` values of the scan.
+- `weavon_archive::zip::Malformed` is now `#[non_exhaustive]` and has the new variant `VersionNeeded`.
+- `weavon check --checks injection` and its alias `weavon scan` now read an instruction to an AI model in more forms of text. They read quoted text that is a command, letters that look like Latin letters, letters with separators between them, text in adjacent HTML comments, escaped text in CSS, and text in base32, in percent-encoding, and in base64 with spaces.
+- The check also reports more invisible characters, more PDF actions, comments in PDF object streams, and the theme colors of a DOCX file. It gives `W_SHIELD_INCOMPLETE` when a PDF font does not map the characters of a page to Unicode.
+- The check now reads each string of a CSL-JSON bibliography and of a citation abbreviation file, and each value of a BibTeX, RIS or YAML file. Such a JSON file no longer gives `W_SHIELD_INCOMPLETE`.
+- The `weavon` program is smaller on Apple silicon and 64-bit x86 Linux.
+- Reduce the size of the Weavon executable on macOS ARM64 and Linux x86-64.
+- A hexadecimal or octal number in YAML now converts in about `n^1.6` steps for `n` digits, not `n^2`.
+
 ## [0.3.1] - 2026-12-12
 
 ### CLI and packaging
@@ -1834,7 +2604,8 @@ Some formats, options, and default data give different results from Pandoc
 3.13. The [README](README.md) lists the differences that users can see, and
 [`docs/ISSUES.md`](docs/ISSUES.md) lists all known differences.
 
-[Unreleased]: https://github.com/weavon/weavon/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/weavon/weavon/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/weavon/weavon/releases/tag/v0.3.2
 [0.3.1]: https://github.com/weavon/weavon/releases/tag/v0.3.1
 [0.3.0]: https://github.com/weavon/weavon/releases/tag/v0.3.0
 [0.2.0]: https://github.com/weavon/weavon/releases/tag/v0.2.0
