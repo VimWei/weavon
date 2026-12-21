@@ -399,7 +399,13 @@ fn an_overlay_box_shows_each_block_with_its_kind_and_its_locator() {
             OverlayKind::Figure,
             OverlayKind::Footer,
         ])
-        .map(|(order, kind)| (kind, Some(order), format!("q%233.pdf#p7/b{order}")))
+        .map(|(order, kind)| {
+            let locator = match kind {
+                OverlayKind::Header | OverlayKind::Footer => "q%233.pdf#p7".to_owned(),
+                _ => format!("q%233.pdf#p7/b{}", order - 1),
+            };
+            (kind, Some(order), locator)
+        })
         .collect();
     assert_eq!(found, expected);
     for (shown, block) in boxes.iter().zip(&understood.blocks) {
