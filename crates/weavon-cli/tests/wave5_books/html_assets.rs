@@ -115,3 +115,54 @@ fn an_html_build_copies_only_media_files_of_the_input() {
         assert!(out.join("img/photo.AVIF").is_file(), "{out:?}");
     }
 }
+
+#[test]
+fn a_folder_build_from_the_parent_folder_embeds_only_files_of_the_folder() {
+    let work = Work::new("folder-embed-parent");
+    let secrets: [(&str, &[u8]); 3] = [
+        ("parent_secret.txt", b"parent secret"),
+        ("parent.png", b"GIF89a parent"),
+        ("parent_upper.PNG", b"GIF89a upper"),
+    ];
+    for (name, bytes) in secrets {
+        work.write(name, bytes);
+    }
+    work.write("proj/inside.gif", b"GIF89a inside");
+    work.write("proj/inside.css", "p { color: teal; }\n");
+    work.write(
+        "proj/doc.md",
+        concat!(
+            "---\nheader-includes: |\n  <style>@import \"inside.css\";</style>\n---\n\n",
+            "![x](../parent_secret.txt) ![p](../parent.png) ![u](../parent_upper.PNG)\n\n",
+            "![i](innocent.png) ![o](outside_img.png) ![s](bad_svg.svg) ![b](inside.gif)\n\n",
+            "<img src=\"../parent_secret.txt\" />\n",
+        ),
+    );
+    #[cfg(unix)]
+    for (link, target) in [
+        ("innocent.png", "../parent_secret.txt"),
+        ("outside_img.png", "../parent.png"),
+        ("bad_svg.svg", "../parent_secret.txt"),
+    ] {
+        std::os::unix::fs::symlink(target, work.path("proj").join(link)).expect("make a link");
+    }
+    let encode = weavon_archive::media::base64_encode;
+    for (out, args) in [
+        ("out_embed", &["build", "--embed-resources"][..]),
+        ("out_standalone", &["build", "-s", "--embed-resources"]),
+        ("out_selfcont", &["build", "--self-contained"]),
+        ("out_plain", &["-s", "--embed-resources"]),
+    ] {
+        let fixed = ["proj", "--output-dir", out, "-t", "html", "--no-cache"];
+        let run = run_in(&work.0, &[args, &fixed[..]].concat());
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        let html =
+            std::fs::read_to_string(work.path(&format!("{out}/doc.html"))).expect("read the page");
+        let standalone = out != "out_embed";
+        assert_eq!(html.contains("color: teal"), standalone, "{args:?}");
+        assert!(html.contains(&encode(b"GIF89a inside")), "{args:?}");
+        for (name, bytes) in secrets {
+            assert!(!html.contains(&encode(bytes)), "{args:?} embeds {name}");
+        }
+    }
+}
