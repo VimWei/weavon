@@ -657,7 +657,15 @@ fn extract_envelope_scans_the_text_of_the_installed_ocr_pack() {
             let output = work.weavon(&["extract", "scan.pdf", "--envelope", "--format", format]);
             assert!(output.status.success(), "{format}: {}", stderr(&output));
             let text = stdout(&output);
-            let open = text.lines().next().unwrap();
+            let open = match serde_json::from_str::<serde_json::Value>(text.trim_end()) {
+                Ok(json) => format!(
+                    " verdict=\"{}\" complete={} findings={}>>>",
+                    json["verdict"].as_str().unwrap(),
+                    json["complete"],
+                    json["finding_count"]
+                ),
+                Err(_) => text.lines().next().unwrap().to_owned(),
+            };
             assert!(
                 open.contains(&format!(" verdict=\"{verdict}\" complete=true findings=")),
                 "{case} {format}: {open}"

@@ -84,10 +84,21 @@ pub(crate) fn scan_reads(
     Ok(())
 }
 
-pub(crate) fn wrap(text: &str, meta: &EnvelopeMeta, source: Option<&str>) -> Result<String> {
+/// Wraps `text` in the envelope. JSON or JSON Lines `text` gets the one-line
+/// JSON form, so that the output stays valid JSON and JSON Lines.
+pub(crate) fn wrap(
+    text: &str,
+    meta: &EnvelopeMeta,
+    source: Option<&str>,
+    json: bool,
+) -> Result<String> {
     let mut meta = meta.clone().with_boundary_token(random_boundary_token()?);
     meta.source = source.map(str::to_owned);
-    let mut wrapped = UntrustedEnvelope::wrap_text(text, meta);
+    let mut wrapped = if json {
+        UntrustedEnvelope::wrap(text, meta).json().to_owned()
+    } else {
+        UntrustedEnvelope::wrap_text(text, meta)
+    };
     wrapped.push('\n');
     Ok(wrapped)
 }

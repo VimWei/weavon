@@ -175,7 +175,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     if let Some(facts) = envelope_facts {
         let source = (input != "-").then_some(input.as_str());
-        result = crate::envelope::wrap(&result, &facts.into_meta(), source)?;
+        let json = format == FormatId::Json || format == "chunks";
+        result = crate::envelope::wrap(&result, &facts.into_meta(), source, json)?;
     }
     write_regular_output(output.as_deref(), result.as_bytes(), "-o takes")?;
     Ok(0)
