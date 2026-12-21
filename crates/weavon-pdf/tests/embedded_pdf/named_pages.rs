@@ -3,6 +3,14 @@ use super::*;
 /// Renders a document with a style sheet and returns the text of each page,
 /// read from the decompressed content streams in page order.
 fn render_pages_with_css(document: &Pandoc, css: &str) -> Vec<String> {
+    render_boxes_and_pages(document, css)
+        .into_iter()
+        .map(|(_, page)| page)
+        .collect()
+}
+
+/// Returns the `/MediaBox` and the content of each page.
+fn render_boxes_and_pages(document: &Pandoc, css: &str) -> Vec<(String, String)> {
     let options = EmbeddedPdfOptions {
         css: Some(css.to_owned()),
         ..EmbeddedPdfOptions::default()
@@ -14,7 +22,7 @@ fn render_pages_with_css(document: &Pandoc, css: &str) -> Vec<String> {
     let inflated = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
     let maps = unicode_maps(&inflated);
     let file = decode_with(&maps, &inflated);
-    let mut pages: Vec<String> = Vec::new();
+    let mut pages = Vec::new();
     let mut rest = file.as_str();
     while let Some(at) = rest.find("/Type /Page /") {
         let dict = &rest[at..rest[at..].find(" 0 obj").map_or(rest.len(), |e| at + e)];
@@ -23,8 +31,12 @@ fn render_pages_with_css(document: &Pandoc, css: &str) -> Vec<String> {
                 .chars()
                 .take_while(char::is_ascii_digit)
                 .collect();
+            let media_box = dict
+                .split("/MediaBox [")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next());
             if let Some(stream) = stream_of(&file, &number) {
-                pages.push(stream);
+                pages.push((media_box.unwrap_or_default().to_owned(), stream));
             }
         }
         rest = &rest[at + 1..];
@@ -153,10 +165,10 @@ fn group_pages_counts_the_current_named_group() {
         let start = text.rfind(" Tf (").map_or(0, |i| i + " Tf (".len());
         text[start..].split(')').next().unwrap_or("").to_owned()
     };
-    assert_eq!(footer(0), "1 / 3");
-    assert_eq!(footer(1), "2 / 3");
-    // A block without a `page` property keeps the name of the page before it,
-    // so the body group runs to the last page.
+    assert_eq!(footer(0), "1 / 2");
+    assert_eq!(footer(1), "2 / 2");
+    // A block without a `page` property is on a page without a name, so the
+    // body group ends before it and the count is of all pages.
     assert_eq!(footer(2), "3 / 3");
 }
 
@@ -345,4 +357,60 @@ fn a_heading_in_a_list_keeps_the_table_of_contents_anchor_of_its_own_page() {
         .and_then(|digits| digits.parse::<usize>().ok())
         .unwrap_or_else(|| panic!("no page number in {contents}"));
     assert_eq!(printed, chapter_page + 1, "{contents}");
+}
+
+#[test]
+fn a_named_page_in_the_middle_of_a_page_starts_a_new_page_and_ends_with_its_box() {
+    let css = r#"
+        @page { size: 595pt 842pt; margin: 72pt; }
+        @page wide { size: 842pt 595pt; }
+        .wide { page: wide; }
+    "#;
+    let document = doc(
+        &[],
+        vec![
+            para("Before"),
+            page_break_div("wide", "Middle"),
+            para("After"),
+        ],
+    );
+    let pages = render_boxes_and_pages(&document, css);
+    let found: Vec<(&str, &str)> = pages
+        .iter()
+        .map(|(media_box, page)| {
+            let text = ["Before", "Middle", "After"]
+                .into_iter()
+                .find(|text| page.contains(&format!("({text})")))
+                .unwrap_or("");
+            (media_box.as_str(), text)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("0 0 595 842", "Before"),
+            ("0 0 842 595", "Middle"),
+            ("0 0 595 842", "After")
+        ]
+    );
+    for ((media_box, page), text) in pages.iter().zip(["Before", "Middle", "After"]) {
+        let height: f64 = media_box.rsplit(' ').next().unwrap().parse().unwrap();
+        let (_, y) = text_xy(page, text).unwrap();
+        assert!(
+            y > 0.0 && y < height - 72.0,
+            "{text} at y={y} on a page {height}pt high"
+        );
+    }
+}
+
+#[test]
+fn a_named_page_at_the_end_adds_no_blank_page() {
+    let css = r#"
+        @page wide { size: 842pt 595pt; }
+        .wide { page: wide; }
+    "#;
+    let document = doc(&[], vec![para("Before"), page_break_div("wide", "Last")]);
+    let pages = render_boxes_and_pages(&document, css);
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    assert!(pages[1].1.contains("(Last)"), "{pages:?}");
 }

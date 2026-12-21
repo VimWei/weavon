@@ -43,14 +43,14 @@ impl<'d> Layout<'d, '_> {
             if self.is_hidden_block(block) {
                 continue;
             }
+            self.restore_page_name(block)?;
             let (br_before, br_inside, br_after) = self.block_breaks(block);
             if br_before.is_some() {
                 self.apply_break_before(br_before)?;
             }
+            let mut page_before = None;
             let (mut bx, mut bw) = if depth == 0 {
-                if let Some(page) = self.block_page_property(block) {
-                    self.start_page_group(Some(&page));
-                }
+                page_before = self.start_page_group(self.block_page_property(block).as_ref())?;
                 self.refresh_content_box()
             } else {
                 (x, w)
@@ -74,6 +74,7 @@ impl<'d> Layout<'d, '_> {
                 }
             }
             self.block(block, bx, bw, depth)?;
+            self.end_page_group(page_before);
             if br_after == Some(BreakAfter::Page)
                 && idx + 1 < blocks.len()
                 && !self.at_physical_page_top()
@@ -213,10 +214,11 @@ impl<'d> Layout<'d, '_> {
                 let (level, attr, inlines) = &**b;
                 let h_idx = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
                 let page = self.s.sheet.headings[h_idx].page.clone();
-                self.start_page_group(page.as_ref());
+                let page_before = self.start_page_group(page.as_ref())?;
                 let source = self.s.source.block(block).copied();
                 let (_, _, x, w) = source.map_or((size, lh, x, w), |f| f.frame(x, w));
-                self.heading(*level, attr, inlines, source, x, w)?
+                self.heading(*level, attr, inlines, source, x, w)?;
+                self.end_page_group(page_before);
             }
             Block::HorizontalRule => self.horizontal_rule(x, w, size)?,
             Block::Table(table) => {
@@ -287,7 +289,7 @@ impl<'d> Layout<'d, '_> {
             self.gap(gap);
             return Ok(());
         }
-        self.start_page_group(self.s.sheet.para.page.as_ref());
+        let page_before = self.start_page_group(self.s.sheet.para.page.as_ref())?;
         let style = self.para_style(size, source);
         self.label_indent(source.as_mut(), block, &style)?;
         self.drawn_para_format = source;
@@ -315,6 +317,7 @@ impl<'d> Layout<'d, '_> {
             Ok(())
         });
         self.drawn_para_format = None;
+        self.end_page_group(page_before);
         if span_dir.is_some() {
             self.dir_stack.pop();
         }

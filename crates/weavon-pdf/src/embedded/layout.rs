@@ -807,6 +807,8 @@ struct Layout<'d, 'c> {
     /// The page names from the layout pass before this one, used for the
     /// geometry of pages that this pass has not reached yet.
     known_page_names: PageNames,
+    /// The page name that the next block restores after a named box ends.
+    page_after: Option<Option<String>>,
     /// The leader of the last emitted link `::after` content, set while
     /// `inline_pieces` turns the following page number into a `Piece::TocPage`.
     pending_leader: Option<LeaderKind>,

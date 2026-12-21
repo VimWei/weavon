@@ -82,6 +82,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             dir_stack: settings.dir.into_iter().collect(),
             page_names: PageNames::default(),
             known_page_names,
+            page_after: None,
             pending_leader: None,
         }
     }

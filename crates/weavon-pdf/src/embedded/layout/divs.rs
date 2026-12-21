@@ -104,24 +104,66 @@ impl<'d> Layout<'d, '_> {
         div_style_with_base(base, attr, self.s.font_size)
     }
 
-    /// Applies a CSS `page` property. The name starts a page group at the
-    /// current position, which is the page where the box begins.
-    ///
-    /// The page opened with the rules of the name before it. When the box
-    /// starts the page, the flow moves to the top of the named page, so its
-    /// size and top margin place the first line.
-    pub(super) fn start_page_group(&mut self, page: Option<&Option<String>>) {
-        if let Some(Some(name)) = page {
-            let at_start = self.frames.is_empty() && self.at_physical_page_top();
-            let old_top = self.top();
-            self.page_names.start(self.page, name);
-            if at_start {
-                let dy = self.top() - old_top;
-                self.y += dy;
-                self.col_top += dy;
-                self.page_top += dy;
+    /// Applies a CSS `page` property. A name other than the name of the
+    /// current page starts a new page with that name. Returns the name that
+    /// [`Self::end_page_group`] restores after the box. A box that follows a
+    /// box with the same name keeps the name that the first box restores.
+    pub(super) fn start_page_group(
+        &mut self,
+        page: Option<&Option<String>>,
+    ) -> Result<Option<Option<String>>> {
+        let Some(Some(name)) = page else {
+            return Ok(None);
+        };
+        let pending = self.page_after.take();
+        let carried = pending.is_some();
+        let before = pending.unwrap_or_else(|| self.page_names.name(self.page).map(str::to_owned));
+        let switched = self.switch_page_name(Some(name))?;
+        Ok((switched || carried).then_some(before))
+    }
+
+    /// Restores the page name of `before` from the next block on.
+    pub(super) fn end_page_group(&mut self, before: Option<Option<String>>) {
+        if before.is_some() {
+            self.page_after = before;
+        }
+    }
+
+    /// Gives the page name that the last named box restores to the page of
+    /// `block`. A block with a name of its own takes the restore with that
+    /// name in [`Self::start_page_group`].
+    pub(super) fn restore_page_name(&mut self, block: &Block) -> Result<()> {
+        if !matches!(self.block_page_property(block), Some(Some(_)))
+            && let Some(name) = self.page_after.take()
+        {
+            self.switch_page_name(name.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Moves the flow to a page with `name`. A page that has content ends
+    /// first, because the size of a page cannot change below its content.
+    /// The flow then moves to the top of the named page, so its size and
+    /// top margin place the first line. Returns `false` when the name does
+    /// not change, or when the flow is inside a frame that cannot end here.
+    fn switch_page_name(&mut self, name: Option<&str>) -> Result<bool> {
+        if self.page_names.name(self.page) == name || !self.frames.is_empty() {
+            return Ok(false);
+        }
+        if !self.at_physical_page_top() {
+            self.new_physical_page()?;
+            self.pending_gap = 0.0;
+            if !self.at_physical_page_top() {
+                return Ok(false);
             }
         }
+        let old_top = self.top();
+        self.page_names.start(self.page, name);
+        let dy = self.top() - old_top;
+        self.y += dy;
+        self.col_top += dy;
+        self.page_top += dy;
+        Ok(true)
     }
 
     pub(super) fn record_string_set(&mut self, name: &str, page: usize, value: &str) {
@@ -359,7 +401,7 @@ impl<'d> Layout<'d, '_> {
         if let Some(d) = pushed_dir {
             self.dir_stack.push(d);
         }
-        self.start_page_group(style.page.as_ref());
+        let page_before = self.start_page_group(style.page.as_ref())?;
         let res = if let Some(callout) = Callout::from_block(&Block::div(attr.clone(), Vec::new()))
         {
             let prev = self.push_ancestors(attr);
@@ -382,6 +424,7 @@ impl<'d> Layout<'d, '_> {
             self.pop_ancestors(prev);
             res.map(|_| ())
         };
+        self.end_page_group(page_before);
         if pushed_dir.is_some() {
             self.dir_stack.pop();
         }
@@ -401,10 +444,11 @@ impl<'d> Layout<'d, '_> {
         if let Some(d) = pushed_dir {
             self.dir_stack.push(d);
         }
-        self.start_page_group(style.page.as_ref());
+        let page_before = self.start_page_group(style.page.as_ref())?;
         let prev = self.push_ancestors(attr);
         let res = self.styled_div_with(attr, &style, children, x, w, depth, false);
         self.pop_ancestors(prev);
+        self.end_page_group(page_before);
         if pushed_dir.is_some() {
             self.dir_stack.pop();
         }
