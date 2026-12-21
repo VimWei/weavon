@@ -229,8 +229,6 @@ fn wrong_setup_options_are_usage_errors() {
     let with = |extra: &[&'static str]| [&list[..], extra].concat();
     for (args, message) in [
         (with(&["--fonts", "cjk"]), one_action),
-        (vec!["setup", "--plugins", "list"], no_source),
-        (vec!["setup", "plugin", "list"], no_source),
         (vec!["setup", "ocr"], no_source),
         (
             vec!["setup", "plugin"],
@@ -328,6 +326,71 @@ fn compat_mode_has_no_setup_command() {
         );
     }
     assert!(!work.path("xdg").exists());
+}
+
+/// Regression: with no pack address or with no network, the list was an
+/// error and did not show the installed plugins.
+#[test]
+fn with_no_pack_index_the_list_shows_the_installed_plugins() {
+    let work = Work::new("local-list");
+    let list = |url: Option<&str>| {
+        let mut command = work.command();
+        command
+            .args(["setup", "plugin", "list"])
+            .env("WEAVON_PACK_PATH", work.packs())
+            .env("WEAVON_PACK_ROOT_KEY", root().public_key().to_string());
+        if let Some(url) = url {
+            command
+                .env("WEAVON_PACK_URL", url)
+                .env("WEAVON_OFFLINE", "1");
+        }
+        command.output().unwrap()
+    };
+    let output = list(None);
+    assert_listed(&output, &work.packs(), &["No plugin is installed."]);
+    assert!(
+        stderr(&output).contains("no download address"),
+        "{}",
+        stderr(&output)
+    );
+
+    let alpha = pack("alpha", PackKind::Wasm);
+    work.serve(1, &[("alpha", PackKind::Wasm, &alpha)]);
+    assert!(work.plugins("alpha").status.success());
+    let present = ["alpha                    1.0.0        [present]"];
+    assert_listed(&list(None), &work.packs(), &present);
+    let output = list(Some("https://example.org/packs"));
+    assert_listed(&output, &work.packs(), &present);
+    let note = "WEAVON_OFFLINE is set, so the list";
+    assert!(stderr(&output).contains(note), "{}", stderr(&output));
+
+    let refused = "WEAVON_OFFLINE is set, so weavon setup cannot download";
+    for args in [
+        &[
+            "setup",
+            "plugin",
+            "alpha",
+            "--root-key",
+            "root.key",
+            "--dir",
+            "other",
+        ][..],
+        &["setup", "--fonts", "cjk", "--dir", "fonts"],
+    ] {
+        let output = work
+            .command()
+            .args(args)
+            .env("WEAVON_PACK_URL", "https://example.org/packs")
+            .env("WEAVON_OFFLINE", "1")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr(&output).contains(refused),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]

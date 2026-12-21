@@ -178,10 +178,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 }
 
 fn network_host() -> ConfiguredNativeHost {
-    let offline = std::env::var("WEAVON_OFFLINE")
-        .ok()
-        .is_some_and(|v| weavon::ast::is_name!(v.as_str(), "1" | "true" | "TRUE" | "yes"));
-    ConfiguredNativeHost::new(if offline {
+    ConfiguredNativeHost::new(if crate::native::offline_from_env() {
         NetworkPolicy::Disabled
     } else {
         NetworkPolicy::Enabled

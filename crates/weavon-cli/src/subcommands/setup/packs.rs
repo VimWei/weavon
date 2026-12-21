@@ -106,14 +106,16 @@ impl PackSource<'_> {
     }
 }
 
-fn network_url() -> Result<String> {
+const NO_ADDRESS: &str = "this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL";
+
+/// Returns the pack address, or `None` when the build and the environment
+/// give none.
+fn network_url() -> Result<Option<String>> {
     let Some(url) = std::env::var(PACK_URL_VARIABLE)
         .ok()
         .or_else(|| OFFICIAL_PACK_URL.map(str::to_owned))
     else {
-        return Err(usage_error(
-            "this build has no download address for packs. Use --from DIR, or set WEAVON_PACK_URL to an https URL",
-        ));
+        return Ok(None);
     };
     let has_host = url.strip_prefix("https://").is_some_and(|rest| {
         let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
@@ -123,7 +125,7 @@ fn network_url() -> Result<String> {
     if !has_host {
         return Err(failed(&url, &"a pack download needs an https URL"));
     }
-    Ok(url.trim_end_matches('/').to_owned())
+    Ok(Some(url.trim_end_matches('/').to_owned()))
 }
 
 struct PackReader<'r, 's> {
@@ -175,19 +177,30 @@ pub(super) fn run(
             "expected list, all, or plugin names after plugin or --plugins",
         ));
     }
+    let packs_dir = dir.unwrap_or_else(pack_loader::packs_dir);
     let mut host;
     let source = match from {
         Some(folder) => PackSource::Folder(folder),
-        None => {
-            host = network_host();
-            PackSource::Network(network_url()?, host.as_dyn())
-        }
+        None => match network_url()? {
+            None if packs.is_list() => {
+                let why = "this build has no download address for packs, so the list shows only the installed plugins. Use --from DIR, or set WEAVON_PACK_URL to an https URL, to list the plugins of an index";
+                return Ok(installed_list(packs, &packs_dir, why));
+            }
+            None => return Err(usage_error(NO_ADDRESS)),
+            Some(_) if packs.is_list() && crate::native::offline_from_env() => {
+                let why = "WEAVON_OFFLINE is set, so the list shows only the installed plugins";
+                return Ok(installed_list(packs, &packs_dir, why));
+            }
+            Some(url) => {
+                host = network_host();
+                PackSource::Network(url, host.as_dyn())
+            }
+        },
     };
     let roots = match root_key {
         Some(path) => read_root_keys(path)?,
         None => pack_loader::trusted_roots()?,
     };
-    let packs_dir = dir.unwrap_or_else(pack_loader::packs_dir);
     let text = install(packs, source, &roots, &packs_dir)?;
     if !packs.is_list() {
         load_settings_note(&packs_dir);
@@ -390,6 +403,25 @@ pub(super) fn undo(packs: &Packs, packs_dir: &Path) -> Result<String> {
         out.push_str("  No OCR pack is installed.\n");
     }
     Ok(out)
+}
+
+/// Lists the plugins in `packs_dir` with no pack index, and writes the
+/// sentence `why` to standard error.
+fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
+    let mut out = heading(packs, packs_dir);
+    let (plugins, refused) = pack_loader::installed_plugin_versions(packs_dir);
+    for (name, version) in &plugins {
+        row(&mut out, name, version, "present");
+    }
+    if plugins.is_empty() {
+        out.push_str("  No plugin is installed.\n");
+    }
+    let mut note = format!("weavon setup: {why}.\n");
+    for error in refused {
+        let _ = writeln!(note, "  {error}");
+    }
+    let _ = crate::stderr::text(&note);
+    out
 }
 
 fn heading(packs: &Packs, packs_dir: &Path) -> String {

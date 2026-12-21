@@ -284,6 +284,13 @@ pub(super) fn open_download(
         url: url.into_text(),
         message: message.into_text(),
     };
+    if crate::native::offline_from_env() {
+        return Err(http_error(weavon::ast::join_text!(
+            "WEAVON_OFFLINE is set, so weavon setup cannot download ",
+            what,
+            ". Unset WEAVON_OFFLINE, or give --from DIR with a folder of the downloaded files"
+        )));
+    }
     if !host.supports_single_hop_fetch() {
         return Err(http_error(weavon::ast::join_text!(
             "cannot download ",
