@@ -828,6 +828,17 @@ fn redact_of_a_pdf_to_a_pdf_keeps_the_form_fields_and_the_pages() {
     assert_eq!(work.ok(&["pdf", "forms", "top.pdf"]), FORM_TEXT);
     assert!(work.ok(&["pdf", "info", "top.pdf"]).contains("Pages: 1\n"));
     work.ok(&["pdf", "verify-redaction", "top.pdf", "--term", "Form page"]);
+    let shifted = [&b"\n"[..], &input].concat();
+    work.write("shifted.pdf", &shifted);
+    work.ok(&[
+        "redact",
+        "shifted.pdf",
+        "--term",
+        "Form page",
+        "-o",
+        "shifted-out.pdf",
+    ]);
+    assert_eq!(work.ok(&["pdf", "forms", "shifted-out.pdf"]), FORM_TEXT);
     for flag in [&["--replacement", "X"][..], &["--typed-placeholders"]] {
         let args = [
             &["redact", "form.pdf", "--term", "Form", "-o", "out.pdf"],
