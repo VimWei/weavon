@@ -109,7 +109,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let addressable = !matches!(
         FormatId::from_name(&loaded.format),
         Some(FormatId::Pdf | FormatId::Pptx | FormatId::Xlsx)
-    );
+    ) && !weavon::parts::is_ods_format(&loaded.format);
     let mut first = 1;
     if let Some(locator) = &locator {
         let count = loaded.doc.blocks.len();

@@ -106,6 +106,9 @@ pub(super) fn load_bytes(
     options: &LoadOptions,
     context: &mut Context,
 ) -> Result<Loaded> {
+    if options.from.is_none() && weavon::parts::is_ods_file(name) {
+        return load_ods(bytes, context);
+    }
     let mode = CompatMode::Native;
     let mut sniffed = None;
     let spec = match &options.from {
@@ -180,6 +183,23 @@ pub(super) fn load_bytes(
         sniffed,
         extensions: reader_options.extensions,
         text,
+    })
+}
+
+/// Reads each sheet of an ODS file as a heading and a table.
+fn load_ods(bytes: &[u8], context: &Context) -> Result<Loaded> {
+    let mut empty_left = context.limits.max_table_cells;
+    let mut doc = Pandoc::default();
+    for sheet in weavon::parts::sheets::read("ods", bytes, context)? {
+        context.check_deadline()?;
+        doc.blocks.extend(sheet.blocks(&mut empty_left)?);
+    }
+    Ok(Loaded {
+        doc,
+        format: "ods".to_owned(),
+        sniffed: None,
+        extensions: ReaderOptions::default().extensions,
+        text: None,
     })
 }
 

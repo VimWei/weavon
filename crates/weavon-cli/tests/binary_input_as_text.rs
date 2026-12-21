@@ -269,3 +269,41 @@ fn native_subcommands_reject_binary_inputs_as_text() {
         "binary bytes must not be written to fake.html"
     );
 }
+
+/// Regression: `read` took an ODS file, but `inspect` and `extract` read it
+/// as text.
+#[test]
+fn inspect_and_extract_read_an_ods_spreadsheet() {
+    const NS: &str = "urn:oasis:names:tc:opendocument:xmlns";
+    let cell = |text: &str| format!("<table:table-cell><text:p>{text}</text:p></table:table-cell>");
+    let row =
+        |a: &str, b: &str| format!("<table:table-row>{}{}</table:table-row>", cell(a), cell(b));
+    let content = format!(
+        "<office:document-content xmlns:office=\"{NS}:office:1.0\" \
+         xmlns:table=\"{NS}:table:1.0\" xmlns:text=\"{NS}:text:1.0\"><office:body>\
+         <office:spreadsheet><table:table table:name=\"Summary\">{}{}</table:table>\
+         </office:spreadsheet></office:body></office:document-content>",
+        row("Region", "Total"),
+        row("North", "10"),
+    );
+    let mut zip = weavon_archive::zip::ArchiveWriter::new();
+    zip.write_stored(
+        "mimetype",
+        b"application/vnd.oasis.opendocument.spreadsheet",
+    )
+    .unwrap();
+    zip.write_stored("content.xml", content.as_bytes()).unwrap();
+    let work = Work::new("ods");
+    work.write_bytes("book.ods", &zip.finish().unwrap());
+
+    let inspect = run(&work.0, &["inspect", "book.ods", "--json"], None);
+    assert_eq!(inspect.code, 0, "{}", inspect.stderr);
+    let report = String::from_utf8_lossy(&inspect.stdout);
+    assert!(report.contains("\"format\": \"ods\""), "{report}");
+    assert!(!report.contains("\"addresses\""), "{report}");
+
+    let extract = run(&work.0, &["extract", "book.ods"], None);
+    assert_eq!(extract.code, 0, "{}", extract.stderr);
+    let text = String::from_utf8_lossy(&extract.stdout);
+    assert!(text.contains("Summary") && text.contains("North"), "{text}");
+}
