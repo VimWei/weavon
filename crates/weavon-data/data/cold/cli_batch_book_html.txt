@@ -28,6 +28,7 @@ nav#book-toc .toc-section-number{color:var(--muted);margin-inline-end:.25rem}
 main.content{max-width:74ch;width:100%;margin:0 auto;padding:2rem 1.75rem 4rem}
 section.chapter{margin-bottom:3rem}
 table{border-collapse:collapse;width:100%;margin:1.25rem 0;font-size:.94rem}
+main svg,main img{max-width:100%;height:auto}
 th,td{border:1px solid var(--line);padding:.45rem .65rem;text-align:start}
 th{background:var(--side);font-weight:600}
 pre{background:var(--side);border:1px solid var(--line);border-radius:6px;padding:.85rem;overflow-x:auto}
@@ -36,7 +37,7 @@ pre{background:var(--side);border:1px solid var(--line);border-radius:6px;paddin
 a{color:var(--accent)}
 #book-sidebar>summary{font-weight:600;cursor:pointer;margin:0 0 .75rem}
 @media not all and (max-width:800px){#book-sidebar>summary{display:none}}
-@media(max-width:800px){body{grid-template-columns:minmax(0,1fr)}aside.sidebar{height:auto;max-height:100vh;z-index:1;padding:.6rem 1rem;border-inline-end:none;border-bottom:1px solid var(--line)}#book-sidebar:not([open])>summary{margin:0}main.content{padding:1.25rem 1rem 3rem}main.content [id]{scroll-margin-top:3.5rem}}
+@media(max-width:800px){body{grid-template-columns:minmax(0,1fr)}aside.sidebar{height:auto;max-height:100vh;z-index:1;padding:.6rem 1rem;border-inline-end:none;border-bottom:1px solid var(--line)}#book-sidebar:not([open])>summary{margin:0}main.content{padding:1.25rem 1rem 3rem}main.content [id]{scroll-margin-top:3.5rem}main.content table{display:block;overflow-x:auto}}
 $custom-css$
 </style>
 </head>

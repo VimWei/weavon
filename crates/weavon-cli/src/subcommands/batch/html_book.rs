@@ -135,6 +135,22 @@ fn sidebar_list(
     html
 }
 
+/// Undoes the smart punctuation of the Markdown reader in a language tag.
+fn plain_lang(lang: &str) -> String {
+    let mut plain = String::with_capacity(lang.len());
+    for c in lang.chars() {
+        match c {
+            '\u{2018}' | '\u{2019}' => plain.push('\''),
+            '\u{201C}' | '\u{201D}' => plain.push('"'),
+            '\u{2013}' => plain.push_str("--"),
+            '\u{2014}' => plain.push_str("---"),
+            '\u{2026}' => plain.push_str("..."),
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
 /// Returns the `toc-title` metadata, or the `Contents` label of the book language.
 fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
     if let Some(title) = meta
@@ -295,7 +311,7 @@ pub(super) fn render_html_book(
     let lang = doc
         .meta
         .get("lang")
-        .map(|v| stringify_meta(v).into_string())
+        .map(|v| plain_lang(&stringify_meta(v)))
         .unwrap_or_else(|| "en".to_owned());
     let dir = resolve_book_dir(&doc.meta, &lang);
 

@@ -522,7 +522,7 @@ fn run_multi_target_book(
                 &reservations,
                 sandboxed,
                 offline,
-                optimize_assets,
+                !optimize_assets && !cli.sandbox,
                 &cache,
                 &book_media,
                 &emitted_asset_urls,
@@ -806,7 +806,7 @@ fn emit_book_target(
     reservations: &Mutex<OutputPlanner>,
     sandboxed: bool,
     offline: bool,
-    optimize_assets: bool,
+    copy_assets: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
@@ -895,8 +895,7 @@ fn emit_book_target(
         }
         Some(FormatId::Html | FormatId::Html5 | FormatId::Html4) => {
             rewrite_book_markdown_links(&mut doc, chapter_anchors);
-            if !optimize_assets
-                && !sandboxed
+            if copy_assets
                 && let Some(out_dir) = out_path.parent().filter(|p| !p.as_os_str().is_empty())
             {
                 copy_referenced_local_assets(
