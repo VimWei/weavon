@@ -97,9 +97,57 @@ enum Codes {
     Simple(Box<[Option<char>; 256]>),
     Cmap(CMap),
     TwoByte,
+    /// The codes of a predefined Unicode CMap such as `UniGB-UCS2-H`
+    /// (ISO 32000-1, Table 118) are the Unicode text in this form.
+    Unicode(Unicode),
     /// Two-byte glyph IDs of the `Identity-H` encoding, with the glyph of
     /// each character.
     Glyphs(BTreeMap<char, u16>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unicode {
+    Ucs2,
+    Utf16,
+    Utf32,
+    Utf8,
+}
+
+impl Unicode {
+    fn from_cmap(name: &[u8]) -> Option<Unicode> {
+        let form = name.strip_prefix(b"Uni")?.split(|&b| b == b'-').nth(1)?;
+        Some(match form {
+            b"UCS2" => Unicode::Ucs2,
+            b"UTF16" => Unicode::Utf16,
+            b"UTF32" => Unicode::Utf32,
+            b"UTF8" => Unicode::Utf8,
+            _ => return None,
+        })
+    }
+
+    fn code_len(self, bytes: &[u8]) -> usize {
+        match (self, bytes) {
+            (Unicode::Ucs2, _) => 2,
+            (Unicode::Utf16, [0xD8..=0xDB, _, 0xDC..=0xDF, _, ..]) => 4,
+            (Unicode::Utf16, _) => 2,
+            (Unicode::Utf32, _) => 4,
+            (Unicode::Utf8, [0xC2..=0xDF, ..]) => 2,
+            (Unicode::Utf8, [0xE0..=0xEF, ..]) => 3,
+            (Unicode::Utf8, [0xF0..=0xF4, ..]) => 4,
+            (Unicode::Utf8, _) => 1,
+        }
+    }
+
+    fn text(self, bytes: &[u8], code: u32) -> Option<char> {
+        match (self, bytes) {
+            (Unicode::Utf16, [a, b, c, d]) => {
+                let units = [u16::from_be_bytes([*a, *b]), u16::from_be_bytes([*c, *d])];
+                char::decode_utf16(units).next()?.ok()
+            }
+            (Unicode::Utf8, _) => std::str::from_utf8(bytes).ok()?.chars().next(),
+            _ => char::from_u32(code),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,15 +214,20 @@ impl Font {
                 Codes::Simple(_) => 1,
                 Codes::Cmap(cmap) => cmap.code_len(&bytes[at..]).unwrap_or(2),
                 Codes::TwoByte | Codes::Glyphs(_) => 2,
+                Codes::Unicode(form) => form.code_len(&bytes[at..]),
             }
             .min(bytes.len() - at);
             let range = at..at + len;
-            let code = bytes[range.clone()]
+            let unit = &bytes[range.clone()];
+            let code = unit
                 .iter()
                 .fold(0u32, |sum, &byte| sum << 8 | u32::from(byte));
             glyphs.push(Glyph {
-                text: self.text(code),
-                width: self.width(code),
+                text: self.text(code, unit),
+                width: match self.codes {
+                    Codes::Unicode(form) => unicode_width(form.text(unit, code), self.width(code)),
+                    _ => self.width(code),
+                },
                 space: len == 1 && code == 32,
                 bytes: range,
             });
@@ -183,12 +236,13 @@ impl Font {
         glyphs
     }
 
-    fn text(&self, code: u32) -> String {
+    fn text(&self, code: u32, unit: &[u8]) -> String {
         if let Some(text) = self.to_unicode.as_ref().and_then(|cmap| cmap.text(code)) {
             return text;
         }
         let found = match &self.codes {
             Codes::Simple(table) => table.get(code as usize).copied().flatten(),
+            Codes::Unicode(form) => form.text(unit, code),
             Codes::Cmap(_) | Codes::TwoByte | Codes::Glyphs(_) => None,
         };
         found.unwrap_or(char::REPLACEMENT_CHARACTER).to_string()
@@ -355,6 +409,9 @@ fn simple_widths(
 }
 
 fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
+    let unicode = overlay
+        .object(dict.get(b"Encoding"))?
+        .and_then(|name| Unicode::from_cmap(name.as_name()?.as_bytes()));
     let encoding = match overlay.stream(dict.get(b"Encoding"))? {
         Some((_, stream)) => match skip_damage(overlay.decode(&stream))? {
             Some(data) => {
@@ -374,7 +431,11 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
         .and_then(Object::as_number)
         .unwrap_or(1000.0);
     let mut ranges = Vec::new();
-    if let Some(items) = overlay.array(descendant.get(b"W"))? {
+    // The `/W` array gives the widths of CIDs, and the codes of a Unicode
+    // CMap are not CIDs.
+    if unicode.is_none()
+        && let Some(items) = overlay.array(descendant.get(b"W"))?
+    {
         let mut at = 0;
         while at < items.len() {
             let Some(first) = items[at]
@@ -405,7 +466,10 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     }
     let descriptor = overlay.dict(descendant.get(b"FontDescriptor"))?;
     let mut font = Font {
-        codes: encoding.map_or(Codes::TwoByte, Codes::Cmap),
+        codes: match (unicode, encoding) {
+            (Some(form), _) => Codes::Unicode(form),
+            (None, encoding) => encoding.map_or(Codes::TwoByte, Codes::Cmap),
+        },
         to_unicode: None,
         widths: Widths::Cid { ranges, default },
         ascent: ASCENT,
@@ -413,6 +477,16 @@ fn composite(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<Font> {
     };
     set_extent(&mut font, descriptor.as_ref());
     Ok(font)
+}
+
+/// The advance of a character of a Unicode CMap without its CID: half of an
+/// em for a narrow Latin or half-width character, and the `/DW` width for
+/// the rest.
+fn unicode_width(c: Option<char>, default: f64) -> f64 {
+    match c {
+        Some('\0'..='\u{24F}' | '\u{FF61}'..='\u{FFDC}' | '\u{FFE8}'..='\u{FFEE}') => 500.0,
+        _ => default,
+    }
 }
 
 fn set_extent(font: &mut Font, descriptor: Option<&Dict>) {

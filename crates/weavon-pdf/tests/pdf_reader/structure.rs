@@ -540,3 +540,47 @@ fn a_differences_name_of_uni_components_gives_their_text() {
         vec![Block::Para(vec![Inline::Str("fix".into())])]
     );
 }
+
+#[test]
+fn a_predefined_unicode_cmap_without_to_unicode_gives_its_text() {
+    let hex_of = |text: &str, unit: fn(char) -> Vec<u8>| {
+        hex(&text.chars().flat_map(unit).collect::<Vec<_>>())
+    };
+    let ucs2 = hex_of("PDF 公开机密文件", |c| {
+        (c as u16).to_be_bytes().to_vec()
+    });
+    let utf16 = hex_of("日本語テスト𠀋", |c| {
+        c.encode_utf16(&mut [0; 2])
+            .iter()
+            .flat_map(|u| u.to_be_bytes())
+            .collect()
+    });
+    let utf32 = hex_of("한국어", |c| u32::from(c).to_be_bytes().to_vec());
+    let content = format!(
+        "BT /F3 12 Tf 72 700 Td <{ucs2} Tj ET\nBT /F4 12 Tf 72 670 Td <{utf16} Tj ET\n\
+         BT /F5 12 Tf 72 640 Td <{utf32} Tj ET\n"
+    );
+    let font = |encoding: &str| {
+        format!("<< /Type /Font /Subtype /Type0 /BaseFont /CJK /Encoding /{encoding} /DescendantFonts [8 0 R] >>")
+            .into_bytes()
+    };
+    let pdf = classic_pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents 4 0 R >>".to_vec(),
+            stream("", content.as_bytes()),
+            font("UniGB-UCS2-H"),
+            font("UniJIS-UTF16-H"),
+            font("UniKS-UTF32-H"),
+            b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /CJK /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /DW 1000 >>".to_vec(),
+        ],
+        "/Root 1 0 R",
+    );
+    let (doc, _) = read(&pdf);
+    let text = block_text(&doc.blocks);
+    for line in ["PDF 公开机密文件", "日本語テスト𠀋", "한국어"] {
+        assert!(text.contains(line), "{line:?} is not in {text:?}");
+    }
+    assert!(!text.contains('\u{FFFD}'), "{text:?}");
+}

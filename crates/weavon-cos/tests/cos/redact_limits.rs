@@ -5,7 +5,7 @@ use weavon_cos::{
 };
 
 use crate::common::{Pdf, no_repair, zlib};
-use crate::redact::{redacted, text_target};
+use crate::redact::{places, redacted, report, text_target};
 
 /// One page that shows `Hello` and refers to `count` Flate streams of
 /// `len` zero bytes each from its `/PieceInfo`.
@@ -351,4 +351,63 @@ fn a_term_in_a_live_font_program_fails_the_check_and_the_redaction_counts_it() {
         !hello.leaks.iter().any(|leak| leak.place == program),
         "{hello:?}"
     );
+}
+
+#[test]
+fn a_term_under_a_predefined_unicode_cmap_fails_the_check_and_leaves_the_text() {
+    let cases: [(&str, &str, &str, &str); 3] = [
+        ("UniGB-UCS2-H", "公开机密文件", "机密", "公开"),
+        ("UniJIS-UTF16-H", "日本語𠀋テスト", "語𠀋", "テスト"),
+        ("UniKS-UTF32-H", "한국어 비밀", "비밀", "한국어"),
+    ];
+    for (cmap, text, term, kept) in cases {
+        let units: Vec<u8> = match cmap {
+            "UniGB-UCS2-H" | "UniJIS-UTF16-H" => {
+                text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+            }
+            _ => text
+                .chars()
+                .flat_map(|c| u32::from(c).to_be_bytes())
+                .collect(),
+        };
+        let hex: String = units.iter().map(|b| format!("{b:02X}")).collect();
+        let content = format!("BT /F1 12 Tf 72 700 Td <{hex}> Tj ET");
+        let mut pdf = Pdf::new();
+        pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+            .object(
+                2,
+                "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+            )
+            .object(
+                3,
+                "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+            )
+            .stream(4, "/Filter /FlateDecode", &zlib(content.as_bytes()))
+            .object(
+                5,
+                &format!(
+                    "<</Type /Font /Subtype /Type0 /BaseFont /CJK /Encoding /{cmap} \
+                     /DescendantFonts [6 0 R]>>"
+                ),
+            )
+            .object(
+                6,
+                "<</Type /Font /Subtype /CIDFontType0 /BaseFont /CJK /DW 1000 \
+                 /CIDSystemInfo <</Registry (Adobe) /Ordering (GB1) /Supplement 2>>>>",
+            );
+        pdf.xref_table("/Root 1 0 R");
+        assert_eq!(
+            places(&report(&pdf.bytes, &[term])),
+            [LeakPlace::PageText { page: 1 }],
+            "{cmap}"
+        );
+        let (out, stats) = redacted(&pdf.bytes, &[text_target(term)], &RedactOptions::default());
+        assert_eq!((stats.unchecked, stats.glyphs), (0, 2), "{cmap} {stats:?}");
+        assert!(report(&out, &[term]).leaks.is_empty(), "{cmap}");
+        assert_eq!(
+            places(&report(&out, &[kept])),
+            [LeakPlace::PageText { page: 1 }],
+            "{cmap}"
+        );
+    }
 }

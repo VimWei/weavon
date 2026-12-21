@@ -193,7 +193,11 @@ pub(crate) struct Vertical {
 pub(crate) struct Font {
     composite: bool,
     to_unicode: Option<CMap>,
-    identity_unicode: bool,
+    /// How a code gives its text when the `/ToUnicode` CMap has no entry.
+    unicode: Option<UnicodeCodes>,
+    /// The `/Encoding` is a predefined Unicode CMap, so a code is not a CID
+    /// of the `/W` array.
+    predefined: bool,
     /// The text of each code of a simple font.
     simple: Vec<Option<String>>,
     /// The code spaces of a composite font.
@@ -234,7 +238,8 @@ impl Font {
         Font {
             composite: false,
             to_unicode: None,
-            identity_unicode: false,
+            unicode: None,
+            predefined: false,
             simple: simple_table(BaseEncoding::WinAnsi, &[]),
             codespaces: Vec::new(),
             cid_to_gid: None,
@@ -311,11 +316,20 @@ impl Font {
             Object::Name(name) => (None, name.starts_with("Identity")),
             _ => (None, false),
         };
+        let encoding = match composite {
+            true => document.lookup(dict, "Encoding")?,
+            false => Object::Null,
+        };
+        let predefined = encoding.as_name().and_then(unicode_cmap);
 
         let mut font = Font {
             composite,
             to_unicode,
-            identity_unicode,
+            unicode: match predefined {
+                Some((codes, _)) => Some(codes),
+                None => identity_unicode.then_some(UnicodeCodes::Scalar),
+            },
+            predefined: predefined.is_some(),
             simple: Vec::new(),
             codespaces: Vec::new(),
             cid_to_gid: None,
@@ -343,7 +357,7 @@ impl Font {
             descent: EM_DESCENT,
         };
         if composite {
-            let (codespaces, vertical) = match document.lookup(dict, "Encoding")? {
+            let (codespaces, vertical) = match encoding {
                 Object::Stream(stream) => {
                     let mode = stream.dict.get("WMode").and_then(Object::as_i64) == Some(1);
                     match document.decode_stream(&stream)? {
@@ -354,7 +368,10 @@ impl Font {
                         Err(_) => (Vec::new(), mode),
                     }
                 }
-                Object::Name(name) => (Vec::new(), &*name == "V" || name.ends_with("-V")),
+                Object::Name(name) => (
+                    predefined.map_or_else(Vec::new, |(_, spaces)| spaces.to_vec()),
+                    &*name == "V" || name.ends_with("-V"),
+                ),
                 _ => (Vec::new(), false),
             };
             font.codespaces = codespaces;
@@ -433,7 +450,10 @@ impl Font {
                 (u32::from(b), 1)
             };
             position += len;
-            let units = self.width(code);
+            let units = match self.unicode.filter(|_| self.predefined) {
+                Some(codes) => unicode_width(codes.text(code, len), &self.widths),
+                None => self.width(code),
+            };
             let vertical = self
                 .vertical
                 .as_ref()
@@ -443,7 +463,8 @@ impl Font {
             let mut buffer = [0u8; 4];
             let text: &str = match mapped {
                 Some(text) => text,
-                None if self.identity_unicode => char::from_u32(code)
+                None if let Some(codes) = self.unicode => codes
+                    .text(code, len)
                     .unwrap_or(char::REPLACEMENT_CHARACTER)
                     .encode_utf8(&mut buffer),
                 None if !self.composite => self
@@ -512,6 +533,80 @@ impl Font {
             }
             Widths::Fixed(width) => *width * 1000.0,
         }
+    }
+}
+
+/// How the code of a Unicode CMap gives its character.
+#[derive(Clone, Copy, Debug)]
+enum UnicodeCodes {
+    /// The code is the Unicode scalar value: UCS-2, UTF-32 and an
+    /// `Identity` `/ToUnicode`.
+    Scalar,
+    /// A code of 4 bytes is a UTF-16 surrogate pair.
+    Utf16,
+    /// The bytes of the code are UTF-8.
+    Utf8,
+}
+
+impl UnicodeCodes {
+    fn text(self, code: u32, len: usize) -> Option<char> {
+        match (self, len) {
+            (UnicodeCodes::Utf16, 4) => char::decode_utf16([(code >> 16) as u16, code as u16])
+                .next()?
+                .ok(),
+            (UnicodeCodes::Utf8, _) => {
+                let bytes = code.to_be_bytes();
+                let text = std::str::from_utf8(bytes.get(4 - len.min(4)..)?).ok()?;
+                text.chars().next()
+            }
+            _ => char::from_u32(code),
+        }
+    }
+}
+
+const UCS2: [Codespace; 1] = [space(2, 0, 0xFFFF)];
+const UTF16: [Codespace; 3] = [
+    space(2, 0, 0xD7FF),
+    space(2, 0xE000, 0xFFFF),
+    space(4, 0xD800_DC00, 0xDBFF_DFFF),
+];
+const UTF32: [Codespace; 1] = [space(4, 0, 0x10_FFFF)];
+const UTF8: [Codespace; 4] = [
+    space(1, 0, 0x7F),
+    space(2, 0xC280, 0xDFBF),
+    space(3, 0xE0_A080, 0xEF_BFBF),
+    space(4, 0xF090_8080, 0xF48F_BFBF),
+];
+
+const fn space(len: usize, low: u32, high: u32) -> Codespace {
+    Codespace { len, low, high }
+}
+
+/// Reads the name of a predefined Unicode CMap, such as `UniGB-UCS2-H` or
+/// `UniJIS-UTF16-V` (ISO 32000-1, Table 118). Its codes are UCS-2, UTF-16,
+/// UTF-32 or UTF-8 bytes, so the text needs no table.
+fn unicode_cmap(name: &str) -> Option<(UnicodeCodes, &'static [Codespace])> {
+    let form = name.strip_prefix("Uni")?.split('-').nth(1)?;
+    Some(match form {
+        "UCS2" => (UnicodeCodes::Scalar, &UCS2),
+        "UTF16" => (UnicodeCodes::Utf16, &UTF16),
+        "UTF32" => (UnicodeCodes::Scalar, &UTF32),
+        "UTF8" => (UnicodeCodes::Utf8, &UTF8),
+        _ => return None,
+    })
+}
+
+/// The advance of a code of a predefined Unicode CMap: half of an em for a
+/// narrow Latin or half-width character, and the default width for the
+/// rest.
+fn unicode_width(c: Option<char>, widths: &Widths) -> f64 {
+    let narrow = c.is_some_and(
+        |c| matches!(c, '\0'..='\u{24F}' | '\u{FF61}'..='\u{FFDC}' | '\u{FFE8}'..='\u{FFEE}'),
+    );
+    match widths {
+        _ if narrow => 500.0,
+        Widths::Composite { default, .. } => *default,
+        _ => 1000.0,
     }
 }
 
