@@ -259,17 +259,25 @@ fn a_cut_cmap_gives_one_warning_for_the_document() {
     assert_eq!(cut_warnings(&context), 1);
 
     let context = Context::pure();
-    let mut pages = weavon_pdf::extract_pdf_pages(&pdf, &context).unwrap();
-    for page in pages.by_ref() {
-        page.unwrap();
+    for blocks in [false, true] {
+        let mut pages = weavon_pdf::extract_pdf_pages(&pdf, &context).unwrap();
+        if blocks {
+            for page in pages.page_blocks() {
+                page.unwrap();
+            }
+        } else {
+            for page in pages.by_ref() {
+                page.unwrap();
+            }
+        }
+        let warnings = pages
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.message.contains("CMap"))
+            .collect::<Vec<_>>();
+        assert_eq!(warnings.len(), 1, "blocks {blocks}: {warnings:?}");
+        assert_eq!(warnings[0].code, PAGE_TRUNCATED_DIAGNOSTIC_CODE);
     }
-    let warnings = pages
-        .diagnostics()
-        .iter()
-        .filter(|diagnostic| diagnostic.message.contains("CMap"))
-        .collect::<Vec<_>>();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert_eq!(warnings[0].code, PAGE_TRUNCATED_DIAGNOSTIC_CODE);
 }
 
 #[test]

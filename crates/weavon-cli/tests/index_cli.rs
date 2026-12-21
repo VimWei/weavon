@@ -102,6 +102,9 @@ fn without_the_feature_each_job_names_the_feature() {
 }
 
 #[cfg(feature = "index")]
+#[path = "index_cli/cut_text.rs"]
+mod cut_text;
+#[cfg(feature = "index")]
 #[path = "index_cli/locators.rs"]
 mod locators;
 

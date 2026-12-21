@@ -116,8 +116,9 @@ fn page_parts(page: PageNo, count: usize) -> impl Iterator<Item = Part> {
 }
 
 /// Reads the blocks of each page of a PDF file. Each page has its own block
-/// numbers, so a page gives the same parts in each selection of pages. A
-/// page with no text goes through the OCR hook of
+/// numbers, so a page gives the same parts in each selection of pages. The
+/// warnings of the reader come first, for example `W_PDF_PAGE_TRUNCATED`
+/// for a cut font CMap. A page with no text goes through the OCR hook of
 /// [`crate::formats::set_pdf_ocr`], and the warnings of these pages come
 /// last.
 ///
@@ -129,10 +130,9 @@ pub fn pdf_blocks(
     bytes: &[u8],
     context: &weavon_core::Context,
 ) -> weavon_core::Result<(Vec<Part>, Vec<Block>, Vec<weavon_core::Diagnostic>)> {
-    let mut pages = Vec::new();
-    for result in weavon_pdf::extract_pdf_pages(bytes, context)?.into_page_blocks() {
-        pages.push(result?);
-    }
+    let mut pdf = weavon_pdf::extract_pdf_pages(bytes, context)?;
+    let pages = pdf.page_blocks().collect::<weavon_core::Result<Vec<_>>>()?;
+    let mut warnings = pdf.diagnostics().to_vec();
     let (mut parts, mut found) = (Vec::new(), Vec::new());
     let mut one_page = weavon_core::Context::pure();
     one_page.limits = context.limits;
@@ -151,7 +151,24 @@ pub fn pdf_blocks(
         parts.extend(page_parts(page, blocks.len()));
         found.extend(blocks);
     }
-    Ok((parts, found, one_page.diagnostics().to_vec()))
+    warnings.extend_from_slice(one_page.diagnostics());
+    Ok((parts, found, warnings))
+}
+
+#[cfg(feature = "reader-pdf")]
+pub(crate) fn cut_text_warnings(
+    diagnostics: &[weavon_core::Diagnostic],
+) -> Vec<weavon_core::Diagnostic> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE)
+        .cloned()
+        .collect()
+}
+
+#[cfg(not(feature = "reader-pdf"))]
+pub(crate) fn cut_text_warnings(_: &[weavon_core::Diagnostic]) -> Vec<weavon_core::Diagnostic> {
+    Vec::new()
 }
 
 #[cfg(not(feature = "reader-pdf"))]

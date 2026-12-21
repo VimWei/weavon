@@ -177,12 +177,25 @@ impl<'a> PdfPages<'a> {
         mut self,
     ) -> impl Iterator<Item = Result<(PageNumber, Vec<Block>)>> + 'a {
         let mut checked = std::collections::HashSet::new();
-        std::iter::from_fn(move || {
-            let number = self.next_number()?;
-            let result = self.read_blocks(number, &mut checked);
-            self.done = result.is_err();
-            Some(result.map(|blocks| (number, blocks)).map_err(Into::into))
-        })
+        std::iter::from_fn(move || self.next_blocks(&mut checked))
+    }
+
+    /// Reads the remaining pages as [`PdfPages::into_page_blocks`] does, but
+    /// does not consume `self`, so [`PdfPages::diagnostics`] then gives the
+    /// warnings of the pages that the iterator gave.
+    pub fn page_blocks(&mut self) -> impl Iterator<Item = Result<(PageNumber, Vec<Block>)>> + '_ {
+        let mut checked = std::collections::HashSet::new();
+        std::iter::from_fn(move || self.next_blocks(&mut checked))
+    }
+
+    fn next_blocks(
+        &mut self,
+        checked: &mut std::collections::HashSet<u32>,
+    ) -> Option<Result<(PageNumber, Vec<Block>)>> {
+        let number = self.next_number()?;
+        let result = self.read_blocks(number, checked);
+        self.done = result.is_err();
+        Some(result.map(|blocks| (number, blocks)).map_err(Into::into))
     }
 
     fn read_blocks(
@@ -203,6 +216,16 @@ impl<'a> PdfPages<'a> {
             &page,
         )?;
         self.document.trim_cache();
+        if content.skipped_streams > 0 {
+            self.diagnostics.push(super::skipped_streams_warning(
+                index,
+                content.skipped_streams,
+            ));
+        }
+        if content.truncated {
+            self.diagnostics.push(super::page_truncated_warning(index));
+        }
+        self.warn_cut_cmap();
         if super::scanned_page(index, &page, &content).is_some() {
             return Ok(Vec::new());
         }
@@ -268,6 +291,13 @@ impl<'a> PdfPages<'a> {
         Ok((page, unit, boxes))
     }
 
+    fn warn_cut_cmap(&mut self) {
+        if self.document.cmap_truncated && !self.cmap_warned {
+            self.cmap_warned = true;
+            self.diagnostics.push(super::cmap_truncated_warning());
+        }
+    }
+
     fn next_number(&mut self) -> Option<PageNumber> {
         let Some(&number) = self.order.get(self.next).filter(|_| !self.done) else {
             self.done = true;
@@ -331,10 +361,7 @@ impl<'a> PdfPages<'a> {
         } else if content.truncated {
             self.diagnostics.push(super::page_truncated_warning(index));
         }
-        if self.document.cmap_truncated && !self.cmap_warned {
-            self.cmap_warned = true;
-            self.diagnostics.push(super::cmap_truncated_warning());
-        }
+        self.warn_cut_cmap();
         self.document.trim_cache();
         let mut out = Page::new(number, boxes);
         out.items = geometry.items;
