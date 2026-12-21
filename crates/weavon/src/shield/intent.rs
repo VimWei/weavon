@@ -285,10 +285,11 @@ fn joined(text: &str) -> String {
     out
 }
 
-/// Joins the letters that gaps of spaces or separators split, as in
-/// `I g*n o*r e  a*l l`, `a-l-l` or `I g  n o r e`, and the parts of one to
-/// three letters that line breaks split, then splits each joined run into
-/// the terms of `lexicon`. Returns `None` when no run has four parts.
+/// The fewest parts of a run that `letter_runs` joins.
+const RUN_PARTS: usize = 4;
+/// The most letters of a part that a line break splits from a run.
+const LINE_PART_LETTERS: usize = 3;
+
 fn letter_runs(lexicon: &Lexicon, text: &str) -> Option<String> {
     let mut parts: Vec<Range<usize>> = Vec::new();
     let mut start = None;
@@ -311,7 +312,8 @@ fn letter_runs(lexicon: &Lexicon, text: &str) -> Option<String> {
             letters(right).chars().count(),
         );
         gap.chars().all(|c| c.is_whitespace() || is_separator(c))
-            && ((left == 1 && right == 1) || (gap.contains('\n') && left <= 3 && right <= 3))
+            && ((left == 1 && right == 1)
+                || (gap.contains('\n') && left <= LINE_PART_LETTERS && right <= LINE_PART_LETTERS))
     };
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
@@ -324,7 +326,7 @@ fn letter_runs(lexicon: &Lexicon, text: &str) -> Option<String> {
         {
             end += 1;
         }
-        if let Some(run) = parts.get(index..end).filter(|run| run.len() >= 4)
+        if let Some(run) = parts.get(index..end).filter(|run| run.len() >= RUN_PARTS)
             && let (Some(first), Some(last)) = (run.first(), run.last())
         {
             out.push_str(text.get(copied..first.start).unwrap_or_default());
@@ -802,7 +804,6 @@ impl Lexicon {
         start..start + len
     }
 
-    /// The length of the longest term at the start of `rest`.
     fn longest_term(&self, rest: &str) -> usize {
         let paired = match *rest.as_bytes() {
             [first, second, ..] => self.by_pair.get(self.pair_range([first, second])),
@@ -820,9 +821,6 @@ impl Lexicon {
             .unwrap_or(0)
     }
 
-    /// Splits `letters`, which has no spaces, into words: the longest term
-    /// at each place from the left is a word, and so are the letters
-    /// between two terms.
     fn split_words(&self, letters: &str) -> String {
         let mut out = String::with_capacity(letters.len() * 2);
         let (mut word, mut at) = (0, 0);

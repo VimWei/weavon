@@ -1085,8 +1085,6 @@ fn build_reserves_copied_assets_against_planned_outputs_and_worker_collisions() 
     assert_eq!(ok.code, 0, "{}", ok.stderr);
     assert!(work.path("out-shared/logo.png").is_file());
 
-    // 2. An image reference to a file with the name of a planned generated index (`llms.txt`)
-    //    must not overwrite `llms.txt`.
     work.write("idx/llms.txt", "ASSET_PAYLOAD");
     work.write("idx/doc.md", "# Doc\n\n![Fake](llms.txt)\n");
     let idx = run_in(

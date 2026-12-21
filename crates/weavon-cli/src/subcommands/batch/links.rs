@@ -193,8 +193,6 @@ pub(super) fn normalize_chapter_image_urls(
     });
 }
 
-/// Tells whether the name of `path` gives an image, audio or video type,
-/// which the HTML writer shows as `img`, `video` or `audio`.
 fn is_media(path: &Path) -> bool {
     let media = ["image/", "audio/", "video/"];
     path.to_str()

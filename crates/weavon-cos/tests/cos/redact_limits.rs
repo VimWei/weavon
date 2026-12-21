@@ -89,8 +89,6 @@ fn streams_past_the_total_stop_the_check_and_the_redaction() {
     assert!(found.clean, "{found:?}");
 }
 
-/// One page that shows `Hello` and draws `count` inline Flate images that
-/// each decode to `len` zero bytes.
 fn page_with_inline_zeros(count: usize, len: usize) -> Vec<u8> {
     let zeros = zlib(&vec![0; len]);
     let mut content = b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET".to_vec();
@@ -136,9 +134,8 @@ fn inline_images_past_the_total_stop_the_check_and_the_redaction() {
 }
 
 /// A page that draws form 10, where each form of `levels` draws the next
-/// form two times and the last form shows `leaf`. With `shift`, one copy
-/// moves and the other grows, so each path through the forms has its own
-/// matrix.
+/// form two times. With `shift`, one copy moves and the other grows, so
+/// each path through the forms has its own matrix.
 fn form_fan_out(levels: u32, shift: bool, leaf: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")

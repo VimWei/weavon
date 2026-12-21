@@ -82,8 +82,6 @@ struct FormSource {
 pub(crate) struct Redactor<'p> {
     patterns: &'p [Pattern],
     fonts: Fonts,
-    /// The result of each form run, with the operations and glyphs that the
-    /// run counted, which each later draw of the form counts again.
     forms: HashMap<FormKey, (FormResult, FormWork)>,
     sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
     stack: Vec<ObjRef>,

@@ -179,8 +179,8 @@ pub(crate) fn pdf_blocks(
     Err(weavon_core::Error::UnknownReader("pdf".into()))
 }
 
-/// Returns the text of the block `block` as `read` gives it: one line for
-/// each paragraph, line and table row, with a tab between the cells.
+/// Returns the text of `block` as the `read` tool gives it. Each paragraph,
+/// line and table row is one line, and a tab separates the cells of a row.
 pub fn block_text(block: &Block) -> String {
     let mut text = String::new();
     push_block(block, &mut text);

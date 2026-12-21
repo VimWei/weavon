@@ -2,6 +2,7 @@
 //! document of a folder, with the address of each match.
 
 use std::io::ErrorKind;
+use std::ops::Range;
 use std::path::Path;
 
 use weavon::ast::sort::SortCold as _;
@@ -79,11 +80,10 @@ fn part_texts(
         .collect())
 }
 
-/// The text of a match: at most `MAX_MATCH_TEXT` bytes of `text` around
-/// the match of `len` bytes at the byte offset `at`.
-fn excerpt(text: &str, at: usize, len: usize) -> &str {
-    let half = MAX_MATCH_TEXT.saturating_sub(len) / 2;
-    let start = at
+fn excerpt(text: &str, found: Range<usize>) -> &str {
+    let half = MAX_MATCH_TEXT.saturating_sub(found.len()) / 2;
+    let start = found
+        .start
         .saturating_sub(half)
         .min(text.len().saturating_sub(MAX_MATCH_TEXT));
     let end = (start + MAX_MATCH_TEXT).min(text.len());
@@ -93,12 +93,9 @@ fn excerpt(text: &str, at: usize, len: usize) -> &str {
     text.get(start..end).unwrap_or_default().trim()
 }
 
-/// The byte offset and the length in `text` of the first match of
-/// `needle`, which is lowercase unless `case_sensitive`. Gives 0 and 0 when
-/// the lowercase letters of `text`, one at a time, do not hold the match.
-fn match_at(text: &str, needle: &str, case_sensitive: bool) -> (usize, usize) {
+fn match_at(text: &str, needle: &str, case_sensitive: bool) -> Option<Range<usize>> {
     if case_sensitive {
-        return text.find(needle).map_or((0, 0), |at| (at, needle.len()));
+        return text.find(needle).map(|at| at..at + needle.len());
     }
     let mut folded = String::with_capacity(text.len());
     let mut starts = Vec::new();
@@ -107,15 +104,12 @@ fn match_at(text: &str, needle: &str, case_sensitive: bool) -> (usize, usize) {
         folded.extend(c.to_lowercase());
     }
     starts.push((folded.len(), text.len()));
-    let Some(found) = folded.find(needle) else {
-        return (0, 0);
-    };
+    let found = folded.find(needle)?;
     let original = |folded_at: usize| {
         let index = starts.partition_point(|&(from, _)| from <= folded_at);
         starts.get(index.saturating_sub(1)).map_or(0, |&(_, at)| at)
     };
-    let start = original(found);
-    (start, original(found + needle.len()).saturating_sub(start))
+    Some(original(found)..original(found + needle.len()))
 }
 
 fn match_json(path: &str, line: Option<usize>, text: &str, address: Option<String>) -> String {
@@ -150,8 +144,8 @@ impl Found {
     ) -> bool {
         self.capped = self.matches.len() == self.limit;
         if !self.capped {
-            let (at, len) = match_at(text, &self.needle, self.case_sensitive);
-            let text = excerpt(text, at, len);
+            let found = match_at(text, &self.needle, self.case_sensitive);
+            let text = excerpt(text, found.unwrap_or_default());
             self.matches.push(match_json(path, line, text, address));
         }
         !self.capped

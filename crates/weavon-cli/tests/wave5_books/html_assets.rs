@@ -45,7 +45,6 @@ fn an_html_book_copies_its_project_images_into_the_output_folder() {
     );
 }
 
-/// The files under `dir` whose bytes hold `needle`.
 fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
@@ -64,9 +63,6 @@ fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf
     found
 }
 
-/// Regression: a folder build from the parent folder copied files of the
-/// working folder, and a folder build or a book copied a text file that
-/// an image link names.
 #[test]
 fn an_html_build_copies_only_media_files_of_the_input() {
     let work = Work::new("media-only");

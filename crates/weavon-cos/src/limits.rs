@@ -75,8 +75,6 @@ impl Default for CosLimits {
 }
 
 impl CosLimits {
-    /// Adds `ops` content operations and `glyphs` glyphs to the form runs
-    /// of a page in `work`.
     pub(crate) fn run_forms(&self, work: &mut FormWork, ops: u64, glyphs: u64) -> Result<()> {
         work.ops += ops;
         work.glyphs += glyphs;
@@ -97,9 +95,6 @@ impl CosLimits {
     }
 }
 
-/// The content operations and the glyphs that the form XObjects of one
-/// page or one appearance ran, for [`CosLimits::max_content_ops`] and
-/// [`CosLimits::max_form_glyphs`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FormWork {
     pub(crate) ops: u64,

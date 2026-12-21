@@ -367,8 +367,7 @@ fn undo_path(path: &Path, hash: &Sha256Digest) -> PathBuf {
     path.with_extension(weavon_data::concat2(&hash.to_string(), ".undo"))
 }
 
-/// Saves `source` as the undo copy. A regular file that holds the same
-/// bytes from an earlier edit stays.
+/// Saves `source` as the undo copy.
 fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolError> {
     let temporary = stage(cx, undo, source)?;
     link_or_create(

@@ -328,9 +328,6 @@ impl<'s> CosDoc<'s> {
         Ok(data)
     }
 
-    /// Adds `len` decoded bytes that are not the data of a stream, such as
-    /// an inline image, to [`CosLimits::max_total_decoded_len`]. Each call
-    /// counts.
     pub(crate) fn count_decoded(&self, len: usize) -> Result<()> {
         let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
         decoded.add(len, &self.limits)

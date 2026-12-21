@@ -125,8 +125,6 @@ pub(crate) struct GlyphData {
     pub(crate) maps: BTreeSet<ObjRef>,
 }
 
-/// The glyph data and CMap streams that the objects of `reachable` name,
-/// also in a direct dictionary such as a direct `/FontDescriptor`.
 pub(crate) fn glyph_data(
     overlay: &Overlay<'_, '_>,
     reachable: &BTreeSet<ObjRef>,
@@ -165,8 +163,7 @@ pub(crate) fn glyph_data(
 }
 
 /// The data of an inline image before its image codec, with the codec,
-/// or `None` when its filters cannot decode it. The decoded bytes count
-/// against the `max_total_decoded_len` limit of `doc`.
+/// or `None` when its filters cannot decode it.
 pub(crate) fn inline_image(
     dict: &Dict,
     data: &[u8],
