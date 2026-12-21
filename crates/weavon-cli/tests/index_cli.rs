@@ -591,6 +591,66 @@ mod with_index {
         assert!(!work.0.join("newdot").exists());
     }
 
+    #[test]
+    fn build_refuses_an_output_dir_that_is_not_a_folder() {
+        let work = Work::new();
+        docs(&work);
+        work.put("afile", "kept");
+        for output in ["", "afile", "afile/vault"] {
+            let error = work.fails(
+                &["build", "docs", "--to", "vault", "--output-dir", output],
+                6,
+            );
+            assert!(
+                error.contains("--output-dir needs a folder"),
+                "{output}: {error}"
+            );
+        }
+        assert_eq!(fs::read(work.0.join("afile")).unwrap(), b"kept");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_writes_and_removes_nothing_through_a_link_in_the_vault() {
+        use std::os::unix::fs::symlink;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("empty/.keep", "");
+        work.put("precious/00001.html", "kept");
+        work.put("precious/s/0000.js", "kept");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        let built = work.files("v1");
+        symlink("real", work.0.join("linkdir")).unwrap();
+        work.put("real/.keep", "");
+        let refuse = |input: &str, output: &str, place: &str| {
+            let before = work.files("v1");
+            let error = work.fails(
+                &["build", input, "--to", "vault", "--output-dir", output],
+                6,
+            );
+            assert!(error.contains(place), "{output}: {error}");
+            assert_eq!(work.files("v1"), before, "{output}");
+            assert_eq!(work.files("precious").len(), 2, "{output}");
+            assert_eq!(work.files("real").len(), 1, "{output}");
+            assert!(!work.0.join("newdir").exists(), "{output}");
+        };
+        refuse("docs", "linkdir", "linkdir is a symbolic link");
+        refuse("docs", "newdir/../linkdir", "newdir does not exist");
+        for (owned, link) in [("docs", "../precious"), ("data/s", "../../precious/s")] {
+            let folder = work.0.join("v1").join(owned);
+            fs::rename(&folder, work.0.join("moved")).unwrap();
+            symlink(link, &folder).unwrap();
+            for input in ["docs", "empty"] {
+                refuse(input, "v1", &format!("v1/{owned} is a symbolic link"));
+            }
+            fs::remove_file(&folder).unwrap();
+            fs::rename(work.0.join("moved"), &folder).unwrap();
+        }
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v1"]);
+        assert_eq!(work.files("v1"), built);
+    }
+
     fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
