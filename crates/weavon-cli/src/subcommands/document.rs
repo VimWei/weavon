@@ -183,25 +183,6 @@ pub(super) fn load_bytes(
     })
 }
 
-/// Returns the kind of each top-level block.
-/// Writes the output to a file, or to standard output for no path or `-`.
-pub(super) fn write_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
-    match path.filter(|path| *path != "-") {
-        Some(path) => {
-            if let Some(parent) = std::path::Path::new(path).parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-                })?;
-            }
-            std::fs::write(path, bytes)
-                .map_err(|error| weavon::error::io_error(path, "withFile", &error))
-        }
-        None => crate::write_stdout(bytes),
-    }
-}
-
 pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
     use std::io::Write as _;
 
@@ -218,21 +199,34 @@ pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str
         })?;
     }
     let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
+    let written = create_output(&temporary, permissions)
         .and_then(|mut file| {
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions)?;
-            }
-            file.write_all(bytes)
+            file.write_all(bytes)?;
+            file.sync_all()
         })
         .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+pub(super) fn create_output(
+    path: &std::path::Path,
+    replaced: Option<std::fs::Permissions>,
+) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if replaced.is_some() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    if let Some(permissions) = replaced {
+        file.set_permissions(permissions)?;
+    }
+    Ok(file)
 }
 
 pub(super) fn temp_path(
@@ -257,15 +251,19 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
     if matches!(last, "" | "." | "..") || target.file_name().is_none() {
         return Err(not_a_file());
     }
+    let link = |place: &std::path::Path| {
+        crate::opt_err_fmt(format_args!(
+            "{needs} a new file or a regular file, but {} is a symbolic link.",
+            place.display()
+        ))
+    };
     if let Some((folder, metadata)) = first_non_folder(target.parent())?
         && metadata.is_symlink()
     {
-        return Err(crate::opt_err_fmt(format_args!(
-            "{needs} a new file or a regular file, but {} is a symbolic link.",
-            folder.display()
-        )));
+        return Err(link(&folder));
     }
     match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() => Err(link(target)),
         Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
         Ok(metadata) if metadata.permissions().readonly() => {
             let denied = std::io::ErrorKind::PermissionDenied.into();
@@ -282,7 +280,8 @@ pub(super) fn first_non_folder(
     folder: Option<&std::path::Path>,
 ) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
     let mut walked = std::path::PathBuf::new();
-    for component in folder.into_iter().flat_map(std::path::Path::components) {
+    let mut components = folder.into_iter().flat_map(std::path::Path::components);
+    while let Some(component) = components.next() {
         let below_root = cfg!(unix) && walked.has_root() && walked.parent().is_none();
         walked.push(component);
         if !matches!(component, std::path::Component::Normal(_)) {
@@ -291,7 +290,15 @@ pub(super) fn first_non_folder(
         match std::fs::symlink_metadata(&walked) {
             Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => {}
             Ok(metadata) => return Ok(Some((walked, metadata))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if components.any(|later| later == std::path::Component::ParentDir) {
+                    return Err(crate::opt_err_fmt(format_args!(
+                        "{} does not exist. Give a path without '..' after a missing folder.",
+                        walked.display()
+                    )));
+                }
+                return Ok(None);
+            }
             Err(error) => {
                 return Err(weavon::error::io_error(
                     &walked.to_string_lossy(),

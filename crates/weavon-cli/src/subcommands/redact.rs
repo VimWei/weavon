@@ -10,9 +10,7 @@ mod verify;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
@@ -36,8 +34,8 @@ use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load_bytes, note, note_diagnostics, note_diagnostics_from, read_bytes,
-    refuse_output_over_input, write_output,
+    LoadOptions, check_output_file, load_bytes, note, note_diagnostics, note_diagnostics_from,
+    read_bytes, refuse_output_over_input, write_regular_output,
 };
 pub use docx::deep_scrub_docx;
 use docx::{
@@ -178,7 +176,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     if dry_run {
         let text = text_of(None, report_format == Some(true));
-        write_output(None, text.as_bytes())?;
+        crate::write_stdout(text.as_bytes())?;
         return Ok(0);
     }
     let format = to
@@ -204,36 +202,24 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         note_diagnostics_from(&context, noted);
     }
     let output_file = output.as_deref().filter(|path| *path != "-");
-    let verification = if verify {
-        let mut staged = match output_file {
-            Some(path) => Some((path, write_staged_temp_file(path, &bytes)?)),
-            None => None,
-        };
-        let written = match &staged {
-            Some((path, file)) => std::fs::read(file.path())
-                .map_err(|e| weavon::error::io_error(path, "withBinaryFile", &e))?,
-            None => bytes,
-        };
-        let ver = verify_redacted_output(
-            &written,
-            &spec.name,
-            &rule,
-            &outcome.redacted_tokens,
-            &outcome.removed_metadata_values,
-        )?;
-        if ver.passed {
-            match &mut staged {
-                Some((path, file)) => file.publish(path)?,
-                None => write_output(None, &written)?,
-            }
-        }
-        Some(ver)
-    } else {
-        write_output(output.as_deref(), &bytes)?;
-        None
-    };
-
+    if verify && let Some(path) = output_file {
+        check_output_file(path, "-o takes")?;
+    }
+    let verification = verify
+        .then(|| {
+            verify_redacted_output(
+                &bytes,
+                &spec.name,
+                &rule,
+                &outcome.redacted_tokens,
+                &outcome.removed_metadata_values,
+            )
+        })
+        .transpose()?;
     let passed = verification.as_ref().is_none_or(|ver| ver.passed);
+    if passed {
+        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+    }
     let text = match (report_format, &verification) {
         (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
         (None, Some(ver)) => Some(ver.format_human()),
@@ -241,7 +227,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     if let Some(text) = text {
         if output_file.is_some() && (passed || report_format.is_some()) {
-            write_output(None, text.as_bytes())?;
+            crate::write_stdout(text.as_bytes())?;
         } else {
             crate::stderr::text(&text)
                 .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
@@ -336,85 +322,6 @@ fn redacted_bytes(
             body
         }
     })
-}
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Private staged temporary file next to the target output path.
-/// Automatically deleted on drop unless explicitly published via [`Self::publish`].
-struct StagedOutput {
-    path: Option<PathBuf>,
-}
-
-impl StagedOutput {
-    fn path(&self) -> &Path {
-        self.path.as_deref().unwrap_or_else(|| Path::new(""))
-    }
-
-    fn publish(&mut self, dest: &str) -> CliResult<()> {
-        let Some(temp) = self.path.as_ref() else {
-            return Ok(());
-        };
-        std::fs::rename(temp, dest).map_err(|e| weavon::error::io_error(dest, "renameFile", &e))?;
-        self.path = None;
-        Ok(())
-    }
-}
-
-impl Drop for StagedOutput {
-    fn drop(&mut self) {
-        if let Some(temp) = self.path.take() {
-            let _ = std::fs::remove_file(temp);
-        }
-    }
-}
-
-fn write_staged_temp_file(dest: &str, bytes: &[u8]) -> CliResult<StagedOutput> {
-    let dest_path = Path::new(dest);
-    let parent = dest_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if parent != Path::new(".") {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &e)
-        })?;
-    }
-    let pid = std::process::id();
-    for _ in 0..128 {
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(weavon::ast::join_text!(
-            ".weavon-redact-verify-",
-            pid,
-            "-",
-            seq,
-            ".tmp"
-        ));
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
-        }
-        match opts.open(&candidate) {
-            Ok(mut file) => {
-                let staged = StagedOutput {
-                    path: Some(candidate),
-                };
-                file.write_all(bytes)
-                    .and_then(|()| file.flush())
-                    .map_err(|e| weavon::error::io_error(dest, "withFile", &e))?;
-                return Ok(staged);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(weavon::error::io_error(dest, "withFile", &err).into()),
-        }
-    }
-    Err(
-        crate::app_err("Could not create a unique temporary staging file for redact --verify.")
-            .into(),
-    )
 }
 
 fn write_metadata(
