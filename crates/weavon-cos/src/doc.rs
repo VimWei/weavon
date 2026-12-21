@@ -28,6 +28,15 @@ pub struct CosDoc<'s> {
     revisions: Vec<Revision>,
     index: HashMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
+    decoded: Arc<Mutex<Decoded>>,
+}
+
+/// The data offsets of the streams that a filter decoded, and their
+/// decoded bytes together, for [`CosLimits::max_total_decoded_len`].
+#[derive(Default)]
+struct Decoded {
+    total: u64,
+    streams: HashSet<u64>,
 }
 
 impl std::fmt::Debug for CosDoc<'_> {
@@ -90,6 +99,7 @@ impl<'s> CosDoc<'s> {
             revisions: chain.revisions,
             index: chain.index,
             cache: Mutex::new(ObjStmCache::default()),
+            decoded: Arc::default(),
         }
     }
 
@@ -290,13 +300,24 @@ impl<'s> CosDoc<'s> {
     }
 
     fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
-        stream::decode_data(
+        let data = stream::decode_data(
             self.source,
             stream.data_offset,
             stream.data_len,
             steps,
             &self.limits,
-        )
+        )?;
+        if steps.is_empty() {
+            return Ok(data);
+        }
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        if decoded.streams.insert(stream.data_offset) {
+            decoded.total += data.len() as u64;
+            if decoded.total > self.limits.max_total_decoded_len {
+                return Err(CosError::Limit(Limit::TotalDecodedLen));
+            }
+        }
+        Ok(data)
     }
 
     pub(crate) fn earlier_revisions(
@@ -312,7 +333,8 @@ impl<'s> CosDoc<'s> {
                 revisions: vec![revision.clone()],
                 index,
             };
-            let doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
+            let mut doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
+            doc.decoded = Arc::clone(&self.decoded);
             visit(&doc, &changed)?;
             index = doc.index;
         }

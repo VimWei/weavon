@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
@@ -164,6 +165,8 @@ pub fn verify_redaction(
         earlier: false,
         newest: BTreeMap::new(),
         walked: BTreeSet::new(),
+        ops: 0,
+        forms: HashMap::new(),
     };
     let doc = CosDoc::open(source, limits)?;
     check.pages(&doc)?;
@@ -256,7 +259,11 @@ struct Check<'p> {
     earlier: bool,
     newest: BTreeMap<ObjRef, Option<Object>>,
     walked: BTreeSet<u64>,
+    ops: u64,
+    forms: HashMap<ObjRef, Option<Form>>,
 }
+
+type Form = (Rc<[u8]>, Option<Dict>);
 
 impl Check<'_> {
     fn leak(&mut self, pattern: usize, place: LeakPlace) -> bool {
@@ -482,6 +489,8 @@ impl Check<'_> {
         page: &Page,
         areas: &[(usize, Bounds)],
     ) -> Result<()> {
+        self.ops = 0;
+        self.forms.clear();
         let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
         let refs = content_refs(overlay, page.dict.get(b"Contents"))?;
         let mut data = Vec::new();
@@ -545,6 +554,8 @@ impl Check<'_> {
         data: &[u8],
         resources: &Dict,
     ) -> Result<()> {
+        self.ops = 0;
+        self.forms.clear();
         let stack = &mut vec![r];
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
         self.page_text(&shown.glyphs, &[r]);
@@ -565,6 +576,23 @@ impl Check<'_> {
             self.unchecked.insert(r);
         }
         Ok(data)
+    }
+
+    /// The content and the own resources of a form, read one time for each
+    /// page.
+    fn form(&mut self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Option<Form>> {
+        if let Some(form) = self.forms.get(&r) {
+            return Ok(form.clone());
+        }
+        let mut form = None;
+        if let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))?
+            && let Some(data) = self.content(overlay, r, &stream)?
+        {
+            let own = overlay.dict(stream.dict.get(b"Resources"))?;
+            form = Some((Rc::from(data), own));
+        }
+        self.forms.insert(r, form.clone());
+        Ok(form)
     }
 
     fn shown_at(&self, owners: &[ObjRef]) -> LeakPlace {
@@ -614,6 +642,9 @@ impl Check<'_> {
             self.unchecked.extend(owners);
             return Ok(Shown::default());
         };
+        if !stack.is_empty() {
+            overlay.limits().run_ops(&mut self.ops, items.len())?;
+        }
         self.marked_content(&items, owners);
         self.inline_images(&items, owners, overlay.limits())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
@@ -641,15 +672,10 @@ impl Check<'_> {
                 self.unchecked.insert(*r);
                 continue;
             }
-            let Some((_, stream)) = overlay.stream(Some(&Object::Ref(*r)))? else {
+            let Some((form, own)) = self.form(overlay, *r)? else {
                 continue;
             };
-            let Some(form) = self.content(overlay, *r, &stream)? else {
-                continue;
-            };
-            let own = overlay
-                .dict(stream.dict.get(b"Resources"))?
-                .unwrap_or_else(|| resources.clone());
+            let own = own.unwrap_or_else(|| resources.clone());
             stack.push(*r);
             let inner = self.glyphs(overlay, &form, &[*r], &own, *ctm, stack)?;
             stack.pop();
@@ -726,7 +752,12 @@ impl Check<'_> {
 fn readable<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => Err(error),
+        Err(
+            error @ (CosError::Cancelled
+            | CosError::Timeout
+            | CosError::Io(_)
+            | CosError::Limit(Limit::TotalDecodedLen)),
+        ) => Err(error),
         Err(_) => Ok(None),
     }
 }

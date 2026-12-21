@@ -1,0 +1,226 @@
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Limit, ObjRef, RedactOptions, redact_pdf, verify_redaction,
+};
+
+use crate::common::{Pdf, no_repair, zlib};
+use crate::redact::{redacted, text_target};
+
+/// One page that shows `Hello` and refers to `count` Flate streams of
+/// `len` zero bytes each from its `/PieceInfo`.
+fn page_with_zeros(count: u32, len: usize) -> Vec<u8> {
+    let zeros = zlib(&vec![0; len]);
+    let refs: Vec<String> = (0..count)
+        .map(|index| format!("{} 0 R", 10 + index))
+        .collect();
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            &format!(
+                "<</Type /Page /Parent 2 0 R /Contents 4 0 R /PieceInfo [{}] \
+                 /Resources <</Font <</F1 5 0 R>>>>>>",
+                refs.join(" ")
+            ),
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        );
+    for index in 0..count {
+        pdf.stream(10 + index, "/Filter /FlateDecode", &zeros);
+    }
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+const TERM: &str = "Q9Z7";
+
+#[test]
+fn a_stream_past_16_mib_is_unchecked_by_default() {
+    let bytes = page_with_zeros(1, (16 << 20) + 1);
+    let found = verify_redaction(
+        &SliceSource(bytes.as_slice()),
+        &[text_target(TERM)],
+        no_repair(),
+    )
+    .unwrap();
+    assert!(!found.clean, "{found:?}");
+    assert_eq!(found.unchecked, [ObjRef::new(10, 0)], "{found:?}");
+}
+
+#[test]
+fn the_default_limits_cap_one_stream_at_16_mib_and_all_streams_at_64_mib() {
+    let limits = CosLimits::default();
+    assert_eq!(limits.max_decoded_len, 16 << 20);
+    assert_eq!(limits.max_total_decoded_len, 64 << 20);
+}
+
+#[test]
+fn streams_past_the_total_stop_the_check_and_the_redaction() {
+    let limits = CosLimits {
+        max_decoded_len: 1 << 20,
+        max_total_decoded_len: 4 << 20,
+        ..no_repair()
+    };
+    let check =
+        |bytes: &[u8]| verify_redaction(&SliceSource(bytes), &[text_target(TERM)], limits.clone());
+    let five = page_with_zeros(5, 1 << 20);
+    let error = check(&five).unwrap_err();
+    assert!(
+        matches!(error, CosError::Limit(Limit::TotalDecodedLen)),
+        "{error:?}"
+    );
+    let source = SliceSource(five.as_slice());
+    let doc = CosDoc::open(&source, limits.clone()).unwrap();
+    let options = RedactOptions::default();
+    let error = redact_pdf(&doc, &[text_target(TERM)], &options, &mut Vec::new()).unwrap_err();
+    assert!(
+        matches!(error, CosError::Limit(Limit::TotalDecodedLen)),
+        "{error:?}"
+    );
+    let found = check(&page_with_zeros(3, 1 << 20)).unwrap();
+    assert!(found.clean, "{found:?}");
+}
+
+/// A page that draws form 10, where each form of `levels` draws the next
+/// form two times. With `shift`, one copy moves and the other grows, so
+/// each path through the forms has its own matrix.
+fn form_fan_out(levels: u32, shift: bool) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>> /XObject <</N 10 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET /N Do")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        );
+    let twice: &[u8] = match shift {
+        true => b"q 1 0 0 1 1 0 cm /N Do Q q 2 0 0 2 0 0 cm /N Do Q",
+        false => b"/N Do /N Do",
+    };
+    for level in 0..levels {
+        let num = 10 + level;
+        let (data, xobjects) = match level + 1 == levels {
+            true => (&b"BT /F1 1 Tf (x) Tj ET"[..], String::new()),
+            false => (twice, format!("/XObject <</N {} 0 R>>", num + 1)),
+        };
+        pdf.stream(
+            num,
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+                 /Resources <</Font <</F1 5 0 R>> {xobjects}>>"
+            ),
+            data,
+        );
+    }
+    pdf.xref_table("/Root 1 0 R");
+    pdf.bytes
+}
+
+#[test]
+fn forms_that_draw_each_other_many_times_stop_at_the_content_limit() {
+    let limits = CosLimits {
+        max_content_ops: 1 << 14,
+        ..no_repair()
+    };
+    for shift in [false, true] {
+        let bytes = form_fan_out(25, shift);
+        let found = verify_redaction(
+            &SliceSource(bytes.as_slice()),
+            &[text_target(TERM)],
+            limits.clone(),
+        );
+        assert!(
+            matches!(found, Err(CosError::Limit(Limit::ContentOps))),
+            "{found:?}"
+        );
+    }
+    let bytes = form_fan_out(25, true);
+    let source = SliceSource(bytes.as_slice());
+    let doc = CosDoc::open(&source, limits.clone()).unwrap();
+    let options = RedactOptions::default();
+    let result = redact_pdf(&doc, &[text_target("Hello")], &options, &mut Vec::new());
+    assert!(
+        matches!(result, Err(CosError::Limit(Limit::ContentOps))),
+        "{result:?}"
+    );
+    let small = form_fan_out(10, true);
+    let found =
+        verify_redaction(&SliceSource(small.as_slice()), &[text_target(TERM)], limits).unwrap();
+    assert!(found.clean, "{found:?}");
+    assert_eq!(CosLimits::default().max_content_ops, 1 << 19);
+}
+
+#[test]
+fn a_form_that_inherits_another_font_through_a_second_form_is_redacted_there() {
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>> /XObject <</Fm1 6 0 R /FmW 7 0 R>>>>>>",
+        )
+        .stream(4, "", b"/Fm1 Do /FmW Do")
+        .object(
+            5,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding>>",
+        )
+        .stream(
+            6,
+            "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
+            b"BT /F1 12 Tf 72 700 Td (ABC) Tj ET",
+        )
+        .stream(
+            7,
+            "/Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+             /Resources <</Font <</F1 8 0 R>> /XObject <</Fm1 6 0 R>>>>",
+            b"/Fm1 Do",
+        )
+        .object(
+            8,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding <</Type /Encoding \
+             /BaseEncoding /WinAnsiEncoding /Differences [65 /S 66 /E 67 /C]>>>>",
+        );
+    pdf.xref_table("/Root 1 0 R");
+    let before = verify_redaction(
+        &SliceSource(pdf.bytes.as_slice()),
+        &[text_target("SEC")],
+        no_repair(),
+    )
+    .unwrap();
+    assert!(!before.clean, "{before:?}");
+    let (out, stats) = redacted(&pdf.bytes, &[text_target("SEC")], &RedactOptions::default());
+    assert_eq!(stats.glyphs, 3, "{stats:?}");
+    let after = verify_redaction(
+        &SliceSource(out.as_slice()),
+        &[text_target("SEC")],
+        no_repair(),
+    )
+    .unwrap();
+    assert!(after.clean, "{after:?}");
+    let abc = verify_redaction(
+        &SliceSource(out.as_slice()),
+        &[text_target("ABC")],
+        no_repair(),
+    )
+    .unwrap();
+    assert!(!abc.clean, "the direct draw keeps its text: {abc:?}");
+}

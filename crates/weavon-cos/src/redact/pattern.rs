@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use crate::lexer::hex_digit;
@@ -68,11 +69,40 @@ pub(crate) fn find<'t>(
 }
 
 pub(crate) fn contains(pattern: &Pattern, text: &str) -> bool {
-    let mut chars = Vec::new();
-    push_folded(text, pattern.ignore_case, &mut chars);
-    chars
-        .windows(pattern.chars.len())
-        .any(|window| window == pattern.chars.as_slice())
+    holds_chars(pattern, text.chars())
+}
+
+/// Matches `chars` with a window of the pattern length, so a long stream
+/// needs no copy of its text.
+fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
+    let len = pattern.chars.len();
+    let mut window = VecDeque::with_capacity(len);
+    let mut push = |c: char| {
+        if window.len() == len {
+            window.pop_front();
+        }
+        window.push_back(c);
+        window.len() == len && window.iter().eq(&pattern.chars)
+    };
+    for c in chars.filter(|c| !c.is_whitespace()) {
+        let found = match pattern.ignore_case {
+            true => c.to_lowercase().any(&mut push),
+            false => push(c),
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// Matches `chars` as they are and with their XML references read.
+fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> bool {
+    holds_chars(pattern, chars.clone())
+        || (chars.clone().any(|c| c == '&') && {
+            let text: String = chars.collect();
+            holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
+        })
 }
 
 pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
@@ -87,31 +117,41 @@ pub(crate) fn name_text(name: &Name) -> String {
 }
 
 pub(crate) fn in_bytes(pattern: &Pattern, data: &[u8]) -> bool {
-    let holds = |text: &str| {
-        contains(pattern, text)
-            || (text.contains('&')
-                && contains(
-                    pattern,
-                    &xml_units(text).map(|(c, _)| c).collect::<String>(),
-                ))
-    };
+    const REPLACEMENT: char = char::REPLACEMENT_CHARACTER;
     let bytes = |data: &[u8]| {
-        holds(&String::from_utf8_lossy(data))
-            || (!pattern.chars.iter().all(char::is_ascii) && holds(&text::decode(data)))
+        let utf8 = data.utf8_chunks().flat_map(|chunk| {
+            let bad = (!chunk.invalid().is_empty()).then_some(REPLACEMENT);
+            chunk.valid().chars().chain(bad)
+        });
+        holds_text(pattern, utf8)
+            || (!pattern.chars.iter().all(char::is_ascii)
+                && holds_text(pattern, text::decode(data).chars()))
     };
-    let wide = |encodings: [Encoding; 2], len: usize| {
-        (0..len).any(|start| {
-            let data = data.get(start..).unwrap_or_default();
-            encodings
-                .iter()
-                .any(|encoding| holds(&encoding.decode(data)))
-        })
+    let utf16 = |data: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units = data.as_chunks().0.iter().map(move |&pair| unit(pair));
+        holds_text(
+            pattern,
+            char::decode_utf16(units).map(|c| c.unwrap_or(REPLACEMENT)),
+        )
     };
+    let utf32 = |data: &[u8], unit: fn([u8; 4]) -> u32| {
+        let units = data.as_chunks().0.iter().map(move |&four| unit(four));
+        holds_text(
+            pattern,
+            units.map(|code| char::from_u32(code).unwrap_or(REPLACEMENT)),
+        )
+    };
+    let from = |start: usize| data.get(start..).unwrap_or_default();
     let zeros = data.windows(2).any(|pair| pair == [0, 0]);
     bytes(data)
         || (data.contains(&b'#') && bytes(&unescaped(data)))
-        || wide([Encoding::Utf16Be, Encoding::Utf16Le], 2)
-        || (zeros && wide([Encoding::Utf32Be, Encoding::Utf32Le], 4))
+        || (0..2).any(|start| {
+            utf16(from(start), u16::from_be_bytes) || utf16(from(start), u16::from_le_bytes)
+        })
+        || (zeros
+            && (0..4).any(|start| {
+                utf32(from(start), u32::from_be_bytes) || utf32(from(start), u32::from_le_bytes)
+            }))
 }
 
 fn unescaped(data: &[u8]) -> Vec<u8> {

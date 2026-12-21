@@ -12,6 +12,7 @@ use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name};
 
 const CHUNK: usize = 64 * 1024;
+const READ_CHUNK: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Filter {
@@ -81,7 +82,7 @@ pub(crate) fn read_capped(input: &mut dyn Read, limits: &CosLimits) -> Result<Ve
 }
 
 fn pump(input: &mut dyn Read, out: &mut Vec<u8>, limits: &CosLimits) -> io::Result<()> {
-    let mut chunk = vec![0; CHUNK];
+    let mut chunk = vec![0; READ_CHUNK];
     loop {
         limits.check()?;
         let count = match input.read(&mut chunk) {

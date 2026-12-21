@@ -28,6 +28,13 @@ pub struct CosLimits {
     pub max_ref_depth: usize,
     /// The most bytes of a decoded stream.
     pub max_decoded_len: u64,
+    /// The most bytes that the filters of all streams of one document give
+    /// together. Each stream of the file counts one time.
+    pub max_total_decoded_len: u64,
+    /// The most content operations that the form XObjects of one page or
+    /// one appearance run together in a redaction or its check. The
+    /// operations of a form count again at each run.
+    pub max_content_ops: u64,
     /// The largest file that a repair scan reads. A repair scan reads a
     /// file with damaged cross-reference data. Set 0 to turn it off.
     pub max_repair_len: u64,
@@ -51,7 +58,9 @@ impl Default for CosLimits {
             max_objects: 8_388_607,
             max_revisions: 1024,
             max_ref_depth: 64,
-            max_decoded_len: 256 << 20,
+            max_decoded_len: 16 << 20,
+            max_total_decoded_len: 64 << 20,
+            max_content_ops: 1 << 19,
             max_repair_len: 1 << 30,
             max_output_len: 1 << 32,
             cancel: None,
@@ -61,6 +70,15 @@ impl Default for CosLimits {
 }
 
 impl CosLimits {
+    /// Adds `items` to the content operations of a page in `ops`.
+    pub(crate) fn run_ops(&self, ops: &mut u64, items: usize) -> Result<()> {
+        *ops += items as u64;
+        if *ops > self.max_content_ops {
+            return Err(CosError::Limit(Limit::ContentOps));
+        }
+        self.check()
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             return Err(CosError::Cancelled);
@@ -89,8 +107,12 @@ pub enum Limit {
     RefDepth,
     /// [`CosLimits::max_decoded_len`].
     DecodedLen,
+    /// [`CosLimits::max_total_decoded_len`].
+    TotalDecodedLen,
     /// [`CosLimits::max_output_len`].
     OutputLen,
+    /// [`CosLimits::max_content_ops`].
+    ContentOps,
 }
 
 impl fmt::Display for Limit {
@@ -104,7 +126,9 @@ impl fmt::Display for Limit {
             Limit::Revisions => "max_revisions",
             Limit::RefDepth => "max_ref_depth",
             Limit::DecodedLen => "max_decoded_len",
+            Limit::TotalDecodedLen => "max_total_decoded_len",
             Limit::OutputLen => "max_output_len",
+            Limit::ContentOps => "max_content_ops",
         })
     }
 }
