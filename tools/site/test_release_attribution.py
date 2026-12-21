@@ -48,10 +48,26 @@ FIGURE = re.compile(
         ]
     )
 )
-EARLIER_FEATURES = ("Notion", "Confluence", "x_charts", "weavon merge", "mail merge")
+EARLIER_FEATURES = (
+    "Notion",
+    "Confluence",
+    "x_charts",
+    "weavon merge",
+    "mail merge",
+    "Word to PDF",
+    "weavon setup pandoc",
+    "--max-memory",
+    "weavon mcp --max-input",
+    "terminal progress",
+)
 _MAJOR, _MINOR, _PATCH = D.WEAVON_VERSION.split(".")
 RELEASE_LINE_NAME = rf"(?:\bv|\b(?:Weavon|[Vv]ersion|release) ){_MAJOR}\.{_MINOR}(?![.\d])"
-EARLIER_PATCH_NAMES = [rf"(?<![\w.])v?{_MAJOR}\.{_MINOR}\.{patch}(?!\.?\d)" for patch in range(int(_PATCH))]
+MEASURED_RELEASES = {D.MEASURED_VERSION, D.RELEASE_BINARY_VERSION} - {D.WEAVON_VERSION}
+EARLIER_PATCH_NAMES = [
+    rf"(?<![\w.])v?{_MAJOR}\.{_MINOR}\.{patch}(?!\.?\d)"
+    for patch in range(int(_PATCH))
+    if f"{_MAJOR}.{_MINOR}.{patch}" not in MEASURED_RELEASES
+]
 EARLIER_NAME = re.compile("|".join([RELEASE_LINE_NAME, *EARLIER_PATCH_NAMES]))
 # A chart, a figure, a table, or a fold names its version once, in its title, caption, or legend.
 CONTAINER = re.compile(
@@ -157,6 +173,20 @@ def claims() -> dict[str, list[str]]:
     return out
 
 
+def newest_feed_entry() -> str:
+    return re.search(r"<entry>.*?</entry>", (SITE / "feed.xml").read_text(encoding="utf-8"), re.S)[0]
+
+
+def live_claims() -> dict[str, list[str]]:
+    published = claims()
+    published["feed.xml"] = sentences(unescape(re.search(r"<summary>(.*?)</summary>", newest_feed_entry(), re.S)[1]))
+    for path in sorted(SITE.glob("data/*.json")):
+        published[f"data/{path.name}"] = strings(json.loads(path.read_text(encoding="utf-8")))
+    for path in sorted(SITE.glob("*.js")):
+        published[path.name] = path.read_text(encoding="utf-8").splitlines()
+    return published
+
+
 class ReleaseAttributionTest(unittest.TestCase):
     def test_size_and_speed_name_the_measured_release(self) -> None:
         for name, units in claims().items():
@@ -182,18 +212,24 @@ class ReleaseAttributionTest(unittest.TestCase):
                         self.assertFalse([f for f in EARLIER_FEATURES if f in unit])
 
     def test_live_text_names_the_current_release(self) -> None:
-        published = claims()
-        feed = (SITE / "feed.xml").read_text(encoding="utf-8")
-        published["feed.xml"] = sentences(unescape(re.search(r"<summary>(.*?)</summary>", feed, re.S)[1]))
-        for path in sorted(SITE.glob("data/*.json")):
-            published[f"data/{path.name}"] = strings(json.loads(path.read_text(encoding="utf-8")))
-        for path in sorted(SITE.glob("*.js")):
-            published[path.name] = path.read_text(encoding="utf-8").splitlines()
-        for name, units in published.items():
+        for name, units in live_claims().items():
             for unit in units:
                 if EARLIER_NAME.search(unit):
                     with self.subTest(file=name, claim=unit[:120]):
                         self.assertIsNone(EARLIER_NAME.search(unit))
+
+    def test_measured_release_is_not_named_as_the_current_release(self) -> None:
+        self.assertEqual(re.search(r"<title>([^<]*)</title>", newest_feed_entry())[1], f"Weavon {D.WEAVON_VERSION}")
+        home = (SITE / "index.html").read_text(encoding="utf-8")
+        heading = re.search(r'<h2\b[^>]*\bid="v03-h"[^>]*>(.*?)</h2>', home, re.S)[1]
+        self.assertEqual(text(heading), f"v{D.WEAVON_VERSION}")
+        for version in sorted(MEASURED_RELEASES):
+            added = re.compile(rf"(?:\b[Vv]ersion |\bWeavon |\bv){re.escape(version)} adds\b")
+            for name, units in live_claims().items():
+                for unit in units:
+                    if added.search(unit):
+                        with self.subTest(file=name, claim=unit[:120]):
+                            self.assertIsNone(added.search(unit))
 
 
 if __name__ == "__main__":
