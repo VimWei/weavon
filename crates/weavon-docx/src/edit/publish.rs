@@ -105,11 +105,12 @@ pub(super) fn publish(
         });
     }
     let output = overlay.write()?;
-    let changed: BTreeSet<&str> = output.changed_parts.iter().map(String::as_str).collect();
-    let new: BTreeSet<&str> = output.added_parts.iter().map(String::as_str).collect();
-    let added: BTreeSet<&str> = added.iter().map(String::as_str).collect();
-    let paths: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    let replaced: BTreeSet<&str> = paths.difference(&added).copied().collect();
+    let changed = name_set(&output.changed_parts);
+    let new = name_set(&output.added_parts);
+    let added = name_set(&added);
+    let paths = name_set(&paths);
+    let mut replaced = BTreeSet::new();
+    replaced.extend(paths.difference(&added).copied());
     if changed != replaced || new != added || !output.removed_parts.is_empty() {
         return Err(DocxEditError::verify(
             None,
@@ -141,6 +142,12 @@ pub(super) fn publish(
         added_parts: output.added_parts,
         untouched_entries,
     })
+}
+
+fn name_set<'a>(names: impl IntoIterator<Item = &'a String>) -> BTreeSet<&'a str> {
+    let mut set = BTreeSet::new();
+    set.extend(names.into_iter().map(String::as_str));
+    set
 }
 
 fn check_copies(

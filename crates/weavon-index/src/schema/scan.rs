@@ -63,11 +63,11 @@ impl<'s> Fields<'s> {
             children: Vec::new(),
         });
         if let Some(parent) = parent {
-            self.slots[parent].children.push(id);
+            self.slots.at_mut(parent).children.push(id);
             for label in &node.labels {
                 self.name(parent, label.concat(), id);
             }
-            let outer = &self.slots[parent];
+            let outer = self.slots.at(parent);
             if let Some(grand) = outer.parent {
                 let keys: Vec<String> = outer
                     .node
@@ -107,7 +107,7 @@ impl<'s> Fields<'s> {
             for skip in 0..words.len() {
                 let suffix = Label {
                     scope,
-                    key: words[skip..].concat(),
+                    key: words.at(skip..).concat(),
                 };
                 let Some(slots) = self.labels.get(&suffix) else {
                     continue;
@@ -120,7 +120,7 @@ impl<'s> Fields<'s> {
                 }
                 let head = Label {
                     scope,
-                    key: words[..skip].concat(),
+                    key: words.at(..skip).concat(),
                 };
                 return (!self.labels.contains_key(&head)).then_some((slot, Class::Suffix));
             }
@@ -130,7 +130,7 @@ impl<'s> Fields<'s> {
 
     pub(super) fn path(&self, slot: usize) -> Vec<usize> {
         let mut path = vec![slot];
-        while let Some(parent) = self.slots[path[path.len() - 1]].parent {
+        while let Some(parent) = self.slots.at(path.copy_at(path.len() - 1)).parent {
             path.push(parent);
         }
         path.reverse();
@@ -193,7 +193,7 @@ pub(super) fn scan(
         if block.kind == BlockKind::Heading {
             let words = label_words(&block.text);
             section = match fields.find(&section, &words) {
-                Some((slot, _)) if matches!(fields.slots[slot].node.shape, Shape::Object(_)) => {
+                Some((slot, _)) if matches!(fields.slots.at(slot).node.shape, Shape::Object(_)) => {
                     fields.path(slot)
                 }
                 _ => vec![0],
@@ -201,7 +201,7 @@ pub(super) fn scan(
         }
     }
     for slot in 0..fields.slots.len() {
-        if reader.out.hits[slot].is_empty() {
+        if reader.out.hits.at(slot).is_empty() {
             reader.fall_back(slot, blocks, interrupt)?;
         }
     }
@@ -239,7 +239,7 @@ impl Reader<'_, '_> {
             }
             if let Some((slot, class)) = pending.take()
                 && let [only] = filled.as_slice()
-                && label_value(&text[only.clone()]).is_none()
+                && label_value(text.at(only.clone())).is_none()
             {
                 self.value(slot, class, index, text, only.clone());
                 continue;
@@ -248,7 +248,7 @@ impl Reader<'_, '_> {
             let mut next = 0;
             while let Some(cell) = filled.get(next) {
                 next += 1;
-                let Some((label, value)) = label_value(&text[cell.clone()]) else {
+                let Some((label, value)) = label_value(text.at(cell.clone())) else {
                     continue;
                 };
                 labelled = true;
@@ -256,12 +256,12 @@ impl Reader<'_, '_> {
                 let mut value = cell.start + value.start..cell.start + value.end;
                 if value.is_empty()
                     && let Some(after) = filled.get(next)
-                    && label_value(&text[after.clone()]).is_none()
+                    && label_value(text.at(after.clone())).is_none()
                 {
                     value = after.clone();
                     next += 1;
                 }
-                let Some((slot, class)) = self.find(&scopes, &text[label]) else {
+                let Some((slot, class)) = self.find(&scopes, text.at(label)) else {
                     if value.is_empty() {
                         scopes = section.to_vec();
                     }
@@ -269,7 +269,7 @@ impl Reader<'_, '_> {
                 };
                 if !value.is_empty() {
                     self.value(slot, class, index, text, value);
-                } else if matches!(self.fields.slots[slot].node.shape, Shape::Object(_)) {
+                } else if matches!(self.fields.slots.at(slot).node.shape, Shape::Object(_)) {
                     scopes = self.fields.path(slot);
                 } else {
                     pending = Some((slot, class));
@@ -278,13 +278,13 @@ impl Reader<'_, '_> {
             match filled.as_slice() {
                 _ if labelled => {}
                 [.., label, value] => {
-                    if let Some((slot, class)) = self.find(&scopes, &text[label.clone()]) {
+                    if let Some((slot, class)) = self.find(&scopes, text.at(label.clone())) {
                         self.value(slot, class, index, text, value.clone());
                     }
                 }
-                [only] => match self.find(&scopes, &text[only.clone()]) {
+                [only] => match self.find(&scopes, text.at(only.clone())) {
                     Some((slot, Class::Exact))
-                        if matches!(self.fields.slots[slot].node.shape, Shape::Object(_)) =>
+                        if matches!(self.fields.slots.at(slot).node.shape, Shape::Object(_)) =>
                     {
                         scopes = self.fields.path(slot);
                     }
@@ -302,12 +302,13 @@ impl Reader<'_, '_> {
         text: &str,
         cell: Range<usize>,
     ) -> Vec<Range<usize>> {
-        let body = &text[cell.clone()];
+        let body = text.at(cell.clone());
         let words = words(body);
         let mut starts = vec![0];
         let mut last_label = None;
         for (index, word) in words.iter().enumerate() {
-            let Some(label_end) = body[word.clone()]
+            let Some(label_end) = body
+                .at(word.clone())
                 .strip_suffix([':', '\u{FF1A}'])
                 .map(|label| word.start + label.len())
             else {
@@ -319,14 +320,15 @@ impl Reader<'_, '_> {
             };
             let first = (previous + 2).max((index + 1).saturating_sub(MAX_LABEL_WORDS));
             let longest = (first..=index).find(|&start| {
-                body[words[start].clone()].starts_with(char::is_alphabetic)
+                body.at(words.at(start).clone())
+                    .starts_with(char::is_alphabetic)
                     && matches!(
-                        self.find(scopes, body.at(words[start].start..label_end)),
+                        self.find(scopes, body.at(words.at(start).start..label_end)),
                         Some((_, Class::Exact))
                     )
             });
             if let Some(start) = longest {
-                starts.push(words[start].start);
+                starts.push(words.at(start).start);
                 last_label = Some(index);
             }
         }
@@ -334,8 +336,10 @@ impl Reader<'_, '_> {
         starts
             .windows(2)
             .map(|part| {
-                cell.start + part[0]
-                    ..cell.start + part[0] + body.at(part[0]..part[1]).trim_end().len()
+                cell.start + part.copy_at(0)
+                    ..cell.start
+                        + part.copy_at(0)
+                        + body.at(part.copy_at(0)..part.copy_at(1)).trim_end().len()
             })
             .collect()
     }
@@ -352,14 +356,17 @@ impl Reader<'_, '_> {
     }
 
     fn value(&mut self, slot: usize, class: Class, block: usize, text: &str, span: Range<usize>) {
-        let found = match &self.fields.slots[slot].node.shape {
-            Shape::Scalar(scalar) => value::parse(scalar, &text[span.clone()], self.decimal_comma)
-                .map(|(value, part)| {
-                    (
-                        Found::One(value),
-                        span.start + part.start..span.start + part.end,
-                    )
-                }),
+        let found = match &self.fields.slots.at(slot).node.shape {
+            Shape::Scalar(scalar) => {
+                value::parse(scalar, text.at(span.clone()), self.decimal_comma).map(
+                    |(value, part)| {
+                        (
+                            Found::One(value),
+                            span.start + part.start..span.start + part.end,
+                        )
+                    },
+                )
+            }
             Shape::Array(item) => match &item.shape {
                 Shape::Scalar(scalar) => self.list(scalar, text, span),
                 _ => None,
@@ -380,7 +387,7 @@ impl Reader<'_, '_> {
     }
 
     fn hit(&mut self, slot: usize, hit: Hit) {
-        let hits = &mut self.out.hits[slot];
+        let hits = self.out.hits.at_mut(slot);
         if hits.len() < MAX_HITS {
             hits.push(hit);
         }
@@ -392,11 +399,11 @@ impl Reader<'_, '_> {
         text: &str,
         span: Range<usize>,
     ) -> Option<(Found, Range<usize>)> {
-        let inner = value::trimmed(&text[span.clone()], false);
+        let inner = value::trimmed(text.at(span.clone()), false);
         let span = span.start + inner.start..span.start + inner.end;
         let mut values = Vec::new();
         let mut start = span.start;
-        let body = &text[span.clone()];
+        let body = text.at(span.clone());
         let mut parts: Vec<Range<usize>> = Vec::new();
         for (at, mark) in body.match_indices([',', ';']) {
             if body.at(at + mark.len()..).starts_with(char::is_whitespace) {
@@ -406,8 +413,8 @@ impl Reader<'_, '_> {
         }
         parts.push(start..span.end);
         for part in parts {
-            let (value, inner) = value::parse(scalar, &text[part.clone()], self.decimal_comma)?;
-            if inner.len() != value::trimmed(&text[part], scalar.kind != Kind::String).len() {
+            let (value, inner) = value::parse(scalar, text.at(part.clone()), self.decimal_comma)?;
+            if inner.len() != value::trimmed(text.at(part), scalar.kind != Kind::String).len() {
                 return None;
             }
             values.push(value);
@@ -416,37 +423,37 @@ impl Reader<'_, '_> {
     }
 
     fn sentences(&mut self, block: usize, text: &str, line: Range<usize>, scopes: &[usize]) {
-        for sentence in sentences(&text[line.clone()]) {
+        for sentence in sentences(text.at(line.clone())) {
             let sentence = line.start + sentence.start..line.start + sentence.end;
             self.sentence(block, text, sentence, scopes);
         }
     }
 
     fn sentence(&mut self, block: usize, text: &str, sentence: Range<usize>, scopes: &[usize]) {
-        let words: Vec<Range<usize>> = words(&text[sentence.clone()])
+        let words: Vec<Range<usize>> = words(text.at(sentence.clone()))
             .into_iter()
             .map(|word| sentence.start + word.start..sentence.start + word.end)
             .collect();
         let first = usize::from(
             words
                 .first()
-                .is_some_and(|word| LEADING_WORDS.contains(&fold(&text[word.clone()]).as_str())),
+                .is_some_and(|word| LEADING_WORDS.contains(&fold(text.at(word.clone())).as_str())),
         );
         let last = words.len().saturating_sub(1).min(first + MAX_LABEL_WORDS);
         for end in (first + 1..=last).rev() {
-            let label = words[first].start..words[end - 1].end;
-            let Some((slot, Class::Exact)) = self.find(scopes, &text[label]) else {
+            let label = words.at(first).start..words.at(end - 1).end;
+            let Some((slot, Class::Exact)) = self.find(scopes, text.at(label)) else {
                 continue;
             };
-            let Shape::Scalar(scalar) = &self.fields.slots[slot].node.shape else {
+            let Shape::Scalar(scalar) = &self.fields.slots.at(slot).node.shape else {
                 continue;
             };
             if scalar.kind == Kind::String && scalar.pattern.is_none() && scalar.choices.is_empty()
             {
                 continue;
             }
-            let mut rest = words[end].start..sentence.end;
-            let tail = &text[rest.clone()];
+            let mut rest = words.at(end).start..sentence.end;
+            let tail = text.at(rest.clone());
             if let Some(link) = LINKS.iter().find(|link| {
                 tail.get(..link.len())
                     .is_some_and(|head| head.eq_ignore_ascii_case(link))
@@ -454,9 +461,9 @@ impl Reader<'_, '_> {
             }) {
                 rest.start += link.len();
             }
-            let whole = value::trimmed(&text[rest.clone()], true);
+            let whole = value::trimmed(text.at(rest.clone()), true);
             if let Some((value, part)) =
-                value::parse(scalar, &text[rest.clone()], self.decimal_comma)
+                value::parse(scalar, text.at(rest.clone()), self.decimal_comma)
                 && part.start == whole.start
                 && (part.end == whole.end
                     || value::is_remark(text.at(rest.start + part.end..rest.start + whole.end)))
@@ -501,7 +508,7 @@ impl Reader<'_, '_> {
         let Some((slot, columns)) = best.filter(|_| !tied) else {
             return;
         };
-        let Shape::Array(item) = &self.fields.slots[slot].node.shape else {
+        let Shape::Array(item) = &self.fields.slots.at(slot).node.shape else {
             return;
         };
         let Shape::Object(children) = &item.shape else {
@@ -511,14 +518,14 @@ impl Reader<'_, '_> {
             let mut cells = Vec::new();
             let mut fits = true;
             for &Column { cell, child } in &columns {
-                let span = row[cell].clone();
+                let span = row.at(cell).clone();
                 if span.is_empty() {
                     continue;
                 }
-                let Shape::Scalar(scalar) = &children[child].shape else {
+                let Shape::Scalar(scalar) = &children.at(child).shape else {
                     continue;
                 };
-                match value::parse(scalar, &text[span.clone()], self.decimal_comma) {
+                match value::parse(scalar, text.at(span.clone()), self.decimal_comma) {
                     Some((value, part)) => cells.push(Cell {
                         child,
                         value,
@@ -530,7 +537,7 @@ impl Reader<'_, '_> {
             let complete = children.iter().enumerate().all(|(child, node)| {
                 !node.required || cells.iter().any(|cell| cell.child == child)
             });
-            let rows = &mut self.out.rows[slot];
+            let rows = self.out.rows.at_mut(slot);
             if fits && complete && !cells.is_empty() && rows.len() < MAX_ROWS {
                 rows.push(Row { block, cells });
             }
@@ -538,25 +545,25 @@ impl Reader<'_, '_> {
     }
 
     fn columns(&self, slot: usize, text: &str, header: &[Range<usize>]) -> Option<Vec<Column>> {
-        let Shape::Array(item) = &self.fields.slots[slot].node.shape else {
+        let Shape::Array(item) = &self.fields.slots.at(slot).node.shape else {
             return None;
         };
         let Shape::Object(children) = &item.shape else {
             return None;
         };
         let scalars: Vec<usize> = (0..children.len())
-            .filter(|&child| matches!(children[child].shape, Shape::Scalar(_)))
+            .filter(|&child| matches!(children.at(child).shape, Shape::Scalar(_)))
             .collect();
         let mut columns: Vec<Column> = Vec::new();
         for (cell, span) in header.iter().enumerate() {
-            let words = label_words(&text[span.clone()]);
+            let words = label_words(text.at(span.clone()));
             if words.is_empty() || words.len() > MAX_LABEL_WORDS {
                 continue;
             }
             let named: Vec<(usize, bool)> = scalars
                 .iter()
                 .filter_map(|&child| {
-                    children[child].labels.iter().find_map(|label| {
+                    children.at(child).labels.iter().find_map(|label| {
                         if words.concat() == label.concat() {
                             Some((child, true))
                         } else {
@@ -579,7 +586,7 @@ impl Reader<'_, '_> {
         }
         let required = scalars
             .iter()
-            .filter(|&&child| children[child].required)
+            .filter(|&&child| children.at(child).required)
             .all(|&child| columns.iter().any(|column| column.child == child));
         let enough = columns.len() >= scalars.len().clamp(1, MIN_TABLE_COLUMNS);
         (required && enough).then_some(columns)
@@ -591,7 +598,7 @@ impl Reader<'_, '_> {
         blocks: &[TextBlock],
         interrupt: &Interrupt,
     ) -> Result<(), IndexError> {
-        let Shape::Scalar(scalar) = &self.fields.slots[slot].node.shape else {
+        let Shape::Scalar(scalar) = &self.fields.slots.at(slot).node.shape else {
             return Ok(());
         };
         if scalar.kind != Kind::String || (scalar.pattern.is_none() && scalar.choices.is_empty()) {
@@ -610,7 +617,7 @@ impl Reader<'_, '_> {
                     .collect(),
             };
             for span in spans {
-                if let Some((value, part)) = value::parse(scalar, &text[span.clone()], false)
+                if let Some((value, part)) = value::parse(scalar, text.at(span.clone()), false)
                     && part.len() == span.len()
                     && hits.len() < MAX_HITS
                 {
@@ -623,8 +630,8 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        if hits.iter().all(|hit| hit.found == hits[0].found) {
-            self.out.hits[slot] = hits;
+        if hits.iter().all(|hit| hit.found == hits.at(0).found) {
+            *self.out.hits.at_mut(slot) = hits;
         }
         Ok(())
     }
@@ -643,14 +650,14 @@ fn cells(line: &str, start: usize) -> Vec<Range<usize>> {
         if trimmed.starts_with('|')
             && raw
                 .first()
-                .is_some_and(|cell| line[cell.clone()].trim().is_empty())
+                .is_some_and(|cell| line.at(cell.clone()).trim().is_empty())
         {
             raw.remove(0);
         }
         if trimmed.ends_with('|')
             && raw
                 .last()
-                .is_some_and(|cell| line[cell.clone()].trim().is_empty())
+                .is_some_and(|cell| line.at(cell.clone()).trim().is_empty())
         {
             raw.pop();
         }
@@ -666,7 +673,7 @@ fn cells(line: &str, start: usize) -> Vec<Range<usize>> {
         let mut at = 0;
         let bytes = line.as_bytes();
         while at < bytes.len() {
-            if bytes[at] == b' ' && bytes.get(at + 1) == Some(&b' ') {
+            if bytes.copy_at(at) == b' ' && bytes.get(at + 1) == Some(&b' ') {
                 raw.push(from..at);
                 while bytes.get(at) == Some(&b' ') {
                     at += 1;
@@ -677,11 +684,11 @@ fn cells(line: &str, start: usize) -> Vec<Range<usize>> {
             }
         }
         raw.push(from..line.len());
-        raw.retain(|cell| !line[cell.clone()].trim().is_empty());
+        raw.retain(|cell| !line.at(cell.clone()).trim().is_empty());
     }
     raw.into_iter()
         .map(|cell| {
-            let text = &line[cell.clone()];
+            let text = line.at(cell.clone());
             let lead = text.len() - text.trim_start().len();
             let end = cell.start + text.trim_end().len();
             start + (cell.start + lead).min(end)..start + end

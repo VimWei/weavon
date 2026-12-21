@@ -624,7 +624,7 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
             .map(|line| line_text(line, max_bytes, keep_digits))
             .filter(|text| !text.is_empty())
             .collect();
-        texts.sort_unstable();
+        texts.sort();
         texts.dedup();
         for text in texts {
             count.add(text, 1);
@@ -633,12 +633,7 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
 }
 
 fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
-    runs.sort_by(|a, b| {
-        a.bbox
-            .y0()
-            .total_cmp(&b.bbox.y0())
-            .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
-    });
+    sort_runs(&mut runs, Rect::y0);
     let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
@@ -652,10 +647,18 @@ fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
     lines
         .into_iter()
         .map(|(_, mut line)| {
-            line.sort_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+            sort_runs(&mut line, |_| 0.0);
             line
         })
         .collect()
+}
+
+fn sort_runs(runs: &mut [BandRun<'_>], row: fn(Rect) -> f32) {
+    runs.sort_by(|a, b| {
+        row(a.bbox)
+            .total_cmp(&row(b.bbox))
+            .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
+    });
 }
 
 fn line_text(line: &[BandRun<'_>], max_bytes: usize, keep_digits: bool) -> String {

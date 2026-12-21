@@ -288,7 +288,8 @@ impl<'a> Package<'a> {
         let relationships = self
             .relationships(&rels_part_for(&main))?
             .unwrap_or_default();
-        let names: BTreeSet<&str> = self.archive.entry_names().into_iter().collect();
+        let mut names = BTreeSet::new();
+        names.extend(self.archive.entry_names());
         if !names.contains(main.as_str()) {
             return Err(DocxEditError::MissingPart { part: main });
         }

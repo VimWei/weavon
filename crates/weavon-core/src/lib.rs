@@ -87,7 +87,7 @@ pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, SourceMap,
     SourceRange, SourceSpan, SpanRecorder, SpanTable,
 };
-pub use weavon_ast::Text;
+pub use weavon_ast::{SortCold, Text};
 #[doc(hidden)]
 pub use weavon_data::lzma_decompress_prefix;
 /// Template parser, compiler and renderer.
