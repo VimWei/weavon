@@ -726,7 +726,7 @@ fn parse_part(text: &str) -> Result<Part, LocatorError> {
     }
     if let Some((page, block)) = text.split_once('/') {
         let (Some(page), Some(block)) = (page.strip_prefix('p'), block.strip_prefix('b')) else {
-            return Err(LocatorError::UnknownForm);
+            return parse_cell_part(text);
         };
         return Ok(Part::Block {
             page: PageNo(parse_number(page, NumberKind::Page)?),
@@ -792,6 +792,20 @@ fn parse_range(text: &str) -> Result<CellRange, LocatorError> {
                 .map(|range| Part::Range { range }),
         }),
         None => Err(LocatorError::UnknownForm),
+    }
+}
+
+/// Parses `SHEET/CELL`, the short form of the range `SHEET/CELL:CELL` of one
+/// cell. A cell starts with an upper-case letter, so `p1/B2` is a cell and
+/// `p1/b2` is a block.
+fn parse_cell_part(text: &str) -> Result<Part, LocatorError> {
+    match text.rsplit_once('/') {
+        Some((sheet, cell)) if cell.starts_with(|c: char| c.is_ascii_uppercase() || c == '$') => {
+            let cell = parse_cell(cell)?;
+            let range = CellRange::new(SheetName::new(unescape_name(sheet))?, cell, cell)?;
+            Ok(Part::Range { range })
+        }
+        _ => Err(LocatorError::UnknownForm),
     }
 }
 
