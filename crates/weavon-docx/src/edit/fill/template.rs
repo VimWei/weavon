@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use weavon_ast::SortCold as _;
+
 use super::super::index::{DocxParagraph, PackagePart};
 use super::super::runs::{Runs, groups};
 use super::super::scan::{NodeKind, PartTree};
@@ -193,7 +195,7 @@ fn read_units(
         if tags.is_empty() {
             continue;
         }
-        tags.sort_by_key(|tag| {
+        tags.sort_cold_by_key(|tag| {
             runs.position(
                 tag.paragraph_index - group.paragraphs.start,
                 tag.own_range.start,
@@ -318,12 +320,14 @@ struct Frame {
 }
 
 fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
-    let tag_paragraphs: BTreeSet<usize> = template
-        .sections
-        .iter()
-        .filter(|section| section.shape == Shape::Paragraphs)
-        .flat_map(|section| [section.open.unit, section.close.unit])
-        .collect();
+    let mut tag_paragraphs = BTreeSet::new();
+    tag_paragraphs.extend(
+        template
+            .sections
+            .iter()
+            .filter(|section| section.shape == Shape::Paragraphs)
+            .flat_map(|section| [section.open.unit, section.close.unit]),
+    );
     let mut entries: Vec<Entry> = template
         .sections
         .iter()
@@ -345,7 +349,7 @@ fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
                 }),
         )
         .collect();
-    entries.sort_by_key(|entry| {
+    entries.sort_cold_by_key(|entry| {
         let sections_first = match entry.kind {
             EntryKind::Section(section) => (0, section),
             EntryKind::Unit(unit) => (1, unit),

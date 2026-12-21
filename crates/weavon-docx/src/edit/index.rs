@@ -5,6 +5,7 @@ use std::ops::Range;
 use weavon_archive::opc::{Relationship, parse_relationships, rels_part_for, resolve_target};
 use weavon_archive::xml::{XmlLimits, XmlOptions, parse};
 use weavon_archive::zip::{Archive, ArchiveLimits};
+use weavon_ast::SortCold as _;
 use weavon_core::locator::{BlockNo, Loc, Locator, LocatorError, Part, PlainPath};
 use weavon_core::revision::{AnalysisId, Revision, Sha256Digest};
 
@@ -303,7 +304,7 @@ impl<'a> Package<'a> {
                     .then_some((kind, number.is_none(), number, path))
             })
             .collect();
-        stories.sort_unstable();
+        stories.sort_cold();
         let mut seen = BTreeSet::from([main.clone()]);
         let mut parts = vec![(PartKind::Document, main)];
         parts.extend(
@@ -341,11 +342,12 @@ impl<'a> Package<'a> {
     }
 
     pub(super) fn fresh_ids(&self) -> FreshIds {
-        let used: BTreeSet<u32> = self
-            .parts
-            .iter()
-            .flat_map(|part| part.tree.annotation_ids.iter().copied())
-            .collect();
+        let mut used = BTreeSet::new();
+        used.extend(
+            self.parts
+                .iter()
+                .flat_map(|part| part.tree.annotation_ids.iter().copied()),
+        );
         FreshIds {
             next: used.last().map_or(0, |last| last.saturating_add(1)),
             used,

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use weavon_archive::xml::{Splice, SpliceError, Splices, first_invalid_xml_char};
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 
 use super::super::error::DocxEditError;
@@ -516,7 +517,7 @@ fn repair(
     if inserts.is_empty() {
         return Ok((bytes, origins));
     }
-    inserts.sort_by_key(|(at, _)| *at);
+    inserts.sort_cold_by_key(|(at, _)| *at);
     let starts: Vec<usize> = tree.paragraphs().map(|node| node.range.start).collect();
     let empty = Origin {
         source_paragraph: None,

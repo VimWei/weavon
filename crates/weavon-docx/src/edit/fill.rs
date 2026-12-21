@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use weavon_archive::zip::ArchiveLimits;
+use weavon_ast::SortCold as _;
 use weavon_core::locator::Locator;
 
 use super::error::DocxEditError;
@@ -271,7 +272,7 @@ fn read_template<'p>(
         let mut found = Vec::new();
         let template =
             template::read_part(part, package.paragraphs(part), &mut lint.keys, &mut found);
-        found.sort_by_key(|found| (found.paragraph_index, found.offset));
+        found.sort_cold_by_key(|found| (found.paragraph_index, found.offset));
         lint.issues
             .extend(found.into_iter().map(|found| found.issue));
         if !template.is_empty() {

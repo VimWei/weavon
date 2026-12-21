@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use weavon_archive::ooxml::RunPiece;
 use weavon_archive::xml::escape_xml_text;
+use weavon_ast::SortCold as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::attribution::Attribution;
@@ -79,7 +80,7 @@ impl Runs {
             writer.run(run, &own, self.run_text.text(), sink)?;
         }
         let mut splices = writer.splices;
-        splices.sort_by_key(|splice| splice.at.start);
+        splices.sort_cold_by_key(|splice| splice.at.start);
         let mut at = self.scope.start;
         for splice in splices {
             sink.copy(at..splice.at.start)?;

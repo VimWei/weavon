@@ -4,6 +4,8 @@
 
 use std::rc::Rc;
 
+use weavon_ast::SortCold as _;
+
 use crate::shield::cache::Cache;
 use crate::shield::color::Rgb;
 use crate::shield::rules;
@@ -212,7 +214,7 @@ pub(super) fn page(document: &Document<'_>, sink: &mut Sink<'_>, page: &Page<'_>
 fn reading_order(visible: &str, runs: &[Run], shown: &[usize]) -> Option<String> {
     let line = |index: usize| -(runs[index].points[0].1 / 2.0).round() as i64;
     let mut order = shown.to_vec();
-    order.sort_by(|&a, &b| {
+    order.sort_cold_by(|&a, &b| {
         line(a)
             .cmp(&line(b))
             .then(runs[a].points[0].0.total_cmp(&runs[b].points[0].0))

@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use weavon_archive::opc::rels_part_for;
 use weavon_archive::xml::Splice;
+use weavon_ast::SortCold as _;
 use weavon_core::locator::{BlockNo, PageNo, Part};
 use weavon_core::revision::{AddressMove, EditChange};
 
@@ -69,7 +70,7 @@ pub(super) fn check(
         return Err(verify_failed("The slides are not in the expected order"));
     }
     let mut ids: Vec<u32> = deck.slides.iter().map(|slide| slide.id).collect();
-    ids.sort_unstable();
+    ids.sort_cold();
     ids.dedup();
     if ids.len() != deck.slides.len() {
         return Err(verify_failed("Two slides have one id"));

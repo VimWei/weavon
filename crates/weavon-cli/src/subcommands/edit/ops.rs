@@ -518,17 +518,16 @@ fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, Templa
             format!("{at} in the fill data is not a JSON object.")
         });
     }
-    value
-        .entries()
-        .map(|(key, value)| {
-            let at = if at.is_empty() {
-                key.to_owned()
-            } else {
-                format!("{at}.{key}")
-            };
-            Ok((key.to_owned(), template_value(value, &at)?))
-        })
-        .collect()
+    let mut map = BTreeMap::new();
+    for (key, value) in value.entries() {
+        let at = if at.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        };
+        map.insert(key.to_owned(), template_value(value, &at)?);
+    }
+    Ok(map)
 }
 
 fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
