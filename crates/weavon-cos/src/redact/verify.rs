@@ -9,7 +9,7 @@ use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
 use crate::error::{CosError, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
-use crate::limits::{CosLimits, Limit};
+use crate::limits::{CosLimits, FormWork, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
@@ -167,7 +167,7 @@ pub fn verify_redaction(
         earlier: false,
         newest: BTreeMap::new(),
         walked: BTreeSet::new(),
-        ops: 0,
+        work: FormWork::default(),
         forms: HashMap::new(),
     };
     let doc = CosDoc::open(source, limits)?;
@@ -261,7 +261,7 @@ struct Check<'p> {
     earlier: bool,
     newest: BTreeMap<ObjRef, Option<Object>>,
     walked: BTreeSet<u64>,
-    ops: u64,
+    work: FormWork,
     forms: HashMap<ObjRef, Option<Form>>,
 }
 
@@ -490,7 +490,7 @@ impl Check<'_> {
         page: &Page,
         areas: &[(usize, Bounds)],
     ) -> Result<()> {
-        self.ops = 0;
+        self.work = FormWork::default();
         self.forms.clear();
         let resources = overlay.dict(page.get(b"Resources"))?.unwrap_or_default();
         let refs = content_refs(overlay, page.dict.get(b"Contents"))?;
@@ -555,7 +555,7 @@ impl Check<'_> {
         data: &[u8],
         resources: &Dict,
     ) -> Result<()> {
-        self.ops = 0;
+        self.work = FormWork::default();
         self.forms.clear();
         let stack = &mut vec![r];
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
@@ -646,7 +646,7 @@ impl Check<'_> {
         if !stack.is_empty() {
             overlay
                 .limits()
-                .run_ops(&mut self.ops, items.len() as u64)?;
+                .run_forms(&mut self.work, items.len() as u64, 0)?;
         }
         self.marked_content(&items, owners);
         self.inline_images(&items, owners, overlay.doc())?;
@@ -654,7 +654,7 @@ impl Check<'_> {
         if !stack.is_empty() {
             overlay
                 .limits()
-                .run_ops(&mut self.ops, found.glyphs.len() as u64)?;
+                .run_forms(&mut self.work, 0, found.glyphs.len() as u64)?;
         }
         let mut painted: Vec<Bounds> = found
             .marks

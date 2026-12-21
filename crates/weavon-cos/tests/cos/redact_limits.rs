@@ -242,9 +242,9 @@ fn each_draw_of_a_redacted_form_counts_against_the_content_limit() {
 }
 
 #[test]
-fn the_glyphs_of_each_form_run_count_against_the_content_limit() {
+fn the_glyphs_of_each_form_run_count_against_the_form_glyph_limit() {
     let limits = CosLimits {
-        max_content_ops: 1 << 14,
+        max_form_glyphs: 1 << 14,
         ..no_repair()
     };
     let leaf = "x".repeat(1000);
@@ -256,7 +256,7 @@ fn the_glyphs_of_each_form_run_count_against_the_content_limit() {
             limits.clone(),
         );
         assert!(
-            matches!(found, Err(CosError::Limit(Limit::ContentOps))),
+            matches!(found, Err(CosError::Limit(Limit::FormGlyphs))),
             "shift {shift}: {found:?}"
         );
         let source = SliceSource(bytes.as_slice());
@@ -264,7 +264,7 @@ fn the_glyphs_of_each_form_run_count_against_the_content_limit() {
         let options = RedactOptions::default();
         let result = redact_pdf(&doc, &[text_target(TERM)], &options, &mut Vec::new());
         assert!(
-            matches!(result, Err(CosError::Limit(Limit::ContentOps))),
+            matches!(result, Err(CosError::Limit(Limit::FormGlyphs))),
             "shift {shift}: {result:?}"
         );
     }
@@ -272,6 +272,7 @@ fn the_glyphs_of_each_form_run_count_against_the_content_limit() {
     let found =
         verify_redaction(&SliceSource(small.as_slice()), &[text_target(TERM)], limits).unwrap();
     assert!(found.clean, "{found:?}");
+    assert_eq!(CosLimits::default().max_form_glyphs, 1 << 16);
 }
 
 #[test]

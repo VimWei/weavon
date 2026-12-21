@@ -5,7 +5,7 @@ use crate::content::{self, Item};
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::limits::Limit;
+use crate::limits::{FormWork, Limit};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
@@ -84,11 +84,11 @@ pub(crate) struct Redactor<'p> {
     fonts: Fonts,
     /// The result of each form run, with the operations and glyphs that the
     /// run counted, which each later draw of the form counts again.
-    forms: HashMap<FormKey, (FormResult, u64)>,
+    forms: HashMap<FormKey, (FormResult, FormWork)>,
     sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
-    ops: u64,
+    work: FormWork,
     pub(crate) names: Names<'p>,
     pub(crate) stats: RedactStats,
     pub(crate) redacted: BTreeSet<ObjRef>,
@@ -113,7 +113,7 @@ impl<'p> Redactor<'p> {
             sources: HashMap::new(),
             stack: Vec::new(),
             page: None,
-            ops: 0,
+            work: FormWork::default(),
             names: Names::new(patterns),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
@@ -127,7 +127,7 @@ impl<'p> Redactor<'p> {
         self.forms.clear();
         self.sources.clear();
         self.page = Some(page);
-        self.ops = 0;
+        self.work = FormWork::default();
     }
 
     pub(crate) fn holds_pattern(&self, data: &[u8]) -> bool {
@@ -147,13 +147,13 @@ impl<'p> Redactor<'p> {
         if !self.stack.is_empty() {
             overlay
                 .limits()
-                .run_ops(&mut self.ops, items.len() as u64)?;
+                .run_forms(&mut self.work, items.len() as u64, 0)?;
         }
         let found = walk(overlay, &items, &resources, ctm, &mut self.fonts)?;
         if !self.stack.is_empty() {
             overlay
                 .limits()
-                .run_ops(&mut self.ops, found.glyphs.len() as u64)?;
+                .run_forms(&mut self.work, 0, found.glyphs.len() as u64)?;
         }
         let removed = self.removed_glyphs(&found.glyphs, regions);
         let in_region = |bounds: &Bounds| {
@@ -423,7 +423,9 @@ impl<'p> Redactor<'p> {
             inherited,
         );
         if let Some((found, work)) = self.forms.get(&key) {
-            overlay.limits().run_ops(&mut self.ops, *work)?;
+            overlay
+                .limits()
+                .run_forms(&mut self.work, work.ops, work.glyphs)?;
             return Ok(found.clone());
         }
         self.walked.insert(r);
@@ -437,12 +439,15 @@ impl<'p> Redactor<'p> {
         };
         let items = content::parse(data, overlay.limits())?;
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
-        let before = self.ops;
+        let before = self.work;
         self.stack.push(r);
         let outcome = self.redact(overlay, items, resources, ctm, regions);
         self.stack.pop();
         let mut outcome = outcome?;
-        let work = self.ops - before;
+        let work = FormWork {
+            ops: self.work.ops - before.ops,
+            glyphs: self.work.glyphs - before.glyphs,
+        };
         let renamed = self.names.rename_items(&mut outcome.items);
         let result = if outcome.changed || renamed || source.holds {
             let mut dict = source.dict.clone();
@@ -492,7 +497,7 @@ impl<'p> Redactor<'p> {
     }
 
     pub(crate) fn appearance(&mut self, overlay: &mut Overlay<'_, '_>, r: ObjRef) -> Result<()> {
-        self.ops = 0;
+        self.work = FormWork::default();
         self.sources.clear();
         if let FormResult::Changed { copy, .. } =
             self.redacted_form(overlay, r, Matrix::IDENTITY, &Dict::new(), &[])?
