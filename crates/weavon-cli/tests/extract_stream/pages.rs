@@ -87,6 +87,10 @@ fn text(value: &Value) -> String {
     }
 }
 
+fn is_furniture(record: &Value) -> bool {
+    record["furniture"] == true
+}
+
 fn edges(record: &Value) -> [f64; 4] {
     ["l", "t", "r", "b"].map(|edge| record["bbox"][edge].as_f64().expect("a coordinate"))
 }
@@ -106,10 +110,17 @@ fn each_kind_of_block_has_its_page_its_box_and_its_locator() {
     let work = Work::book(4);
     let records = work.records(&[]);
     assert_eq!(page_numbers(&records), [1, 2, 3, 4]);
-    for (index, block) in (1..).zip(of_page(&records, 4)) {
+    let mut body = 0;
+    for block in of_page(&records, 4) {
         assert_eq!(block["page"], 4);
         assert_eq!(block["coord_origin"], "top-left");
-        assert_eq!(block["locator"], format!("book.pdf#p4/b{index}"));
+        let expected = if is_furniture(block) {
+            "book.pdf#p4".to_owned()
+        } else {
+            body += 1;
+            format!("book.pdf#p4/b{body}")
+        };
+        assert_eq!(block["locator"], expected);
         let [l, t, r, b] = edges(block);
         assert!(0.0 <= l && l < r && r <= 612.0, "{block}");
         assert!(0.0 <= t && t < b && b <= 792.0, "{block}");
@@ -165,11 +176,17 @@ fn chosen_pages_keep_their_order_and_their_numbers_in_the_file() {
                 blocks.iter().any(|block| text(&block["block"]) == heading),
                 "{list}"
             );
-            let place = format!("book.pdf#p{page}/b");
+            let page_locator = format!("book.pdf#p{page}");
+            let place = format!("{page_locator}/b");
             assert!(
-                blocks
-                    .iter()
-                    .all(|block| block["locator"].as_str().unwrap().starts_with(&place)),
+                blocks.iter().all(|block| {
+                    let found = block["locator"].as_str().unwrap();
+                    if is_furniture(block) {
+                        found == page_locator
+                    } else {
+                        found.starts_with(&place)
+                    }
+                }),
                 "{list}"
             );
         }
