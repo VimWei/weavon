@@ -193,6 +193,15 @@ pub(super) fn normalize_chapter_image_urls(
     });
 }
 
+/// Tells whether the name of `path` gives an image, audio or video type,
+/// which the HTML writer shows as `img`, `video` or `audio`.
+fn is_media(path: &Path) -> bool {
+    let media = ["image/", "audio/", "video/"];
+    path.to_str()
+        .and_then(weavon_archive::mime::by_path)
+        .is_some_and(|mime| media.iter().any(|kind| mime.starts_with(kind)))
+}
+
 pub(super) fn copy_referenced_local_assets(
     doc: &mut Pandoc,
     source_dir: &Path,
@@ -224,7 +233,7 @@ pub(super) fn copy_referenced_local_assets(
         let Ok(real_src) = std::fs::canonicalize(&candidate) else {
             return;
         };
-        if !real_src.is_file() {
+        if !real_src.is_file() || !is_media(&real_src) {
             return;
         }
         if !allowed_input_roots

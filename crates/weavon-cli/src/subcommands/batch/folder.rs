@@ -316,7 +316,10 @@ fn batch_allowed_asset_roots(settings: &Settings, inputs: &[String]) -> Vec<Path
         return Vec::new();
     }
     let mut roots = batch_input_roots(inputs);
-    for dir in &settings.resource_path {
+    // The last folder is the working folder of the default resource path,
+    // and a build reads only the folders that the user names.
+    let named = settings.resource_path.len().saturating_sub(1);
+    for dir in settings.resource_path.iter().take(named) {
         if !dir.is_empty()
             && let Ok(canonical) = std::fs::canonicalize(Path::new(dir))
             && !roots.contains(&canonical)

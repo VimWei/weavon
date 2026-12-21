@@ -71,10 +71,12 @@ fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf
 fn an_html_build_copies_only_media_files_of_the_input() {
     let work = Work::new("media-only");
     work.write("parent_secret.txt", b"PARENT_SECRET_7731");
-    let page = "# Doc\n\n![x](../parent_secret.txt) ![n](secret.txt) \
-                ![Chart](img/pic.png) ![s](logo.svg)";
+    work.write("parent.png", b"\x89PNG PARENT_SECRET_7731");
+    let page = "# Doc\n\n![x](../parent_secret.txt) ![p](../parent.png) ![n](secret.txt) \
+                ![Chart](img/pic.png) ![s](logo.svg) ![a](img/photo.AVIF)";
     for folder in ["untrusted", "book"] {
         work.write(&format!("{folder}/img/pic.png"), b"\x89PNG inside");
+        work.write(&format!("{folder}/img/photo.AVIF"), b"AVIF inside");
         work.write(&format!("{folder}/secret.txt"), b"BOOK_SECRET_5520");
         work.write(
             &format!("{folder}/logo.svg"),
@@ -114,5 +116,6 @@ fn an_html_build_copies_only_media_files_of_the_input() {
         }
         assert_eq!(files_holding(&out, b"\x89PNG inside").len(), 1, "{out:?}");
         assert!(out.join("logo.svg").is_file(), "{out:?}");
+        assert!(out.join("img/photo.AVIF").is_file(), "{out:?}");
     }
 }
