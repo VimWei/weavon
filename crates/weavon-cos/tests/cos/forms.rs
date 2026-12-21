@@ -2,11 +2,12 @@ use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
     CosDoc, CosError, CosLimits, EmbeddedFont, FieldKind, FieldValue, FillOptions, FillValue,
-    FormField, ObjRef, Object, Rect, fill_form, list_form_fields,
+    FormField, ObjRef, Object, Rect, fill_form, list_form_fields, verify_redaction,
 };
 
 use crate::common::{Pdf, contains, no_repair};
 use crate::poppler::{pdfinfo_pages, pdftotext};
+use crate::redact::text_target;
 
 const CATALOG: &str = "<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R /StructTreeRoot 30 0 R \
     /MarkInfo <</Marked true>> /Metadata 31 0 R /OCProperties <</OCGs [32 0 R] /D <</ON [32 0 R]>>>>>>";
@@ -153,11 +154,17 @@ fn fill(base: &[u8], values: &[(&str, FillValue)], options: &FillOptions) -> Vec
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let mut out = Vec::new();
     fill_form(&doc, values, options, &mut out).unwrap();
-    assert_eq!(
-        &out[..base.len()],
-        base,
-        "an incremental update keeps each source byte"
-    );
+    if options.flatten {
+        let written = SliceSource(out.as_slice());
+        let new = CosDoc::open(&written, no_repair()).unwrap();
+        assert_eq!(new.revisions().len(), 1, "a flatten writes a new file");
+    } else {
+        assert_eq!(
+            &out[..base.len()],
+            base,
+            "an incremental update keeps each source byte"
+        );
+    }
     out
 }
 
@@ -751,4 +758,21 @@ fn a_fill_refuses_a_name_that_two_fields_share() {
         matches!(&error, CosError::Field { name, reason } if name == "name" && reason.contains("more than one")),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_flatten_leaves_no_earlier_value_in_the_file() {
+    let base = form_pdf(&[("/V (old)", "/V (Beforeone)"), REMOVE_SIGNATURE]);
+    let found = |bytes: &[u8], term: &str| {
+        let target = [text_target(term)];
+        !verify_redaction(&SliceSource(bytes), &target, no_repair())
+            .unwrap()
+            .leaks
+            .is_empty()
+    };
+    assert!(found(&base, "Beforeone"));
+    let out = fill(&base, &[("name", text("Grace"))], &FillOptions::flatten());
+    assert!(!found(&out, "Beforeone"));
+    assert!(found(&out, "Grace"));
+    assert!(fields(&out).is_empty());
 }

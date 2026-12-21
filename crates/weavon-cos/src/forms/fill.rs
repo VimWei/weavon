@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -7,7 +7,8 @@ use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearan
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
 use crate::object::{Dict, Name, ObjRef, Object};
-use crate::overlay::{Node, Overlay};
+use crate::output::Layout;
+use crate::overlay::{Node, Overlay, Rewrite};
 use crate::sort::sorted_by;
 use crate::stamp_font::EmbeddedFont;
 use crate::text::{self, text_string};
@@ -34,7 +35,8 @@ pub enum FillValue {
 #[non_exhaustive]
 pub struct FillOptions {
     /// Draws the appearance of each widget into the content of its page,
-    /// then removes the widgets and the fields.
+    /// then removes the widgets and the fields. The output is a new file
+    /// without the earlier revisions.
     pub flatten: bool,
     /// Also flattens the signature fields that hold a signature. Without
     /// this option a flatten refuses a form with a signature, a certified
@@ -79,7 +81,9 @@ const RADIOS_IN_UNISON: u32 = 26;
 /// Sets the value of each named field, gives each widget of the field an
 /// appearance that shows the value, and writes the source and an
 /// incremental update to `out`. A field takes its full name, such as
-/// `address.city`.
+/// `address.city`. With [`FillOptions::flatten`], `out` gets a new file
+/// with only the objects that the result uses, so the earlier values and
+/// revisions do not stay in the file.
 ///
 /// A text field gets a new normal appearance in the font of its `/DA`, so
 /// a viewer shows the value without `/NeedAppearances`. A value that the
@@ -154,9 +158,10 @@ pub fn fill_form(
         })?;
         drawn.insert(field.r);
     }
-    if options.flatten
-        && let Some(tree) = FieldTree::read(&overlay)?
-    {
+    if !options.flatten {
+        return overlay.write_update(out);
+    }
+    if let Some(tree) = FieldTree::read(&overlay)? {
         flatten::flatten(
             &mut overlay,
             &tree,
@@ -165,7 +170,12 @@ pub fn fill_form(
             &mut fallback,
         )?;
     }
-    overlay.write_update(out)
+    let rewrite = Rewrite {
+        layout: Layout::Plain,
+        redirects: BTreeMap::new(),
+        keep_id: true,
+    };
+    overlay.write_rewrite(&rewrite, out).map(drop)
 }
 
 fn fill_field(
