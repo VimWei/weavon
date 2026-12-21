@@ -439,6 +439,12 @@ fn the_envelope_scans_the_text_of_the_ocr_command() {
                 work.extract(&["scan.pdf", "--envelope", "--ocr", ocr, "--format", format]);
             assert!(output.status.success(), "{output:?}");
             let text = String::from_utf8_lossy(&output.stdout);
+            if format == "json" {
+                let envelope: Value = serde_json::from_str(&text).expect("one JSON envelope");
+                assert_eq!(envelope["verdict"], verdict, "{text}");
+                assert_eq!(envelope["finding_count"] == 0, verdict == "clean", "{text}");
+                continue;
+            }
             let open = text.lines().next().expect("the first line");
             assert!(
                 open.contains(&format!(" verdict=\"{verdict}\" complete=true findings=")),
