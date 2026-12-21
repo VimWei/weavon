@@ -249,16 +249,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     settings.data_dir = Some(args.value(name, value)?);
                 },
                 "-V" | "--variable" | "-M" | "--metadata" => {
-                    let raw = args.text(name, value)?;
-                    let (key, value) = raw
-                        .split_once('=')
-                        .or_else(|| raw.split_once(':'))
-                        .unwrap_or((raw, "true"));
-                    if matches!(name, "-V" | "--variable") {
-                        settings.variables.push((key.to_owned(), VarValue::Text(value.to_owned())));
-                    } else {
-                        settings.metadata.push((key.to_owned(), weavon::ast::MetaValue::MetaString(value.into_text())));
-                    }
+                    push_value(&mut settings, name, args.text(name, value)?);
                 },
                 _ => return Err(args.unknown(name)),
             },
@@ -404,6 +395,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         return Ok(0);
     }
     report.write(format, fail_on)
+}
+
+fn push_value(settings: &mut Settings, name: &str, raw: &str) {
+    let (key, value) = raw
+        .split_once('=')
+        .or_else(|| raw.split_once(':'))
+        .unwrap_or((raw, "true"));
+    if matches!(name, "-V" | "--variable") {
+        settings
+            .variables
+            .push((key.to_owned(), VarValue::Text(value.to_owned())));
+    } else {
+        let value = weavon::ast::MetaValue::MetaString(value.into_text());
+        settings.metadata.push((key.to_owned(), value));
+    }
 }
 
 /// The format of `--from` for the injection check. A conversion reports an
