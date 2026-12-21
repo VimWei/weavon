@@ -644,11 +644,18 @@ impl Check<'_> {
             return Ok(Shown::default());
         };
         if !stack.is_empty() {
-            overlay.limits().run_ops(&mut self.ops, items.len())?;
+            overlay
+                .limits()
+                .run_ops(&mut self.ops, items.len() as u64)?;
         }
         self.marked_content(&items, owners);
         self.inline_images(&items, owners, overlay.limits())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
+        if !stack.is_empty() {
+            overlay
+                .limits()
+                .run_ops(&mut self.ops, found.glyphs.len() as u64)?;
+        }
         let mut painted: Vec<Bounds> = found
             .marks
             .values()

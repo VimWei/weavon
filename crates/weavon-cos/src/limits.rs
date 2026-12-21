@@ -31,9 +31,9 @@ pub struct CosLimits {
     /// The most bytes that the filters of all streams of one document give
     /// together. Each stream of the file counts one time.
     pub max_total_decoded_len: u64,
-    /// The most content operations that the form XObjects of one page or
-    /// one appearance run together in a redaction or its check. The
-    /// operations of a form count again at each run.
+    /// The most content operations and glyphs that the form XObjects of one
+    /// page or one appearance run together in a redaction or its check. The
+    /// operations and glyphs of a form count again at each run.
     pub max_content_ops: u64,
     /// The largest file that a repair scan reads. A repair scan reads a
     /// file with damaged cross-reference data. Set 0 to turn it off.
@@ -70,9 +70,9 @@ impl Default for CosLimits {
 }
 
 impl CosLimits {
-    /// Adds `items` to the content operations of a page in `ops`.
-    pub(crate) fn run_ops(&self, ops: &mut u64, items: usize) -> Result<()> {
-        *ops += items as u64;
+    /// Adds `items` to the content operations and glyphs of a page in `ops`.
+    pub(crate) fn run_ops(&self, ops: &mut u64, items: u64) -> Result<()> {
+        *ops += items;
         if *ops > self.max_content_ops {
             return Err(CosError::Limit(Limit::ContentOps));
         }

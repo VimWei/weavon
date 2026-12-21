@@ -82,7 +82,9 @@ struct FormSource {
 pub(crate) struct Redactor<'p> {
     patterns: &'p [Pattern],
     fonts: Fonts,
-    forms: HashMap<FormKey, FormResult>,
+    /// The result of each form run, with the operations and glyphs that the
+    /// run counted, which each later draw of the form counts again.
+    forms: HashMap<FormKey, (FormResult, u64)>,
     sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
@@ -143,9 +145,16 @@ impl<'p> Redactor<'p> {
         regions: &[Bounds],
     ) -> Result<Outcome> {
         if !self.stack.is_empty() {
-            overlay.limits().run_ops(&mut self.ops, items.len())?;
+            overlay
+                .limits()
+                .run_ops(&mut self.ops, items.len() as u64)?;
         }
         let found = walk(overlay, &items, &resources, ctm, &mut self.fonts)?;
+        if !self.stack.is_empty() {
+            overlay
+                .limits()
+                .run_ops(&mut self.ops, found.glyphs.len() as u64)?;
+        }
         let removed = self.removed_glyphs(&found.glyphs, regions);
         let in_region = |bounds: &Bounds| {
             !bounds.is_finite() || regions.iter().any(|region| region.overlaps(*bounds))
@@ -410,7 +419,8 @@ impl<'p> Redactor<'p> {
             ctm.0.map(|value| (value * 1000.0).round() as i64),
             inherited,
         );
-        if let Some(found) = self.forms.get(&key) {
+        if let Some((found, work)) = self.forms.get(&key) {
+            overlay.limits().run_ops(&mut self.ops, *work)?;
             return Ok(found.clone());
         }
         self.walked.insert(r);
@@ -424,10 +434,12 @@ impl<'p> Redactor<'p> {
         };
         let items = content::parse(data, overlay.limits())?;
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
+        let before = self.ops;
         self.stack.push(r);
         let outcome = self.redact(overlay, items, resources, ctm, regions);
         self.stack.pop();
         let mut outcome = outcome?;
+        let work = self.ops - before;
         let renamed = self.names.rename_items(&mut outcome.items);
         let result = if outcome.changed || renamed || source.holds {
             let mut dict = source.dict.clone();
@@ -452,7 +464,7 @@ impl<'p> Redactor<'p> {
             };
             FormResult::Same { inherits }
         };
-        self.forms.insert(key, result.clone());
+        self.forms.insert(key, (result.clone(), work));
         Ok(result)
     }
 
