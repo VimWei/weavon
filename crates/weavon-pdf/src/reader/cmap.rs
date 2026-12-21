@@ -55,6 +55,8 @@ pub(crate) struct CMap {
     /// The bytes of text in `map`, replaced entries included.
     pub(crate) text: usize,
     vertical: bool,
+    /// `true` when a work or text limit dropped a part of the CMap.
+    pub(crate) truncated: bool,
 }
 
 impl CMap {
@@ -796,6 +798,7 @@ fn font_cmap(document: &mut Document<'_>, data: &[u8]) -> Result<CMap> {
     let cmap = parse_cmap(data, &mut steps, max_text)?;
     document.spend_font_steps(&steps);
     document.cmap_text = document.cmap_text.saturating_sub(cmap.text);
+    document.cmap_truncated |= cmap.truncated;
     Ok(cmap)
 }
 
@@ -845,14 +848,17 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
                     None => operands.push(Operand::Str(bytes)),
                 }
             }
+            Token::Str(_) => cmap.truncated |= section.is_some(),
             Token::Int(mode) if after_wmode => cmap.vertical = mode == 1,
             Token::ArrayOpen => array = Some(Vec::new()),
             Token::ArrayClose => {
-                if let Some(items) = array.take()
-                    && keep
-                {
-                    kept += 1;
-                    operands.push(Operand::Array(items));
+                if let Some(items) = array.take() {
+                    if keep {
+                        kept += 1;
+                        operands.push(Operand::Array(items));
+                    } else {
+                        cmap.truncated |= section.is_some();
+                    }
                 }
             }
             Token::Keyword(word) => {
@@ -864,6 +870,7 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
                         if let Some(kind) = section.take()
                             && !apply(&mut cmap, kind, &operands, steps, max_text)?
                         {
+                            cmap.truncated = true;
                             cmap.finish();
                             return Ok(cmap);
                         }
@@ -1001,6 +1008,7 @@ mod tests {
         assert_eq!(cmap.get(0x12), Some("C"));
         assert_eq!(cmap.get(0x20), Some("é"));
         assert_eq!(cmap.get(0x21), Some("fi"));
+        assert!(!cmap.truncated);
     }
 
     #[test]
@@ -1026,6 +1034,7 @@ mod tests {
         let cmap = parse_cmap(&data, &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
         assert_eq!(steps.done(), MAX_CMAP_ENTRIES);
         assert_eq!(cmap.map.len(), 65_535);
+        assert!(cmap.truncated);
         if std::env::var_os("WEAVON_TIMING").is_some() {
             assert!(start.elapsed() < std::time::Duration::from_secs(2));
         }
@@ -1053,6 +1062,7 @@ mod tests {
         let cmap = parse_cmap(data.as_bytes(), &mut steps, MAX_CMAP_TEXT_PER_CMAP).unwrap();
         assert_eq!(cmap.get(0), Some("\u{4100}"));
         assert!(cmap.map.len() <= MAX_CMAP_OPERANDS, "{}", cmap.map.len());
+        assert!(cmap.truncated);
     }
 
     #[test]
@@ -1060,10 +1070,21 @@ mod tests {
         let data = format!("1 beginbfchar <31> <{}> endbfchar", "0031".repeat(32));
         let cmap = parse(data.as_bytes());
         assert_eq!(cmap.decode_bytes(b"11").map(|text| text.len()), Some(64));
+        assert!(!cmap.truncated);
         assert_eq!(
             cmap.decode_bytes(&b"1".repeat(MAX_CMAP_TEXT_PER_CMAP / 16)),
             None
         );
+
+        let over = format!(
+            "2 beginbfchar <31> <{0}> <32> <{0}> endbfchar",
+            "0031".repeat(32)
+        );
+        let mut steps = Steps::new(MAX_CMAP_ENTRIES, None);
+        let cut = parse_cmap(over.as_bytes(), &mut steps, 32).unwrap();
+        assert_eq!(cut.get(0x31).map(str::len), Some(32));
+        assert_eq!(cut.get(0x32), None);
+        assert!(cut.truncated);
     }
 
     #[test]

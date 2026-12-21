@@ -119,6 +119,7 @@ pub struct PdfPages<'a> {
     context: &'a Context,
     summary: DocumentSummaryBuilder,
     diagnostics: Vec<Diagnostic>,
+    cmap_warned: bool,
     done: bool,
 }
 
@@ -138,6 +139,7 @@ impl<'a> PdfPages<'a> {
             context,
             summary: DocumentSummaryBuilder::default(),
             diagnostics: Vec::new(),
+            cmap_warned: false,
             done: false,
         })
     }
@@ -328,6 +330,10 @@ impl<'a> PdfPages<'a> {
             self.done = true;
         } else if content.truncated {
             self.diagnostics.push(super::page_truncated_warning(index));
+        }
+        if self.document.cmap_truncated && !self.cmap_warned {
+            self.cmap_warned = true;
+            self.diagnostics.push(super::cmap_truncated_warning());
         }
         self.document.trim_cache();
         let mut out = Page::new(number, boxes);

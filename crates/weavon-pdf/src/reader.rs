@@ -69,8 +69,8 @@ pub const STRUCTURE_TREE_DIAGNOSTIC_CODE: &str = "W_PDF_STRUCTURE_TREE_INVALID";
 /// example a stream with a filter that is not supported.
 pub const STREAM_SKIPPED_DIAGNOSTIC_CODE: &str = "W_PDF_STREAM_SKIPPED";
 
-/// The diagnostic code of a page or a document with more content than a
-/// work limit. The reader keeps the text before the limit.
+/// The diagnostic code of a page, a document or a font CMap with more
+/// content than a work limit. The reader keeps the text before the limit.
 pub const PAGE_TRUNCATED_DIAGNOSTIC_CODE: &str = "W_PDF_PAGE_TRUNCATED";
 
 /// Facts about one page that has images and no extractable text.
@@ -166,6 +166,9 @@ pub fn read_pdf_with_fallback(
             diagnostics.push(page_truncated_warning(index));
         }
         contents.push(content);
+    }
+    if document.cmap_truncated {
+        diagnostics.push(cmap_truncated_warning());
     }
 
     let mut cells_left = max_cells;
@@ -296,6 +299,13 @@ fn document_truncated_warning(index: usize, pages_after: usize) -> Diagnostic {
             "page {}: the document has more content than the reader work limit; the reader keeps the text before the limit and skips the {pages_after} page(s) after it",
             index + 1
         ),
+    )
+}
+
+fn cmap_truncated_warning() -> Diagnostic {
+    Diagnostic::warning(
+        PAGE_TRUNCATED_DIAGNOSTIC_CODE,
+        "a font CMap has more entries than the reader work limit; the reader keeps the entries before the limit, so the text of some characters can be missing",
     )
 }
 
