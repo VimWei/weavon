@@ -37,9 +37,12 @@ pub(crate) fn split<'p>(
     let mut body = Vec::new();
     let mut header = Vec::new();
     let mut footer = Vec::new();
+    let mut artifacts = Vec::new();
     for run in runs {
         let middle = run.bbox.center().y();
-        if (0.0..header_end).contains(&middle) {
+        if run.artifact {
+            artifacts.push(run);
+        } else if (0.0..header_end).contains(&middle) {
             header.push(run);
         } else if middle > footer_start && middle <= page_height {
             footer.push(run);
@@ -48,12 +51,23 @@ pub(crate) fn split<'p>(
         }
     }
     let mut running = Vec::new();
+    for line in band_lines(artifacts) {
+        let in_top_half = line
+            .iter()
+            .all(|run| run.bbox.center().y() < page_height / 2.0);
+        let band = if in_top_half {
+            Band::Header
+        } else {
+            Band::Footer
+        };
+        if let Some(line) = TextLine::new(line)? {
+            running.push(MarginLine { band, line });
+        }
+    }
     for (band, runs) in [(Band::Header, header), (Band::Footer, footer)] {
         for line in band_lines(runs) {
             let text = joined(&line);
-            let repeated = summary.is_some_and(|summary| {
-                summary.is_repeated_running_text(&text, band == Band::Header)
-            });
+            let repeated = summary.is_some_and(|summary| repeats(summary, &text, &line, band));
             let pieces = if repeated || is_page_number(&text) {
                 vec![line]
             } else {
@@ -73,6 +87,49 @@ pub(crate) fn split<'p>(
         }
     }
     Ok(Margins { body, running })
+}
+
+/// Whether a line of a margin band is running text that repeats on the
+/// pages. Its text repeats, or its template repeats and a page number
+/// starts or ends it, as in `Annual report 7`. A heading such as
+/// `Chapter 3` in large type, or `Section 3` with one number, is not
+/// running text, even when the next page has `Section 4` at the same place.
+fn repeats(summary: &DocumentSummary, text: &str, line: &[TextRun<'_>], band: Band) -> bool {
+    let header = band == Band::Header;
+    let size = line.iter().map(|run| run.size).fold(0.0, f32::max);
+    let numbered = || {
+        summary.is_repeated_running_text(text, header)
+            && has_page_number_at_an_end(text)
+            && !is_numbered_division(text)
+    };
+    !summary.is_heading_candidate(size)
+        && (summary.is_repeated_running_line(text, header) || numbered())
+}
+
+/// The longest page number form, `Page 12 of 40`, has four words.
+const PAGE_NUMBER_WORDS: usize = 4;
+
+fn has_page_number_at_an_end(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (1..=PAGE_NUMBER_WORDS.min(words.len())).any(|count| {
+        is_page_number(&words[..count].join(" "))
+            || is_page_number(&words[words.len() - count..].join(" "))
+    })
+}
+
+const DIVISIONS: [&str; 7] = [
+    "appendix", "article", "chapter", "lesson", "part", "section", "unit",
+];
+
+/// Whether the text names one numbered division of a document, for example
+/// `Chapter 3`, `Section 12 Results` or `Part 2: Methods`.
+fn is_numbered_division(text: &str) -> bool {
+    let words = || text.split_whitespace();
+    let division = words()
+        .next()
+        .is_some_and(|word| DIVISIONS.iter().any(|name| word.eq_ignore_ascii_case(name)));
+    let numbers = words().filter(|word| word.bytes().any(|byte| byte.is_ascii_digit()));
+    division && numbers.count() == 1
 }
 
 fn joined(runs: &[TextRun<'_>]) -> String {

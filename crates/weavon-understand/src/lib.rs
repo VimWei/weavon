@@ -97,7 +97,7 @@ pub use crate::ndjson::NdjsonWriter;
 pub use crate::sums::{Amount, SumAxis, SumCheck};
 
 const FALLBACK_BODY_SIZE: f32 = 10.0;
-const SEGMENTATION_VERSION: &str = "understand-2";
+const SEGMENTATION_VERSION: &str = "understand-3";
 const MAX_LIST_DEPTH: usize = 16;
 
 /// The settings of an analysis.
