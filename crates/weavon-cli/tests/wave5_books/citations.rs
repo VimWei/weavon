@@ -88,25 +88,31 @@ fn build_folder_env(
 #[test]
 fn a_folder_build_reads_no_bibliography_or_style_outside_its_folders() {
     let work = citation_work("cite-outside");
-    let mut refused = vec![
+    let refused = [
         ("bibliography: ../parent.bib\n".to_owned(), "leak"),
         (
             "bibliography: refs.bib\ncsl: ../outside.csl\n".to_owned(),
             "inside",
         ),
-    ];
-    #[cfg(unix)]
-    {
-        let parent = work.path("parent.bib");
-        let style = work.path("outside.csl");
-        refused.push(("bibliography: link.bib\n".to_owned(), "leak"));
-        refused.push((
-            format!("bibliography: {}\n", markdown_escaped_path(&parent)),
+        #[cfg(unix)]
+        ("bibliography: link.bib\n".to_owned(), "leak"),
+        #[cfg(unix)]
+        (
+            format!(
+                "bibliography: {}\n",
+                markdown_escaped_path(&work.path("parent.bib"))
+            ),
             "leak",
-        ));
-        let csl = markdown_escaped_path(&style);
-        refused.push((format!("bibliography: refs.bib\ncsl: {csl}\n"), "inside"));
-    }
+        ),
+        #[cfg(unix)]
+        (
+            format!(
+                "bibliography: refs.bib\ncsl: {}\n",
+                markdown_escaped_path(&work.path("outside.csl"))
+            ),
+            "inside",
+        ),
+    ];
     for extra in [&[][..], &["--sandbox"]] {
         for (front_matter, cite) in &refused {
             let (code, text) = build_folder(&work, front_matter, cite, extra);
