@@ -854,6 +854,32 @@ fn redact_of_a_pdf_to_a_pdf_keeps_the_form_fields_and_the_pages() {
 }
 
 #[test]
+fn redact_of_a_damaged_pdf_names_the_repair_and_writes_nothing() {
+    let work = Work::new("redact-damaged");
+    let input = text_pdf("Keep SECRET here", None);
+    let footer = input
+        .windows(10)
+        .rposition(|window| window == b"startxref\n")
+        .unwrap();
+    let damaged = [&input[..footer], &b"startxref\n7\n%%EOF\n"[..]].concat();
+    for (name, bytes) in [
+        ("damaged.pdf", damaged),
+        ("shifted.pdf", [&b"\n\n"[..], &input].concat()),
+    ] {
+        work.write(name, &bytes);
+        let result = work.run(&["redact", name, "--term", "SECRET", "-o", "out.pdf"]);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(4), "{error}");
+        assert!(error.contains("weavon pdf repair"), "{error}");
+        work.untouched(name, &bytes);
+        let (fixed, redacted) = (format!("fixed-{name}"), format!("redacted-{name}"));
+        work.ok(&["pdf", "repair", name, "-o", &fixed]);
+        work.ok(&["redact", &fixed, "--term", "SECRET", "-o", &redacted]);
+        work.ok(&["pdf", "verify-redaction", &redacted, "--term", "SECRET"]);
+    }
+}
+
+#[test]
 fn redact_by_region_and_in_place_keeps_an_undo_copy() {
     let work = Work::new("region");
     let input = text_pdf("Hello Zebra42 world", None);
