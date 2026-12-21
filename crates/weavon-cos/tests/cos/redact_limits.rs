@@ -462,6 +462,36 @@ fn a_term_in_a_live_font_program_fails_the_check_and_the_redaction_counts_it() {
 }
 
 #[test]
+fn a_font_program_of_a_direct_font_descriptor_is_not_emptied() {
+    let program = zlib(b"\x00\x01\x00\x00PADCANARY_INLINE_FD_4242END");
+    let mut pdf = Pdf::new();
+    pdf.object(1, "<</Type /Catalog /Pages 2 0 R>>")
+        .object(
+            2,
+            "<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>",
+        )
+        .object(
+            3,
+            "<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+        )
+        .stream(4, "", b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET")
+        .object(
+            5,
+            "<</Type /Font /Subtype /TrueType /BaseFont /Demo /FirstChar 72 /LastChar 111 \
+             /Widths [500] /Encoding /WinAnsiEncoding /FontDescriptor <</Type /FontDescriptor \
+             /FontName /Demo /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 \
+             /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 6 0 R>>>>",
+        )
+        .stream(6, "/Filter /FlateDecode", &program);
+    pdf.xref_table("/Root 1 0 R");
+    let term = [text_target("CANARY_INLINE_FD_4242")];
+    let source = SliceSource(pdf.bytes.as_slice());
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let stats = redact_pdf(&doc, &term, &RedactOptions::default(), &mut Vec::new()).unwrap();
+    assert_eq!((stats.unchecked, stats.streams), (1, 0), "{stats:?}");
+}
+
+#[test]
 fn a_term_under_a_predefined_unicode_cmap_fails_the_check_and_leaves_the_text() {
     let cases: [(&str, &str, &str, &str); 3] = [
         ("UniGB-UCS2-H", "公开机密文件", "机密", "公开"),
