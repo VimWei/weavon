@@ -81,7 +81,7 @@ pub(crate) fn redact_in_place(
     let stats = redact_pdf(&doc, &targets, &RedactOptions::default(), &mut out).map_err(failed)?;
     if stats.unchecked != 0 {
         return Err(failed(
-            "The redaction could not read a stream of the PDF, so a match can remain in the file. Nothing was written.",
+            "The redaction could not read or change a stream of the PDF, so a match can remain in the file. Nothing was written.",
         ));
     }
     Ok(out)

@@ -349,7 +349,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     n => weavon::ast::join_text!(n, " streams"),
                 };
                 return Err(failed(weavon::ast::join_text!(
-                    "The redaction could not read ",
+                    "The redaction could not read or change ",
                     streams,
                     ", so a term can remain in the file. Nothing was written."
                 )));
