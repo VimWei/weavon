@@ -808,6 +808,38 @@ fn redact_removes_a_term_and_verify_redaction_proves_it() {
 }
 
 #[test]
+fn redact_of_a_pdf_to_a_pdf_keeps_the_form_fields_and_the_pages() {
+    let work = Work::new("redact-in-place");
+    let input = form_pdf(false);
+    work.write("form.pdf", &input);
+    let report = work.ok(&[
+        "redact",
+        "form.pdf",
+        "--term",
+        "Form page",
+        "--verify",
+        "-o",
+        "top.pdf",
+    ]);
+    assert!(report.contains("Verification: PASS"), "{report}");
+    assert_eq!(work.ok(&["pdf", "forms", "top.pdf"]), FORM_TEXT);
+    assert!(work.ok(&["pdf", "info", "top.pdf"]).contains("Pages: 1\n"));
+    work.ok(&["pdf", "verify-redaction", "top.pdf", "--term", "Form page"]);
+    for flag in [&["--replacement", "X"][..], &["--typed-placeholders"]] {
+        let args = [
+            &["redact", "form.pdf", "--term", "Form", "-o", "out.pdf"],
+            flag,
+        ]
+        .concat();
+        let result = work.run(&args);
+        assert_eq!(result.status.code(), Some(6), "{args:?}");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("weavon pdf redact"), "{error}");
+        work.untouched("form.pdf", &input);
+    }
+}
+
+#[test]
 fn redact_by_region_and_in_place_keeps_an_undo_copy() {
     let work = Work::new("region");
     let input = text_pdf("Hello Zebra42 world", None);

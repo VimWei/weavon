@@ -197,7 +197,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
     context.replace_host(Box::new(host));
     let noted = context.diagnostics().len();
-    let bytes = redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?;
+    let bytes = if spec.name == FormatId::Pdf && input_bytes.starts_with(b"%PDF-") {
+        pdf_in_place(
+            input_bytes,
+            &rule,
+            &outcome.redacted_tokens,
+            scrubs_metadata,
+        )?
+    } else {
+        redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
+    };
     if !json_on_stderr {
         note_diagnostics_from(&context, noted);
     }
@@ -235,6 +244,30 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 
     Ok(i32::from(!passed))
+}
+
+/// Removes the matches from a PDF in its pages, so the layout, the images and
+/// the form fields stay. A placeholder text would change the layout.
+fn pdf_in_place(
+    input: Vec<u8>,
+    rule: &RedactOptions,
+    tokens: &[String],
+    scrubs_metadata: bool,
+) -> Result<Vec<u8>> {
+    #[cfg(feature = "pdf-edit")]
+    if rule.replacement.is_none() && !rule.typed_placeholders {
+        return super::pdf::redact::redact_in_place(
+            input,
+            tokens,
+            rule.case_insensitive,
+            scrubs_metadata,
+        );
+    }
+    #[cfg(not(feature = "pdf-edit"))]
+    let _ = (input, tokens, scrubs_metadata);
+    Err(crate::opt_err(
+        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o.",
+    ))
 }
 
 /// Writes the redacted document in the output format. A DOCX output gets a

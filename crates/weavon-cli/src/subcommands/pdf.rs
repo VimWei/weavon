@@ -12,7 +12,7 @@ mod font;
 #[cfg(feature = "pdf-edit")]
 mod forms;
 #[cfg(feature = "pdf-edit")]
-mod redact;
+pub(super) mod redact;
 #[cfg(feature = "pdf-edit")]
 mod verify;
 
