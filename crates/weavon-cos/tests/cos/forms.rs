@@ -742,3 +742,13 @@ fn a_value_that_only_the_fill_font_can_show_draws_in_that_font_once() {
     );
     assert!(contains(&out, b"(Large) Tj"));
 }
+
+#[test]
+fn a_fill_refuses_a_name_that_two_fields_share() {
+    let base = form_pdf(&[("/T (size)", "/T (name)"), REMOVE_SIGNATURE]);
+    let error = fill_error(&base, &[("name", text("x"))]);
+    assert!(
+        matches!(&error, CosError::Field { name, reason } if name == "name" && reason.contains("more than one")),
+        "{error:?}"
+    );
+}

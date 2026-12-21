@@ -92,13 +92,13 @@ const RADIOS_IN_UNISON: u32 = 26;
 ///
 /// # Errors
 ///
-/// [`CosError::Field`] when no field has a name, when the list names a
-/// field twice, when a field or the ancestor that it takes `/Ff` from is
-/// read-only, or when a field cannot take its value, such as a
-/// selection that is not an option, a password with no flatten, `Off` for
-/// a radio group that keeps one button on, or an on state that two radio
-/// buttons share when they do not turn on in unison, or a value with a
-/// character that no font of the fill can show.
+/// [`CosError::Field`] when no field has a name, when more than one field
+/// has a name, when the list names a field twice, when a field or the
+/// ancestor that it takes `/Ff` from is read-only, or when a field cannot
+/// take its value, such as a selection that is not an option, a password
+/// with no flatten, `Off` for a radio group that keeps one button on, or an
+/// on state that two radio buttons share when they do not turn on in
+/// unison, or a value with a character that no font of the fill can show.
 /// [`CosError::Invalid`] for a flatten of a form with a signature, of a
 /// certified document or of a document with usage rights, without
 /// [`FillOptions::flatten_signatures`]. The errors of [`list_form_fields`]
@@ -125,12 +125,18 @@ pub fn fill_form(
         if !named.insert(*name) {
             return Err(refuse("the list names the field twice"));
         }
-        let found = tree
-            .as_ref()
-            .and_then(|tree| Some((tree, tree.find(name)?)));
-        let Some((tree, field)) = found else {
+        let mut found = tree.iter().flat_map(|tree| {
+            tree.fields
+                .iter()
+                .filter(|field| field.name == *name)
+                .map(move |field| (tree, field))
+        });
+        let Some((tree, field)) = found.next() else {
             return Err(refuse("the form has no field with this name"));
         };
+        if found.next().is_some() {
+            return Err(refuse("more than one field has this name"));
+        }
         if field.flag(READ_ONLY) {
             return Err(refuse("the field is read-only"));
         }
