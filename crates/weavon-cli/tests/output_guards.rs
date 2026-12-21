@@ -614,3 +614,53 @@ fn preflight_checks_each_page_file_before_it_writes_one() {
         ]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_output_below_a_file_that_is_not_a_folder_stops_before_it_writes() {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let work = Work::new("file-parent");
+    work.write("doc.md", DOC);
+    work.write("new.md", b"# Title\n\nChanged.\n");
+    work.write("page.md", b"# Title\n\nOne.\n");
+    work.write("afile", b"kept");
+    nix::unistd::mkfifo(&work.path("fifo_dir"), nix::sys::stat::Mode::S_IRWXU)
+        .expect("the FIFO is made");
+    let before = names(&work.0);
+    let mut commands: Vec<Vec<&str>> = SUBCOMMANDS.iter().map(|command| command.to_vec()).collect();
+    commands.push(vec!["extract", "doc.md"]);
+    let mut runs: Vec<Vec<&str>> = Vec::new();
+    for parent in ["afile", "fifo_dir"] {
+        let outputs: &[&str] = match parent {
+            "afile" => &["afile/out.md", "afile/sub/out.md"],
+            _ => &["fifo_dir/out.md", "fifo_dir/sub/out.md"],
+        };
+        for command in &commands {
+            for output in outputs {
+                runs.push([&command[..], &["-o", output]].concat());
+            }
+        }
+        runs.push(vec!["check", "--preflight", "--overlay", parent, "page.md"]);
+    }
+    runs.push(vec!["page.md", "-o", "afile/out.png"]);
+    runs.push(vec!["page.md", "-o", "fifo_dir/out.png"]);
+    let mut accepted = Vec::new();
+    for args in &runs {
+        let out = work.run(args);
+        let parent = if args.iter().any(|arg| arg.starts_with("afile")) {
+            "afile is not a folder"
+        } else {
+            "fifo_dir is not a folder"
+        };
+        if out.status.code() != Some(6) || !out.stdout.is_empty() || !stderr(&out).contains(parent)
+        {
+            accepted.push(format!("{args:?} {:?} {}", out.status.code(), stderr(&out)));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+    assert_eq!(names(&work.0), before);
+    assert_eq!(work.read("afile"), b"kept");
+    let fifo = std::fs::symlink_metadata(work.path("fifo_dir")).expect("the FIFO stays");
+    assert!(fifo.file_type().is_fifo());
+}

@@ -672,3 +672,38 @@ fn preflight_names_a_pdf_with_no_pages_or_no_page_area() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn preflight_writes_no_page_when_a_later_page_has_no_area() -> Result {
+    let work = Work::new("later-page-area")?;
+    work.pdf(MEDIA, &["", ""])?;
+    let path = work.0.join("doc.pdf");
+    let pdf = fs::read_to_string(&path)?.replace(
+        "/Contents 6 0 R >>",
+        "/Contents 6 0 R /MediaBox [0 0 0 0] >>",
+    );
+    fs::write(&path, pdf)?;
+    fs::create_dir(work.0.join("kept"))?;
+    fs::write(work.0.join("kept/out.png"), "old")?;
+    for args in [
+        &["check", "--preflight", "--overlay", "new/sub", "doc.pdf"][..],
+        &["doc.pdf", "-o", "new/sub/out.png"],
+        &["doc.pdf", "-o", "kept/out.png"],
+        &["check", "--preflight", "--overlay", "kept", "doc.pdf"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .args(args)
+            .output()?;
+        let stderr = String::from_utf8(output.stderr)?;
+        assert_eq!(output.status.code(), Some(43), "{args:?} {stderr}");
+        assert!(stderr.contains("Page 2 has no area"), "{args:?} {stderr}");
+        assert!(!work.0.join("new").exists(), "{args:?}");
+        let kept: Vec<_> = fs::read_dir(work.0.join("kept"))?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<_>>()?;
+        assert_eq!(kept, ["out.png"], "{args:?}");
+        assert_eq!(fs::read(work.0.join("kept/out.png"))?, b"old", "{args:?}");
+    }
+    Ok(())
+}

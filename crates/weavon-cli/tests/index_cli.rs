@@ -651,6 +651,100 @@ mod with_index {
         assert_eq!(work.files("v1"), built);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn build_keeps_a_backslash_in_the_output_dir_name() {
+        let work = Work::new();
+        docs(&work);
+        work.put("precious/index.html", "kept");
+        work.put("precious/notes.txt", "kept");
+        let before = work.files("precious");
+        work.ok(&[
+            "build",
+            "docs",
+            "--to",
+            "vault",
+            "--output-dir",
+            "precious\\",
+        ]);
+        assert_eq!(work.files("precious"), before);
+        assert!(work.0.join("precious\\/index.html").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_refuses_an_output_dir_that_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("locked/index.html", "kept");
+        let locked = work.0.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o300)).unwrap();
+        let output = work.run(&["build", "docs", "--to", "vault", "--output-dir", "locked"]);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{error}");
+        assert!(error.contains("locked"), "{error}");
+        assert_eq!(fs::read(locked.join("index.html")).unwrap(), b"kept");
+        assert_eq!(fs::read_dir(&locked).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_checks_each_vault_file_before_it_writes_one() {
+        use std::os::unix::fs::symlink;
+
+        let work = Work::new();
+        docs(&work);
+        work.put("docs/locked.md", "# Locked\n");
+        work.put("target.txt", "secret");
+        work.ok(&["build", "docs", "--to", "vault", "--output-dir", "v"]);
+        let names: Vec<String> = work.files("v").into_keys().collect();
+        assert!(names.iter().any(|name| name.starts_with("docs/")));
+        assert!(names.iter().any(|name| name.starts_with("data/s/")));
+        set_mode(&work.0.join("docs/locked.md"), 0o000);
+        for name in &names {
+            for kind in ["link", "fifo", "folder"] {
+                for other in &names {
+                    work.put(&format!("v/{other}"), "old");
+                }
+                let path = work.0.join("v").join(name);
+                fs::remove_file(&path).unwrap();
+                match kind {
+                    "link" => symlink(work.0.join("target.txt"), &path).unwrap(),
+                    "fifo" => {
+                        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+                    }
+                    _ => fs::create_dir(&path).unwrap(),
+                }
+                let error = work.fails(&["build", "docs", "--to", "vault", "--output-dir", "v"], 6);
+                if ["index.html", "vault.js", "data/meta.js"].contains(&name.as_str()) {
+                    assert!(!error.contains("gave no text"), "{name} {kind}: {error}");
+                }
+                match kind {
+                    "folder" => fs::remove_dir(&path).unwrap(),
+                    _ => fs::remove_file(&path).unwrap(),
+                }
+                let kept: BTreeMap<String, Vec<u8>> = names
+                    .iter()
+                    .filter(|other| *other != name)
+                    .map(|other| (other.clone(), b"old".to_vec()))
+                    .collect();
+                assert_eq!(work.files("v"), kept, "{name} {kind}");
+                assert_eq!(fs::read(work.0.join("target.txt")).unwrap(), b"secret");
+            }
+        }
+        set_mode(&work.0.join("docs/locked.md"), 0o600);
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
