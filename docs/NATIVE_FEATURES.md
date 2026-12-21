@@ -867,7 +867,9 @@ weavon extract book.pdf --overlay boxes
 weavon extract book.pdf --stream --overlay boxes/out.svg
 ```
 
-`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third block of page 12. Weavon reads one page at a time and does not keep the pages that it wrote. With `-o`, the file gets its name after the last page. `-o` does not take a symbolic link, a pipe, or a device.
+`--stream` writes JSON Lines. Each page gives one `page` record, and then one `block` record for each block in reading order. A block record has `page`, `bbox` in points from the top left corner of the page, `element_type`, `locator`, and `block` as Pandoc JSON. The locator `book.pdf#p12/b3` names the third body block of page 12. A running header or footer has the page locator `book.pdf#p12` and the record member `furniture` set to `true`. The body blocks count from `b1` without the running headers and footers, as `weavon read` counts them, so `weavon read` opens each locator. Weavon reads one page at a time and does not keep the pages that it wrote. With `-o`, the file gets its name after the last page. `-o` does not take a symbolic link, a pipe, or a device.
+
+`--stream` and `--overlay` do not run OCR, because the OCR pack gives text with no place on the page. A scanned page gives a `page` record with no blocks. To get the text of scanned pages, run `weavon extract` without `--stream`.
 
 `--overlay` draws the same blocks as numbered boxes on one SVG file for each page. A folder gets `page-12.svg` for page 12. With `--overlay out.svg`, the first page goes to `out.svg`, and page 12 goes to `out-12.svg`. Weavon does not replace a file that exists, and it does not write through a symbolic link to a folder. With `--json` and without `--stream`, Weavon writes one JSON object with `schema`, `schema_version`, `pages`, and the list `files`.
 
@@ -881,7 +883,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning.
+- When you give no `--ocr`, `weavon extract` uses the signed offline OCR pack that `weavon setup ocr` installs. With no OCR pack, the scanned pages keep the warning. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
