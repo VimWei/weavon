@@ -53,6 +53,15 @@ fn region(text: &str) -> Option<RedactTarget> {
     })
 }
 
+fn damaged(error: CosError) -> Error {
+    match error {
+        CosError::Malformed { .. } => failed(format_args!(
+            "{error}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf"
+        )),
+        error => failed(error),
+    }
+}
+
 /// Removes each term from the pages and the strings of a PDF and keeps the
 /// layout, the images and the form fields. With `scrub_metadata`, the
 /// document information and the XMP metadata of the catalog go too.
@@ -64,11 +73,11 @@ pub(crate) fn redact_in_place(
 ) -> Result<Vec<u8>> {
     let mut source = SliceSource(input);
     if scrub_metadata {
-        let doc = CosDoc::open(&source, limits(false)).map_err(failed)?;
+        let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
         let bytes = without_metadata(&doc).map_err(failed)?;
         source = SliceSource(bytes);
     }
-    let doc = CosDoc::open(&source, limits(false)).map_err(failed)?;
+    let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
     let targets: Vec<RedactTarget> = terms
         .iter()
         .filter(|term| !term.trim().is_empty())
