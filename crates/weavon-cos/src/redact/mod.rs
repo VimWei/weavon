@@ -125,6 +125,8 @@ pub(crate) struct GlyphData {
     pub(crate) maps: BTreeSet<ObjRef>,
 }
 
+/// The glyph data and CMap streams that the objects of `reachable` name,
+/// also in a direct dictionary such as a direct `/FontDescriptor`.
 pub(crate) fn glyph_data(
     overlay: &Overlay<'_, '_>,
     reachable: &BTreeSet<ObjRef>,
@@ -132,19 +134,31 @@ pub(crate) fn glyph_data(
     let mut found = GlyphData::default();
     for &r in reachable {
         let node = overlay.get(r)?;
-        let Some(dict) = node.dict() else {
+        let Some(top) = node.dict() else {
             continue;
         };
-        if let Node::Object(_) = node {
-            let programs = GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key));
-            found.programs.extend(programs);
-        }
-        if dict.has_name(b"Type", b"Font") {
-            found.maps.extend(dict.get_ref(b"ToUnicode"));
-            found.maps.extend(dict.get_ref(b"Encoding"));
-        }
-        if dict.has_name(b"Type", b"CMap") {
-            found.maps.extend(dict.get_ref(b"UseCMap"));
+        let mut dicts = vec![(top, matches!(node, Node::Object(_)))];
+        let mut values = Vec::new();
+        while let Some((dict, names_programs)) = dicts.pop() {
+            if names_programs {
+                let programs = GLYPH_DATA_KEYS.iter().filter_map(|key| dict.get_ref(key));
+                found.programs.extend(programs);
+            }
+            if dict.has_name(b"Type", b"Font") {
+                found.maps.extend(dict.get_ref(b"ToUnicode"));
+                found.maps.extend(dict.get_ref(b"Encoding"));
+            }
+            if dict.has_name(b"Type", b"CMap") {
+                found.maps.extend(dict.get_ref(b"UseCMap"));
+            }
+            values.extend(dict.iter().map(|(_, value)| value));
+            while let Some(value) = values.pop() {
+                match value {
+                    Object::Dict(inner) => dicts.push((inner, true)),
+                    Object::Array(items) => values.extend(items),
+                    _ => {}
+                }
+            }
         }
     }
     Ok(found)
