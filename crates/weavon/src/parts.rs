@@ -116,7 +116,10 @@ fn page_parts(page: PageNo, count: usize) -> impl Iterator<Item = Part> {
 }
 
 /// Reads the blocks of each page of a PDF file. Each page has its own block
-/// numbers, so a page gives the same parts in each selection of pages.
+/// numbers, so a page gives the same parts in each selection of pages. A
+/// page with no text goes through the OCR hook of
+/// [`crate::formats::set_pdf_ocr`], and the warnings of these pages come
+/// last.
 ///
 /// # Errors
 ///
@@ -125,24 +128,37 @@ fn page_parts(page: PageNo, count: usize) -> impl Iterator<Item = Part> {
 pub fn pdf_blocks(
     bytes: &[u8],
     context: &weavon_core::Context,
-) -> weavon_core::Result<(Vec<Part>, Vec<Block>)> {
-    let (mut parts, mut found) = (Vec::new(), Vec::new());
+) -> weavon_core::Result<(Vec<Part>, Vec<Block>, Vec<weavon_core::Diagnostic>)> {
+    let mut pages = Vec::new();
     for result in weavon_pdf::extract_pdf_pages(bytes, context)?.into_page_blocks() {
-        let (number, blocks) = result?;
+        pages.push(result?);
+    }
+    let (mut parts, mut found) = (Vec::new(), Vec::new());
+    let mut one_page = weavon_core::Context::pure();
+    one_page.limits = context.limits;
+    one_page.set_deadline(context.deadline());
+    one_page.set_cancel_token(context.cancel_token().cloned());
+    for (number, mut blocks) in pages {
         let Some(page) = PageNo::new(number.get()) else {
             break;
         };
+        if blocks.is_empty() {
+            let copy = weavon_pdf::copy_pdf_page(bytes, number.get() as usize, context)?;
+            let options = weavon_core::ReaderOptions::default();
+            blocks =
+                crate::formats::read_pdf(&copy, &options, &mut one_page, Some(page.get()))?.blocks;
+        }
         parts.extend(page_parts(page, blocks.len()));
         found.extend(blocks);
     }
-    Ok((parts, found))
+    Ok((parts, found, one_page.diagnostics().to_vec()))
 }
 
 #[cfg(not(feature = "reader-pdf"))]
 pub(crate) fn pdf_blocks(
     _: &[u8],
     _: &weavon_core::Context,
-) -> weavon_core::Result<(Vec<Part>, Vec<Block>)> {
+) -> weavon_core::Result<(Vec<Part>, Vec<Block>, Vec<weavon_core::Diagnostic>)> {
     Err(weavon_core::Error::UnknownReader("pdf".into()))
 }
 

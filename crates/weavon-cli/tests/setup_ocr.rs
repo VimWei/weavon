@@ -589,6 +589,48 @@ fn installed(case: &str, script: &[u8]) -> (Work, PathBuf, Vec<u8>) {
 }
 
 #[cfg(unix)]
+#[test]
+fn each_pdf_read_uses_the_installed_ocr_pack() {
+    let (work, _, _) = installed("ocr-everywhere", SCRIPT);
+    fs::create_dir(work.path("docs")).unwrap();
+    fs::write(work.path("docs/scan.pdf"), scanned_pdf()).unwrap();
+    for args in [
+        &["read", "scan.pdf"][..],
+        &["scan.pdf", "-t", "markdown"],
+        &["grep", "ocr", "docs"],
+        &["index", "docs"],
+        &["grep", "ocr", "docs", "--index"],
+    ] {
+        let output = work.weavon(args);
+        assert!(output.status.success(), "{args:?} {}", stderr(&output));
+        assert!(
+            !stderr(&output).contains("scanned"),
+            "{args:?} {}",
+            stderr(&output)
+        );
+        if args[0] != "index" {
+            assert!(
+                stdout(&output).contains("ocr of"),
+                "{args:?} {}",
+                stdout(&output)
+            );
+        }
+    }
+    fs::remove_dir_all(work.path("packs")).unwrap();
+    let output = work.weavon(&["read", "scan.pdf"]);
+    assert!(
+        stderr(&output).contains("Install an OCR pack with weavon setup ocr"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !stderr(&output).contains("PdfPageFallback"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[cfg(unix)]
 fn one_json_error(output: &std::process::Output, code: &str) -> serde_json::Value {
     let text = stderr(output);
     assert_eq!(output.status.code(), Some(4), "{text}");

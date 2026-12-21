@@ -797,6 +797,7 @@ fn run_native_with_origin(
     match run {
         NativeRun::Exit(code) => Ok(code),
         NativeRun::Convert(mut settings, positional) => {
+            subcommands::extract::use_installed_ocr();
             settings.native.json = json;
             convert::native_steps::set_machine_format(settings.native.diagnostics);
             if allow_subcommand_hint && !after_separator {

@@ -282,7 +282,7 @@ impl AddressedDocument {
         Ok(match &self.places {
             Places::Blocks(parts) => Layout::Blocks(parts),
             Places::Pages(pages) => Layout::Pages(get_or_read(pages, || {
-                let (parts, page_blocks) = parts::pdf_blocks(&self.again.bytes, cx)?;
+                let (parts, page_blocks, _) = parts::pdf_blocks(&self.again.bytes, cx)?;
                 Ok(Pages {
                     of_document: places_of_equal_texts(blocks, &parts, &page_blocks),
                     parts,

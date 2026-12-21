@@ -425,6 +425,52 @@ impl Host for RemoteHost {
     }
 }
 
+/// Reads the scanned pages of each later PDF read with the installed OCR
+/// pack. `extract` runs OCR itself, with its options.
+pub(crate) fn use_installed_ocr() {
+    weavon::formats::set_pdf_ocr(|bytes, context| {
+        Box::new(InstalledOcr {
+            bytes,
+            limits: context.limits,
+            deadline: context.deadline(),
+            cancel: context.cancel_token().cloned(),
+            ocr: None,
+        })
+    });
+}
+
+struct InstalledOcr<'a> {
+    bytes: &'a [u8],
+    limits: Limits,
+    deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
+    ocr: Option<Option<Ocr<'a>>>,
+}
+
+impl PdfPageFallback for InstalledOcr<'_> {
+    fn extract_page(&mut self, page: &PdfPageInfo) -> Option<Vec<Block>> {
+        let ocr = self.ocr.get_or_insert_with(|| {
+            Some(Ocr {
+                argv: installed_ocr(false).ok().flatten()?,
+                pages_left: usize::MAX,
+                skipped: 0,
+                bytes: self.bytes,
+                deadline: self
+                    .deadline
+                    .unwrap_or_else(|| Instant::now() + Duration::from_secs(600)),
+                limits: self.limits,
+                cancel: self.cancel.clone(),
+                host: Context::new(NativeHost.boxed()),
+                batch: Vec::new().into_iter(),
+                facts: None,
+                json: false,
+                failure: None,
+            })
+        });
+        ocr.as_mut()?.extract_page(page)
+    }
+}
+
 struct Scans(Vec<usize>);
 
 impl PdfPageFallback for Scans {
