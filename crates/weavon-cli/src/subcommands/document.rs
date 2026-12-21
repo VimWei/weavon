@@ -184,31 +184,76 @@ pub(super) fn load_bytes(
 }
 
 pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
-    use std::io::Write as _;
-
     let Some(path) = path.filter(|path| *path != "-") else {
         return crate::write_stdout(bytes);
     };
-    let permissions = check_output_file(path, needs)?;
-    let target = std::path::Path::new(path);
-    if let Some(parent) = target.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-        })?;
+    let mut outputs = StagedOutputs::default();
+    outputs.stage(path, bytes, needs)?;
+    outputs.commit()
+}
+
+#[derive(Default)]
+pub(super) struct StagedOutputs {
+    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    folders: Vec<std::path::PathBuf>,
+}
+
+impl StagedOutputs {
+    pub(super) fn stage(&mut self, path: &str, bytes: &[u8], needs: &str) -> Result<()> {
+        use std::io::Write as _;
+
+        let permissions = check_output_file(path, needs)?;
+        let target = std::path::Path::new(path);
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let missing: Vec<_> = parent
+                .ancestors()
+                .take_while(|folder| {
+                    !folder.as_os_str().is_empty() && std::fs::symlink_metadata(folder).is_err()
+                })
+                .map(std::path::Path::to_path_buf)
+                .collect();
+            self.folders.extend(missing.into_iter().rev());
+            std::fs::create_dir_all(parent).map_err(|error| {
+                weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+            })?;
+        }
+        let failed = |error: std::io::Error| weavon::error::io_error(path, "withFile", &error);
+        let temporary =
+            temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
+        let mut file = create_output(&temporary, permissions).map_err(failed)?;
+        self.files.push((temporary, target.to_path_buf()));
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(failed)
     }
-    let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
-    let written = create_output(&temporary, permissions)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&temporary, target));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+
+    pub(super) fn commit(mut self) -> Result<()> {
+        self.folders.clear();
+        while let Some((temporary, target)) = self.files.pop() {
+            if let Err(error) = std::fs::rename(&temporary, &target) {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(weavon::error::io_error(
+                    &target.to_string_lossy(),
+                    "withFile",
+                    &error,
+                ));
+            }
+        }
+        Ok(())
     }
-    written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+impl Drop for StagedOutputs {
+    fn drop(&mut self) {
+        for (temporary, _) in &self.files {
+            let _ = std::fs::remove_file(temporary);
+        }
+        for folder in self.folders.iter().rev() {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
 }
 
 pub(super) fn create_output(
@@ -257,10 +302,15 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
             place.display()
         ))
     };
-    if let Some((folder, metadata)) = first_non_folder(target.parent())?
-        && metadata.is_symlink()
-    {
-        return Err(link(&folder));
+    if let Some((folder, metadata)) = first_non_folder(target.parent())? {
+        return Err(if metadata.is_symlink() {
+            link(&folder)
+        } else {
+            crate::opt_err_fmt(format_args!(
+                "{needs} a new file or a regular file, but {} is not a folder.",
+                folder.display()
+            ))
+        });
     }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_symlink() => Err(link(target)),

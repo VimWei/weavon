@@ -211,7 +211,11 @@ fn a_text_output_below_a_linked_folder_or_named_dot_is_refused() {
     }
 
     let in_a_file = work.extract(&["doc.md", "-o", "doc.md/out.md"]);
-    assert_eq!(in_a_file.status.code(), Some(1), "{in_a_file:?}");
+    assert_eq!(in_a_file.status.code(), Some(6), "{in_a_file:?}");
+    assert!(
+        String::from_utf8_lossy(&in_a_file.stderr).contains("doc.md is not a folder"),
+        "{in_a_file:?}"
+    );
     let written = work.extract(&["doc.md", "-o", "real/new/out.md"]);
     assert!(written.status.success(), "{written:?}");
     assert_eq!(names(""), before);

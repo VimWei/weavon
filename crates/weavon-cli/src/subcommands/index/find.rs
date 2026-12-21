@@ -129,9 +129,9 @@ pub(super) fn existing_folder(command: &str, dir: Option<String>) -> Result<Stri
 }
 
 pub(super) fn in_folder(dir: &str, path: &str) -> String {
-    match dir.trim_end_matches(['/', '\\']) {
+    match dir.trim_end_matches(std::path::is_separator) {
         "." => path.to_owned(),
-        "" => weavon_data::concat2("/", path),
+        _ if Path::new(dir).parent().is_none() => weavon_data::concat2(dir, path),
         dir => weavon_data::concat3(dir, "/", path),
     }
 }

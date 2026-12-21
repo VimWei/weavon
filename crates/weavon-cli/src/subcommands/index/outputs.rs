@@ -6,12 +6,14 @@ use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFi
 
 use super::super::args::{Arg, Args};
 use super::super::document::{
-    first_non_folder, native_context, note, read_bytes, write_regular_output,
+    check_output_file, first_non_folder, native_context, note, read_bytes, write_regular_output,
 };
 use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
 
 const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
+const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
+const NEEDS: &str = "The vault needs";
 
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("build", "to output-dir title help", arguments);
@@ -39,20 +41,22 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let output = output.unwrap_or_else(|| "vault".to_owned());
     let target = Path::new(&output);
     check_vault_folder(target)?;
-    if holds_other_files(target) {
+    if holds_other_files(target)? {
         return Err(crate::opt_err_fmt(format_args!(
             "weavon build: {output} holds files that are not a vault. Give an empty or new folder with --output-dir."
         )));
+    }
+    for name in VAULT_FILES {
+        check_output_file(&in_folder(&output, name), NEEDS)?;
     }
     let (index, failed) = current_index(Path::new(&dir), &IndexConfig::default())?;
     note_failed("build", &dir, &failed.failed);
     let vault = Vault::build(&index, &options, &Interrupt::none()).map_err(index_error)?;
     for file in &vault.files {
-        write_regular_output(
-            Some(&in_folder(&output, &file.path)),
-            &file.bytes,
-            "The vault needs",
-        )?;
+        check_output_file(&in_folder(&output, &file.path), NEEDS)?;
+    }
+    for file in &vault.files {
+        write_regular_output(Some(&in_folder(&output, &file.path)), &file.bytes, NEEDS)?;
     }
     remove_old_files(target, &vault.files)?;
     note(&format!(
@@ -85,13 +89,25 @@ fn check_vault_folder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-fn holds_other_files(folder: &Path) -> bool {
-    let empty = std::fs::read_dir(folder).map_or(true, |mut entries| entries.next().is_none());
-    !empty && !is_vault(folder)
+fn holds_other_files(folder: &Path) -> Result<bool> {
+    let empty = match std::fs::read_dir(folder) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            return Err(weavon::error::io_error(
+                &folder.to_string_lossy(),
+                "getDirectoryContents",
+                &error,
+            ));
+        }
+    };
+    Ok(!empty && !is_vault(folder))
 }
 
 fn is_vault(folder: &Path) -> bool {
-    folder.join("vault.js").is_file() && folder.join("data/meta.js").is_file()
+    ["vault.js", "data/meta.js"].into_iter().all(|name| {
+        std::fs::symlink_metadata(folder.join(name)).is_ok_and(|metadata| metadata.is_file())
+    })
 }
 
 fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {

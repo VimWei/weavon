@@ -6,7 +6,7 @@ use weavon::ast::slicing::SliceExt as _;
 use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
-use super::super::document::{check_output_file, write_regular_output};
+use super::super::document::{StagedOutputs, check_output_file};
 use super::{
     Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
 };
@@ -254,6 +254,7 @@ fn run(
     } else {
         1
     };
+    let mut outputs = StagedOutputs::default();
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
@@ -292,6 +293,7 @@ fn run(
                 tiles.push(tile);
             } else {
                 save(
+                    &mut outputs,
                     files(path, page.number.get() as usize),
                     &tile,
                     overlay.then_some(local),
@@ -302,8 +304,15 @@ fn run(
     }
     if sheet && let Some(path) = output {
         let image = raster::sheet(tiles, &mut findings, scale, overlay)?;
-        save(files(&path, 1), &image, overlay.then_some(&findings), needs)?;
+        save(
+            &mut outputs,
+            files(&path, 1),
+            &image,
+            overlay.then_some(&findings),
+            needs,
+        )?;
     }
+    outputs.commit()?;
     Ok(findings)
 }
 
@@ -320,15 +329,16 @@ fn files(path: &str, number: usize) -> (String, String) {
 }
 
 fn save(
+    outputs: &mut StagedOutputs,
     (png, sidecar): (String, String),
     image: &weavon_vector::Rgba8,
     findings: Option<&[Finding]>,
     needs: &str,
 ) -> CliResult<()> {
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
-    write_regular_output(Some(&png), &bytes, needs)?;
+    outputs.stage(&png, &bytes, needs)?;
     if let Some(items) = findings {
-        write_regular_output(Some(&sidecar), json(items).as_bytes(), needs)?;
+        outputs.stage(&sidecar, json(items).as_bytes(), needs)?;
     }
     Ok(())
 }
