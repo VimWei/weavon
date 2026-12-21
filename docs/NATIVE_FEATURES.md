@@ -859,7 +859,7 @@ Output formats (`-t` or inferred from `-o`) are `criticmarkup` (default), `html`
 
 ### `weavon extract --stream` and `--overlay`
 
-Build Weavon with the `pdf-edit` feature to get the blocks of a PDF file with their places. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
+`--stream` and `--overlay` give the blocks of a PDF file with their places. They need the `pdf-edit` feature, which the default build has. A block is a heading, paragraph, equation, list, table, code block, figure, running header, or running footer.
 
 ```sh
 weavon extract book.pdf --stream --pages 10-12 -o book.ndjson
@@ -894,6 +894,8 @@ For other programs and single pages, Weavon starts `CMD` once per scan.
 - The program writes the text of the page to the standard output, at most 1 MiB, and exits with code 0.
 
 Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it starts with `<`, and as Markdown in all other cases. Output that is not Pandoc JSON also reads as Markdown. The headings, tables, and lists of the output stay headings, tables, and lists. Plain text reads as Markdown, so the plain text of Tesseract gives one paragraph for each block of lines. A form feed is a line end.
+
+`weavon setup ocr --from DIR` installs the signed OCR pack for this computer, and `weavon setup` then shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
 
 When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
@@ -951,7 +953,7 @@ print(text)
 
 ### Search a folder with `weavon index`, `weavon grep`, and `weavon read`
 
-These commands and the three modes after them need the `index` feature. Install the program with `cargo install weavon-cli --features index`. Without the feature, each command prints the install command and exits with code 6.
+These commands and the three modes after them need the `index` feature, which the default build has. A build without the feature prints the install command for each command and exits with code 6.
 
 ```sh
 # Build or update the index of the folder docs in docs/.weavon/index
@@ -1045,6 +1047,31 @@ weavon lint paper.md --fail-on=error
 ### Sandboxed Lua filters
 
 In native mode with `--sandbox` (`weavon --sandbox`), Lua filters and custom scripts run in `Mode::Sandboxed` with bounded work steps (500 million), combined Lua and host memory (256 MiB), and a 30-second deadline. Scripts receive no host paths, no host environment variables (`os.getenv` returns `nil`), no `pandoc.system` host functions, no `debug` library, no `os.execute` or `io.popen`, and a fixed epoch clock (`os.time() == 0`). `PANDOC_WRITER_OPTIONS.variables.curdir` and `PANDOC_STATE.user_data_dir` are omitted, `PANDOC_STATE.resource_path` is `{ "." }`, and `PANDOC_SCRIPT_FILE`, error source names, `PANDOC_STATE.input_files`, `PANDOC_STATE.output_file`, `sourcefile`, `outputfile`, and `reference_doc` expose only file basenames. `io.open` can read only regular files explicitly passed as document inputs by their basename. Compatibility mode (`pandoc --sandbox`) matches Pandoc 3.14, which runs Lua filters outside the sandbox.
+
+## Signed plugins and the OCR pack
+
+A WebAssembly plugin adds input formats to Weavon, for example `eml` or `pages`. [`plugins/packs/`](../plugins/packs/README.md) has the plugins of this repository. The OCR pack holds [`weavon-ocr`](../plugins/ocr/README.md) and its models. Each pack is a signed `.wvpk` file ([ADR 0013](adr/0013-pack-signatures.md)).
+
+This version has no official pack address and no official root key. `DIR` must have `index.json`, `index.json.sig`, and the `.wvpk` files. `KEY` is the root public key that signed the index, as 64 lowercase hexadecimal digits.
+
+```sh
+export WEAVON_PACK_ROOT_KEY=KEY
+weavon setup plugin list --from DIR
+weavon setup plugin mail --from DIR
+weavon message.eml -o message.docx
+weavon -f eml message.bin -t markdown
+
+weavon setup ocr --from DIR
+weavon setup
+```
+
+`weavon setup --plugins mail` and `weavon setup --models ocr` do the same. Add `--undo` to remove a pack.
+
+- A built-in reader always comes first. Weavon asks the plugins only when no built-in reader has the format of `-f` or the file extension.
+- `weavon --list-input-formats` shows the formats of the plugins. `--compat=pandoc` never uses a plugin.
+- Weavon checks the index, the signature, and the hash of each file before each run of a plugin. It refuses a pack that fails a check. The conversion stops when the input has a file extension of that pack, or when `-f` names a format that no other reader has. Another input converts, with a warning.
+- When two plugins read the same format or file extension, Weavon uses the first one in name order and shows a warning.
+- A plugin runs in a sandbox with limits for its instructions, memory, and output. It reads only the input file. `--sandbox` lowers the limits.
 
 ## Terminal output
 

@@ -202,6 +202,108 @@ pub(super) fn write_output(path: Option<&str>, bytes: &[u8]) -> Result<()> {
     }
 }
 
+pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
+    use std::io::Write as _;
+
+    let Some(path) = path.filter(|path| *path != "-") else {
+        return crate::write_stdout(bytes);
+    };
+    let permissions = check_output_file(path, needs)?;
+    let target = std::path::Path::new(path);
+    if let Some(parent) = target.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+        })?;
+    }
+    let temporary = temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(bytes)
+        })
+        .and_then(|()| std::fs::rename(&temporary, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(|error| weavon::error::io_error(path, "withFile", &error))
+}
+
+pub(super) fn temp_path(
+    dest: &std::path::Path,
+) -> std::result::Result<std::path::PathBuf, getrandom::Error> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)?;
+    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
+}
+
+pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
+    let not_a_file = || {
+        crate::opt_err_fmt(format_args!(
+            "{needs} a new file or a regular file, not '{path}'."
+        ))
+    };
+    let target = std::path::Path::new(path);
+    let last = path
+        .rsplit(std::path::is_separator)
+        .next()
+        .unwrap_or_default();
+    if matches!(last, "" | "." | "..") || target.file_name().is_none() {
+        return Err(not_a_file());
+    }
+    if let Some((folder, metadata)) = first_non_folder(target.parent())?
+        && metadata.is_symlink()
+    {
+        return Err(crate::opt_err_fmt(format_args!(
+            "{needs} a new file or a regular file, but {} is a symbolic link.",
+            folder.display()
+        )));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
+        Ok(metadata) if metadata.permissions().readonly() => {
+            let denied = std::io::ErrorKind::PermissionDenied.into();
+            Err(weavon::error::io_error(path, "withFile", &denied))
+        }
+        Ok(metadata) => Ok(Some(metadata.permissions())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A link directly below the root, as `/tmp` on macOS, belongs to the
+/// system and counts as a folder.
+pub(super) fn first_non_folder(
+    folder: Option<&std::path::Path>,
+) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>> {
+    let mut walked = std::path::PathBuf::new();
+    for component in folder.into_iter().flat_map(std::path::Path::components) {
+        let below_root = cfg!(unix) && walked.has_root() && walked.parent().is_none();
+        walked.push(component);
+        if !matches!(component, std::path::Component::Normal(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&walked) {
+            Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => {}
+            Ok(metadata) => return Ok(Some((walked, metadata))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(weavon::error::io_error(
+                    &walked.to_string_lossy(),
+                    "createDirectory",
+                    &error,
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Writes a line to standard error. A failed write does not stop the
 /// subcommand.
 pub(super) fn note(text: &str) {

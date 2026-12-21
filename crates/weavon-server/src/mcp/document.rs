@@ -2,8 +2,11 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use weavon::ast::sort::SortCold as _;
-use weavon::document_tools::{self, AddressedDocument, DEFAULT_TOKENS, locate, revision_json};
+use weavon::document_tools::{
+    self, AddressedDocument, DEFAULT_TOKENS, ExtractError, locate, revision_json,
+};
 use weavon::lint::lint_document;
+use weavon::parts::{is_ods_format, is_spreadsheet};
 use weavon::shield::{ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{CompatMode, Context, Diagnostic, FileId, Severity, formats};
 use weavon_core::locator::Locator;
@@ -66,13 +69,10 @@ impl McpServer {
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let parsed = self.parse_addressed(a, cx)?;
-        let block = a
-            .str("address")
-            .map(|address| parsed.resolve_block(address))
-            .transpose()?;
-        Ok(Out::object(
-            &parsed.inspect_with_sources(cx.source_map(), block),
-        ))
+        let inspected = parsed
+            .inspect_part(cx.source_map(), a.str("address"), cx)
+            .map_err(|error| refusal(&parsed, error, cx))?;
+        Ok(Out::object(&inspected))
     }
 
     pub(super) fn read_part(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
@@ -81,19 +81,7 @@ impl McpServer {
         let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);
         let result = parsed
             .extract(address, tokens, false, cx)
-            .map_err(|error| {
-                if !matches!(error, weavon::document_tools::ExtractError::Address(_)) {
-                    return ToolError::from(error);
-                }
-                let mut failure = ToolError::from(error);
-                failure.nearest = parsed
-                    .document()
-                    .blocks
-                    .len()
-                    .checked_sub(1)
-                    .and_then(|last| parsed.address(last));
-                failure
-            })?;
+            .map_err(|error| refusal(&parsed, error, cx))?;
         Ok(Out::object(&result))
     }
 
@@ -298,9 +286,26 @@ impl McpServer {
     }
 }
 
+fn refusal(parsed: &AddressedDocument, error: ExtractError, cx: &Context) -> ToolError {
+    let is_address = matches!(error, ExtractError::Address(_));
+    let mut failure = ToolError::from(error);
+    if !is_address {
+        return failure;
+    }
+    failure.nearest = parsed.last_address(cx);
+    let can_quote_a_sheet_name = is_spreadsheet(parsed.format());
+    if can_quote_a_sheet_name {
+        failure.untrusted()
+    } else {
+        failure
+    }
+}
+
 fn reader_format(from: &str) -> weavon::Result<Option<FormatId>> {
     let spec = formats::format_spec_with_mode(from, CompatMode::Native);
-    if formats::reader_with_mode(&spec.name, CompatMode::Native).is_none() {
+    let has_reader = is_ods_format(&spec.name)
+        || formats::reader_with_mode(&spec.name, CompatMode::Native).is_some();
+    if !has_reader {
         return Err(weavon::Error::UnknownReader(spec.name));
     }
     spec.extensions_with_mode(CompatMode::Native)?;
@@ -693,7 +698,11 @@ mod tests {
             ("a#1.md", "b0", "Block numbers count from 1"),
             ("a#1.md", "b02", "A number has no leading zero"),
             ("a#1.md", "b4", "no block b4; its blocks are b1 to b3"),
-            ("a#1.md", "h1", "names a block, for example `b2`"),
+            (
+                "a#1.md",
+                "h1",
+                "a#1.md has no heading or clause with the number 1.",
+            ),
             ("a#1.md", "other.md#b1", "names another file"),
             ("a#1.md", "#b1", "A locator has a path before the `#`"),
             ("a#1.md", "b1\u{7}", "A locator holds no control character"),
@@ -724,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_has_parts_with_no_address_and_read_says_so() {
+    fn a_pdf_in_base64_has_page_addresses() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let (failed, pdf) = structured(
             &server,
@@ -736,18 +745,43 @@ mod tests {
         let (failed, inspected) =
             structured(&server, "inspect", json!({"input": pdf, "from": "pdf"}));
         assert!(!failed, "{inspected}");
-        let parts = inspected["parts"].as_array().unwrap();
-        assert!(!parts.is_empty(), "{inspected}");
-        for part in parts {
-            assert!(part.get("address").is_none(), "{part}");
-        }
+        assert_eq!(
+            inspected["parts"],
+            json!([
+                {"address": "-#p1/b1", "kind": "Header"},
+                {"address": "-#p1/b2", "kind": "Para"}
+            ])
+        );
         let args = json!({"input": pdf, "from": "pdf", "address": "b1"});
         let (failed, refused) = structured(&server, "read", args);
         assert!(failed, "{refused}");
         assert_eq!(
             message(&refused),
-            "a pdf document has no block addresses; read it with no `address`"
+            "the document is a pdf file, and b1 is not an address in it. \
+             This format has fixed pages. Use `pN/bM`."
         );
+        assert_eq!(refused["diagnostics"][0]["fix"], "-#p1/b2");
+    }
+
+    #[test]
+    fn a_spreadsheet_in_base64_is_read_for_each_spelling_of_its_format() {
+        let parity =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-c/tests/parity/addresses");
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        for (file, from) in [
+            ("book.xlsx", "xlsx"),
+            ("book.xlsx", "XLSX"),
+            ("book.xlsx", "xlsx+east_asian_line_breaks"),
+            ("book.ods", "ods"),
+            ("book.ods", "ODS"),
+        ] {
+            let input =
+                weavon_archive::media::base64_encode(&std::fs::read(parity.join(file)).unwrap());
+            let args = json!({"input": input, "from": from, "address": "Summary/A1:B2"});
+            let (failed, read) = structured(&server, "read", args);
+            assert!(!failed, "{from}: {read}");
+            assert_eq!(read["text"], "Region\tTotal\nNorth\t10", "{from}");
+        }
     }
 
     #[test]
@@ -983,6 +1017,7 @@ mod tests {
                 ("nosuch+smart", "E_UNKNOWN_READER"),
                 ("beamer", "E_UNKNOWN_READER"),
                 ("markdown+nosuch", "E_UNSUPPORTED_EXTENSION"),
+                ("ods+nosuch", "E_UNSUPPORTED_EXTENSION"),
             ] {
                 let args = json!({"input": hidden, "from": from, "checks": checks});
                 let (failed, refused) = structured(&server, "check", args);

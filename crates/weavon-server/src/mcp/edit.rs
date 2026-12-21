@@ -10,10 +10,10 @@ use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
-use super::handlers::{io_error, leaves_root, outside_root};
+use super::handlers::{input_format, io_error, leaves_root, outside_root};
 use super::lock::{FolderLock, retry};
 use super::tools::{Out, ToolError};
-use super::{Args, McpServer, too_large};
+use super::{Args, McpServer, is_binary_format, too_large};
 use crate::rpc::quote as q;
 
 #[cfg(feature = "office-edit")]
@@ -255,6 +255,9 @@ fn replace(
             "a DOCX edit needs a build with the office-edit feature",
         ));
     }
+    if has_binary_format(a, bytes, path) {
+        return Err(ToolError::option(NOT_EDITABLE));
+    }
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
     let parsed = parse_bytes(Some(path), bytes, a, cx);
     let (parsed, range) = if let Some(address) = a.str("address") {
@@ -332,6 +335,11 @@ fn replace(
         bytes: edited.into_bytes(),
         changes_json: changes,
     })
+}
+
+fn has_binary_format(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
+    weavon::is_binary_input(bytes)
+        || input_format(a, bytes, Some(path)).is_ok_and(|format| is_binary_format(&format))
 }
 
 fn fits(size: usize, cx: &Context) -> bool {
@@ -655,6 +663,32 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_refuses_a_pdf_that_is_also_valid_utf8() {
+        let root = temp_root("edit-ascii-pdf");
+        let pdf = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../weavon-c/tests/parity/addresses/report.pdf"),
+        )
+        .unwrap();
+        assert!(pdf.is_ascii());
+        let late_header = [b"\n".as_slice(), &pdf].concat();
+        let server = writer(&root);
+        for (name, bytes) in [
+            ("report.pdf", &pdf),
+            ("report.txt", &pdf),
+            ("late.pdf", &late_header),
+        ] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            let args = json!({"path": name, "old": "30 days", "new": "60 days"});
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{name}: {refused}");
+            assert_eq!(refusal(&refused), ("E_OPTION", NOT_EDITABLE), "{name}");
+        }
+        assert_eq!(names(&root), ["late.pdf", "report.pdf", "report.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_edit_writes_a_checked_copy_and_does_not_replace_a_file() {
         let root = temp_root("edit-copy");
         std::fs::write(root.join("a.md"), TEXT).unwrap();
@@ -738,6 +772,42 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("a.md")).unwrap(),
             original
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_clause_number_edits_a_section_of_one_block_and_no_other() {
+        let root = temp_root("edit-clause");
+        let original = "4.1 Pay in 30 days.\n\n4.2 A late payment has a fee.\n\nPay in 30 days.\n";
+        std::fs::write(root.join("a.md"), original).unwrap();
+        let server = writer(&root);
+        let (_, read) = structured(&server, "read", json!({"address":"a.md#h4.1"}));
+        assert_eq!(read["text"], "4.1 Pay in 30 days.");
+        let rev = &read["revision"];
+        let edit = |address: &str| {
+            let args = json!({"path":"a.md","address":address,"expect_sha256":rev["source_sha256"],
+                "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
+            structured(&server, "edit", args)
+        };
+        for (address, reason) in [
+            (
+                "h4.2",
+                "the address `h4.2` names more than one block; \
+                 give the address of one block that `inspect` lists",
+            ),
+            ("h9", "a.md has no heading or clause with the number 9."),
+        ] {
+            let (failed, result) = edit(address);
+            assert!(failed, "{result}");
+            assert_eq!(refusal(&result), ("E_ADDRESS", reason), "{result}");
+            assert_eq!(names(&root), ["a.md"]);
+        }
+        let (failed, result) = edit("h4.1");
+        assert!(!failed, "{result}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.edited.md")).unwrap(),
+            original.replacen("30 days", "45 days", 1)
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

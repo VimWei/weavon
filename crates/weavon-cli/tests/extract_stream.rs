@@ -52,7 +52,7 @@ impl Work {
         self.command(args).output().expect("run weavon")
     }
 
-    #[cfg(all(unix, feature = "pdf-edit"))]
+    #[cfg(unix)]
     fn extract_in_time(&self, args: &[&str]) -> Output {
         let mut child = self
             .command(args)
@@ -73,7 +73,7 @@ impl Work {
         child.wait_with_output().expect("read the output")
     }
 
-    #[cfg(all(unix, feature = "pdf-edit"))]
+    #[cfg(unix)]
     fn refused_in_time(&self, args: &[&str]) -> String {
         Self::refusal(args, self.extract_in_time(args))
     }
@@ -111,4 +111,109 @@ fn a_program_without_pdf_edit_names_the_feature() {
         assert!(message.contains("--features pdf-edit"), "{message}");
         assert!(!work.0.join("boxes").exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_text_output_that_is_not_a_regular_file_is_refused_at_once() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let work = Work::new();
+    let names = || {
+        let mut names: Vec<String> = fs::read_dir(&work.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    fs::write(work.0.join("doc.md"), "Text.\n").unwrap();
+    nix::unistd::mkfifo(&work.0.join("fifo.md"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+    fs::write(work.0.join("target"), "kept").unwrap();
+    symlink("target", work.0.join("live.md")).unwrap();
+    symlink("elsewhere", work.0.join("dangling.md")).unwrap();
+    fs::create_dir(work.0.join("folder")).unwrap();
+    let before = names();
+    for output in [
+        "fifo.md",
+        "live.md",
+        "dangling.md",
+        "folder",
+        "folder/",
+        "new/",
+    ] {
+        let message = work.refused_in_time(&["doc.md", "-o", output]);
+        assert!(message.contains(output), "{message}");
+        assert_eq!(names(), before, "{output}");
+    }
+    assert_eq!(fs::read(work.0.join("target")).unwrap(), b"kept");
+    assert!(
+        fs::read_dir(work.0.join("folder"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+
+    let saved = work.0.join("out.md");
+    fs::write(&saved, "old").unwrap();
+    fs::set_permissions(&saved, fs::Permissions::from_mode(0o640)).unwrap();
+    for output in ["out.md", "new/out.md"] {
+        let written = work.extract(&["doc.md", "-o", output]);
+        assert!(written.status.success(), "{written:?}");
+        assert_eq!(fs::read(work.0.join(output)).unwrap(), b"Text.\n");
+    }
+    let mode = fs::metadata(&saved).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    let mut after = before;
+    after.extend(["new".to_owned(), "out.md".to_owned()]);
+    after.sort();
+    assert_eq!(names(), after);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_text_output_below_a_linked_folder_or_named_dot_is_refused() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let work = Work::new();
+    let names = |folder: &str| {
+        let mut names: Vec<String> = fs::read_dir(work.0.join(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    fs::write(work.0.join("doc.md"), "Text.\n").unwrap();
+    fs::create_dir(work.0.join("real")).unwrap();
+    symlink("real", work.0.join("linkdir")).unwrap();
+    symlink("../real", work.0.join("real/up")).unwrap();
+    let before = names("");
+    let full = work.0.join("linkdir/out.md");
+    for output in [
+        "linkdir/out.md",
+        "linkdir/newsub/out.md",
+        "real/up/out.md",
+        full.to_str().unwrap(),
+        "newdot/.",
+        "newdot2/..",
+        "real/.",
+        "real/..",
+        ".",
+        "..",
+    ] {
+        let message = work.refused_in_time(&["doc.md", "-o", output]);
+        assert!(message.contains("-o takes"), "{output}: {message}");
+        assert_eq!(names(""), before, "{output}");
+        assert_eq!(names("real"), ["up"], "{output}");
+    }
+
+    let in_a_file = work.extract(&["doc.md", "-o", "doc.md/out.md"]);
+    assert_eq!(in_a_file.status.code(), Some(1), "{in_a_file:?}");
+    let written = work.extract(&["doc.md", "-o", "real/new/out.md"]);
+    assert!(written.status.success(), "{written:?}");
+    assert_eq!(names(""), before);
+    assert_eq!(names("real"), ["new", "up"]);
 }

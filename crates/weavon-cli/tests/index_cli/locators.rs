@@ -512,6 +512,38 @@ fn a_long_sheet_name_is_in_the_address_of_grep_and_read() {
     }
 }
 
+#[test]
+fn long_sheet_names_that_collide_do_not_damage_the_index() {
+    let base = "A".repeat(4042);
+    let kept: Vec<String> = (0..7)
+        .map(|count| base.clone() + &" (10)".repeat(count))
+        .collect();
+    let changed = base.clone() + "/";
+    let mut sheets: Vec<Sheet<'_>> = kept
+        .iter()
+        .map(|name| (name.as_str(), [("A1", "kept")].as_slice()))
+        .collect();
+    sheets.extend([
+        ("Eight", [("A1", "kept")].as_slice()),
+        ("Nine", &[("A1", "kept")]),
+        (&changed, &[("XFD1048576", "zebra")]),
+    ]);
+    let work = Work::new();
+    work.put("docs/ov3.xlsx", xlsx(&sheets));
+    work.ok(&["index", "docs"]);
+    let found = grep(&work, "zebra");
+    let address = found.strip_suffix("\tzebra\n").unwrap();
+    assert!(
+        address.ends_with(" (11)/XFD1048576:XFD1048576"),
+        "{address}"
+    );
+    assert_eq!(work.ok(&["read", address]), "zebra\n");
+    let again: serde_json::Value =
+        serde_json::from_str(&work.ok(&["index", "docs", "--json"])).unwrap();
+    assert_eq!(again["unchanged"], 1, "{again}");
+    assert_eq!(again["failed"], serde_json::json!([]), "{again}");
+}
+
 const CONTRACT: &str = "\
 # 1 Parties
 
@@ -888,5 +920,36 @@ fn each_address_of_grep_is_an_input_of_read() {
         let read = work.ok(&["read", address]);
         let words: Vec<&str> = read.split_whitespace().collect();
         assert_eq!(words.join(" "), snippet, "{address}");
+    }
+}
+
+#[test]
+fn read_accepts_and_refuses_the_addresses_of_each_other_interface() {
+    let parity = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../weavon-c/tests/parity");
+    let table = std::fs::read(parity.join("expected/addresses.json")).unwrap();
+    let table: serde_json::Value = serde_json::from_slice(&table).unwrap();
+    let work = Work::new();
+    for (fixture, expected) in table.as_object().unwrap() {
+        let source = format!("addresses/{fixture}");
+        work.put(&source, std::fs::read(parity.join(&source)).unwrap());
+        for (address, expected) in expected["read"].as_object().unwrap() {
+            if address.contains('#') {
+                continue;
+            }
+            let input = format!("{source}#{address}");
+            let Some(error) = expected["error"].as_str() else {
+                let text = work.ok(&["read", &input]);
+                let is_cell_range = address.contains(':');
+                if is_cell_range {
+                    assert_eq!(text.trim_end_matches('\n'), expected["text"], "{input}");
+                }
+                continue;
+            };
+            let refused = work.fails(&["read", &input], 6);
+            let names_the_file = !error.starts_with("the document");
+            if names_the_file {
+                assert_eq!(refused, format!("weavon read: {error}\n"), "{input}");
+            }
+        }
     }
 }

@@ -1,13 +1,13 @@
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write as _};
-use std::path::{Component, Path, PathBuf, is_separator};
+use std::path::{Path, PathBuf, is_separator};
 
 use weavon::error::io_error;
 use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
-use crate::subcommands::publish::temp_path;
+use crate::subcommands::document::{check_output_file, first_non_folder, temp_path};
 
 #[derive(Default)]
 pub(super) struct Rollback {
@@ -67,18 +67,7 @@ pub(super) struct RecordFile<'a> {
 
 impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
-        let permissions = match fs::symlink_metadata(path) {
-            Ok(metadata) if !metadata.is_file() => return Err(not_a_file(path)),
-            Ok(metadata) if metadata.permissions().readonly() => {
-                let denied = ErrorKind::PermissionDenied.into();
-                return Err(io_error(path, "withFile", &denied));
-            }
-            Ok(metadata) => Some(metadata.permissions()),
-            Err(_) if path.is_empty() || path.ends_with(is_separator) => {
-                return Err(not_a_file(path));
-            }
-            Err(_) => None,
-        };
+        let permissions = check_output_file(path, "-o takes")?;
         let temporary =
             temp_path(Path::new(path)).map_err(|error| Error::Io(error.to_string().into()))?;
         Ok(Self {
@@ -105,12 +94,6 @@ impl<'a> RecordFile<'a> {
         fs::rename(&self.temporary, self.path)
             .map_err(|error| io_error(self.path, "withFile", &error))
     }
-}
-
-fn not_a_file(path: &str) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "-o takes a new file or a regular file, not '{path}'."
-    ))
 }
 
 pub(super) struct Overlay<'a> {
@@ -212,25 +195,16 @@ fn exists(file: &Path) -> Error {
 }
 
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
-    let mut folder = PathBuf::new();
-    for component in path.into_iter().flat_map(Path::components) {
-        // A link directly below the root, as `/tmp` on macOS, belongs to the system.
-        let below_root = cfg!(unix) && folder.has_root() && folder.parent().is_none();
-        folder.push(component);
-        if !matches!(component, Component::Normal(_)) {
-            continue;
-        }
-        let refused = match fs::symlink_metadata(&folder) {
-            Ok(metadata) if metadata.is_dir() || metadata.is_symlink() && below_root => continue,
-            Ok(metadata) if metadata.is_symlink() => "a symbolic link",
-            Ok(_) => "not a folder",
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(shown_error(&folder, "createDirectory", &error)),
-        };
-        return Err(crate::opt_err_fmt(format_args!(
-            "--overlay takes a folder or a .svg file, but {} is {refused}.",
-            folder.display()
-        )));
-    }
-    Ok(())
+    let Some((folder, metadata)) = first_non_folder(path)? else {
+        return Ok(());
+    };
+    let refused = if metadata.is_symlink() {
+        "a symbolic link"
+    } else {
+        "not a folder"
+    };
+    Err(crate::opt_err_fmt(format_args!(
+        "--overlay takes a folder or a .svg file, but {} is {refused}.",
+        folder.display()
+    )))
 }

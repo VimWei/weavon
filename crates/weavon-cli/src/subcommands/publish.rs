@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use weavon::ast::join_text;
 use weavon::{Error, Result};
 
+use super::document::temp_path;
 use crate::native::hints::{native_io_error, native_write_error};
 
 pub(super) enum Destination<'a> {
@@ -19,6 +20,7 @@ pub(super) struct Wording {
     pub(super) not_saved: &'static str,
     pub(super) undo_not_saved: &'static str,
     pub(super) input_changed: &'static str,
+    #[cfg(unix)]
     pub(super) sync_error_names_folder: bool,
 }
 
@@ -29,12 +31,6 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
 
 fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
     result.map_err(|error| native_write_error(path, &error))
-}
-
-pub(super) fn temp_path(dest: &Path) -> std::result::Result<PathBuf, getrandom::Error> {
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce)?;
-    Ok(dest.with_file_name(format!(".weavon-{:032x}.tmp", u128::from_ne_bytes(nonce))))
 }
 
 impl Wording {
