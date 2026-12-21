@@ -367,8 +367,8 @@ fn undo_path(path: &Path, hash: &Sha256Digest) -> PathBuf {
     path.with_extension(weavon_data::concat2(&hash.to_string(), ".undo"))
 }
 
-/// Saves `source` as the undo copy. A copy that holds the same bytes from
-/// an earlier edit stays.
+/// Saves `source` as the undo copy. A regular file that holds the same
+/// bytes from an earlier edit stays.
 fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolError> {
     let temporary = stage(cx, undo, source)?;
     link_or_create(
@@ -378,6 +378,17 @@ fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolE
         source,
         |from, to| std::fs::hard_link(from, to),
         |cx| {
+            let regular =
+                std::fs::symlink_metadata(&undo.path).is_ok_and(|meta| meta.file_type().is_file());
+            if !regular {
+                return Err(ToolError::new(
+                    "E_IO",
+                    weavon_data::concat2(
+                        &undo.shown,
+                        " exists and is not a regular file; move it, then repeat the edit",
+                    ),
+                ));
+            }
             read_back(cx, &undo.path, source, &undo.shown).map_err(|_| {
                 ToolError::new(
                     "E_IO",
