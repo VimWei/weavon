@@ -340,12 +340,15 @@ impl CorpusIndex {
                 },
             });
         }
-        tables
-            .docs
-            .iter()
-            .zip(docs)
-            .map(|(row, doc)| (row.path.clone(), doc))
-            .collect()
+        let mut analyzed = BTreeMap::new();
+        analyzed.extend(
+            tables
+                .docs
+                .iter()
+                .zip(docs)
+                .map(|(row, doc)| (row.path.clone(), doc)),
+        );
+        analyzed
     }
 }
 
