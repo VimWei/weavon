@@ -56,7 +56,7 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
                     ),
                 )
                 .with_help(
-                    "Use -f FORMAT to name the input format, or weavon build to join files of different formats.",
+                    "Use -f FORMAT to name the input format, or convert each file separately (or combine them in a weavon.yaml project with weavon build).",
                 ),
             );
         }
