@@ -384,15 +384,16 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         evidence::write(path, signing_key, &input, &bytes, &report, &names)?;
     }
     if format == DiagnosticFormat::Human
-        && report.loss.is_none()
         && report
             .diagnostics
             .as_ref()
             .is_some_and(|(d, _)| d.is_empty())
     {
-        let text = weavon::ast::join_text!("No findings (checked: ", names.join(", "), ").\n");
+        let audit = report.audit(format).unwrap_or_default();
+        let text =
+            weavon::ast::join_text!(audit, "No findings (checked: ", names.join(", "), ").\n");
         crate::write_stdout(text.as_bytes())?;
-        return Ok(0);
+        return Ok(i32::from(fail_on.fails(&report)));
     }
     report.write(format, fail_on)
 }
