@@ -522,3 +522,70 @@ fn a_locator_in_a_drawing_escapes_the_name_of_the_file() {
     assert_eq!(blocks[0]["locator"], "a & b %231.pdf#p1/b1");
     assert_draws(&work.svg("out.svg"), 1, &blocks);
 }
+
+#[test]
+fn a_stamp_is_furniture_so_read_opens_each_block_locator() {
+    let work = Work::new();
+    let weavon = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .args(args)
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {message}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let body: String = (1..=6)
+        .map(|part| {
+            format!(
+                "# Part {part}\n\nPart {part} {}\n\n",
+                "goes on and on ".repeat(30)
+            )
+        })
+        .collect();
+    fs::write(work.0.join("doc.md"), body).unwrap();
+    weavon(&["doc.md", "-o", "doc.pdf"]);
+    let stamp = |input: &str, text: &str, place: &str, page: &str, output: &str| {
+        weavon(&[
+            "pdf",
+            "stamp",
+            input,
+            "--text",
+            text,
+            "--position",
+            place,
+            "--pages",
+            page,
+            "-o",
+            output,
+        ]);
+    };
+    stamp("doc.pdf", "Draft", "header", "1", "one.pdf");
+    stamp("one.pdf", "Copy", "center", "2", "two.pdf");
+    let records = records(weavon(&["extract", "two.pdf", "--stream"]).as_bytes());
+    let words = |text: &str| {
+        let words: Vec<&str> = text
+            .split_whitespace()
+            .filter(|word| !word.trim_start_matches('#').is_empty())
+            .collect();
+        words.join(" ")
+    };
+    let mut stamps = Vec::new();
+    for page in [1, 2] {
+        let blocks = of_page(&records, page);
+        assert!(blocks.len() > 2, "page {page}: {blocks:?}");
+        for block in blocks {
+            let shown = words(&text(&block["block"]));
+            if is_furniture(block) {
+                stamps.push(shown);
+                continue;
+            }
+            let locator = block["locator"].as_str().unwrap();
+            assert_eq!(words(&weavon(&["read", locator])), shown, "{locator}");
+        }
+    }
+    for stamp in ["Draft", "Copy"] {
+        assert!(stamps.iter().any(|shown| shown == stamp), "{stamps:?}");
+    }
+}

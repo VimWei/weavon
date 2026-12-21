@@ -308,7 +308,7 @@ impl<'a> PdfPages<'a> {
         let page_to_display = Transform2D::new([unit as f32, 0.0, 0.0, unit as f32, 0.0, 0.0])
             .and_then(|scale| scale.multiply(boxes.pdf_to_display_transform()))
             .ok_or_else(no_size)?;
-        let (content, items, substitutes) = content::interpret_items(
+        let (content, geometry) = content::interpret_items(
             &mut self.document,
             &mut self.cache,
             &mut self.budget,
@@ -337,8 +337,9 @@ impl<'a> PdfPages<'a> {
         }
         self.document.trim_cache();
         let mut out = Page::new(number, boxes);
-        out.items = items;
-        Ok((out, substitutes))
+        out.items = geometry.items;
+        out.marked_content = geometry.artifacts;
+        Ok((out, geometry.substitutes))
     }
 }
 
