@@ -89,6 +89,52 @@ fn streams_past_the_total_stop_the_check_and_the_redaction() {
     assert!(found.clean, "{found:?}");
 }
 
+/// One page that shows `Hello` and draws `count` inline Flate images that
+/// each decode to `len` zero bytes.
+fn page_with_inline_zeros(count: usize, len: usize) -> Vec<u8> {
+    let zeros = zlib(&vec![0; len]);
+    let mut content = b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET".to_vec();
+    for _ in 0..count {
+        content.extend_from_slice(
+            b" q 10 0 0 10 72 600 cm BI /W 1024 /H 1024 /CS /G /BPC 8 /F /Fl ID ",
+        );
+        content.extend_from_slice(&zeros);
+        content.extend_from_slice(b" EI Q");
+    }
+    page_with_content(&content)
+}
+
+#[test]
+fn inline_images_past_the_total_stop_the_check_and_the_redaction() {
+    let limits = CosLimits {
+        max_decoded_len: 1 << 20,
+        max_total_decoded_len: 4 << 20,
+        ..no_repair()
+    };
+    let five = page_with_inline_zeros(5, 1 << 20);
+    let found = verify_redaction(
+        &SliceSource(five.as_slice()),
+        &[text_target(TERM)],
+        limits.clone(),
+    );
+    assert!(
+        matches!(found, Err(CosError::Limit(Limit::TotalDecodedLen))),
+        "{found:?}"
+    );
+    let source = SliceSource(five.as_slice());
+    let doc = CosDoc::open(&source, limits.clone()).unwrap();
+    let options = RedactOptions::default();
+    let result = redact_pdf(&doc, &[text_target(TERM)], &options, &mut Vec::new());
+    assert!(
+        matches!(result, Err(CosError::Limit(Limit::TotalDecodedLen))),
+        "{result:?}"
+    );
+    let three = page_with_inline_zeros(3, 1 << 20);
+    let found =
+        verify_redaction(&SliceSource(three.as_slice()), &[text_target(TERM)], limits).unwrap();
+    assert!(found.clean, "{found:?}");
+}
+
 /// A page that draws form 10, where each form of `levels` draws the next
 /// form two times and the last form shows `leaf`. With `shift`, one copy
 /// moves and the other grows, so each path through the forms has its own
