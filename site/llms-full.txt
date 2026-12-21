@@ -1,6 +1,6 @@
 # Weavon complete reference
 
-> Weavon is an independent document converter in Rust compatible with Pandoc 3.14. This file describes version 0.3.1. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
+> Weavon is an independent document converter in Rust compatible with Pandoc 3.14. This file describes version 0.3.2. Weavon is free software under the MIT licence or the Apache License 2.0. The source is at https://github.com/weavon/weavon and the website is at https://weavon.org/. Weavon owes its design to John MacFarlane and the Pandoc contributors, and is not affiliated with or endorsed by John MacFarlane or the Pandoc project.
 
 ## What Weavon is
 
@@ -8,7 +8,7 @@ Weavon reads and writes the formats of Pandoc 3.14, and it accepts the same comm
 
 ## Measured compatibility
 
-These results were measured for Weavon v0.3.1 against Pandoc 3.14 on 2026-12-12, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
+These results were measured for Weavon v0.3.2 against Pandoc 3.14 on 2026-12-21, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
 - In the conformance harness, 67,041 of 67,041 units are equal (100.00%). 66,908 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 52 of 52 input formats pass. The partial ones are none.
@@ -17,7 +17,7 @@ These results were measured for Weavon v0.3.1 against Pandoc 3.14 on 2026-12-12,
 - 108 of 109 options pass. The partial ones are none, and the ones that do not apply are bash-completion.
 - 2,228 of 2,231 Pandoc 3.14 test suite tests pass. Of the 3 failures, 0 are regressions against the test suite baseline, and `docs/PANDOC_TESTSUITE.md` gives the cause of each failure. The Pandoc test tree has 4,170 tests. 1,939 of them are Haskell unit tests inside Pandoc, which are not applicable to a black-box run, so these numbers do not count them.
 - 690 of 690 real-document conversions are equal, over 230 open-licence documents and the 3 output formats html, json, and markdown.
-- These server results were recorded for v0.3.1 against Pandoc 3.14. 17 of 18 server contract cases pass, and 93 of 97 parity groups pass over HTTP and CGI (188 of 195 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate.
+- These server results were recorded for v0.3.2 against Pandoc 3.14. 17 of 18 server contract cases pass, and 93 of 97 parity groups pass over HTTP and CGI (188 of 195 checks). Each unit of the other groups, checks, and contract cases that differs is deliberate. The full server matrix has 67,885 of 67,900 equal units, and the 15 other units are deliberate.
   - I-JSON-01 covers 6 units. The oracle crashes in the Haskell library scientific on extreme JSON integer exponents.
   - I-SERVER-04 covers 8 units. The server nesting limit of Weavon stops input that Pandoc reads without a limit.
   - I-CLI-09 covers 1 units. The version text names Weavon.
@@ -67,7 +67,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## Embedded PDF engine
 
-`--pdf-engine=embedded` writes PDF 1.7 directly from the document tree, in pure Rust, and its Weavon crates forbid unsafe code. Local rendering needs no TeX Live and runs no external program, so it works with `--sandbox` and an empty `PATH`, while remote HTTPS images use `curl` when network access is allowed. Weavon bundles Croscore Arimo and Cousine TrueType font subsets, pure-Rust SVG to PDF vector graphics, PDF/A-2u archival output, PDF/UA-1 accessibility tagging, built-in structural compliance checks (`--pdf-check`, not an external veraPDF certification), six YAML and CSS presets (`article`, `report`, `book`, `letter`, `resume`, `slides`), and 2-column layout. Version 0.3.1 adds CSS Paged Media (`@page`, `break-inside`, `target-counter`, and flexbox), Knuth-Plass line breaking with hyphenation, TrueType and OpenType font collections, and CID-keyed CFF fonts. With `SOURCE_DATE_EPOCH` set, the bytes are deterministic on each run. For CJK, Arabic, or extended math scripts, install SHA-256 verified font packs with `weavon setup --fonts cjk,arabic,math`, or use an external engine such as `--pdf-engine=lualatex`. Raw LaTeX gives the warning `W_PDF_UNSUPPORTED_RAW_LATEX`.
+`--pdf-engine=embedded` writes PDF 1.7 directly from the document tree, in pure Rust, and its Weavon crates forbid unsafe code. Local rendering needs no TeX Live and runs no external program, so it works with `--sandbox` and an empty `PATH`, while remote HTTPS images use `curl` when network access is allowed. Weavon bundles Croscore Arimo and Cousine TrueType font subsets, pure-Rust SVG to PDF vector graphics, PDF/A-2u archival output, PDF/UA-1 accessibility tagging, built-in structural compliance checks (`--pdf-check`, not an external veraPDF certification), six YAML and CSS presets (`article`, `report`, `book`, `letter`, `resume`, `slides`), and 2-column layout. Version 0.3.2 adds CSS Paged Media (`@page`, `break-inside`, `target-counter`, and flexbox), Knuth-Plass line breaking with hyphenation, TrueType and OpenType font collections, and CID-keyed CFF fonts. With `SOURCE_DATE_EPOCH` set, the bytes are deterministic on each run. For CJK, Arabic, or extended math scripts, install SHA-256 verified font packs with `weavon setup --fonts cjk,arabic,math`, or use an external engine such as `--pdf-engine=lualatex`. Raw LaTeX gives the warning `W_PDF_UNSUPPORTED_RAW_LATEX`.
 
 ## PDF reader
 

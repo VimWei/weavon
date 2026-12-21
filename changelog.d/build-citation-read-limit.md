@@ -1,3 +1,0 @@
-### Fixed
-
-- `weavon build` without book chapters reads the `bibliography`, `csl` and `citation-abbreviations` files of the front matter only from the project, the input folders, the `--resource-path` folders and the data folders. With `--sandbox`, the only data folder is the `--data-dir` folder, so the build does not read the user data folder or the `PANDOC_DATA_DIRS` folders. A path with `../`, an absolute path, or a link out of these folders now stops the file with an error. The files that `--bibliography`, `--csl`, `--citation-abbreviations`, `-M` or a defaults file names stay readable, also when the name has no extension.

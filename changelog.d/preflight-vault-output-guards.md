@@ -1,5 +1,0 @@
-### Fixed
-
-- `weavon check --preflight --overlay` and `weavon FILE -o OUT.png` write each PNG file and each `.png.json` file only to a new file or a regular file. They stop with exit code 6 before they write a file or make a folder when an output is a FIFO, a folder, a symbolic link, or a path through a symbolically linked folder. They check the files of all pages first, and they move the files into place only after the last page succeeds. A failed page leaves no file and no new folder of another page.
-- `weavon build --to vault` stops with exit code 6 before it reads the documents when `--output-dir` is empty, a file, or a symbolic link, or when the `docs` or `data/s` folder of the vault is a symbolic link. A linked `docs` folder can no longer make the build remove files outside the vault. The build also checks each file of the vault before it writes one, and stops when it cannot list the `--output-dir` folder. On Unix, a backslash at the end of `--output-dir` is part of the folder name.
-- A `-o` or `--overlay` output below a regular file or a FIFO stops with exit code 6 before the command makes the output. Before, the command stopped later with exit code 1.

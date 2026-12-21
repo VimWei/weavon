@@ -47,7 +47,7 @@ try:
 except ImportError:
     _native_mod = None
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 __all__ = [
     "__version__",
@@ -568,7 +568,7 @@ def _parse_managed_document(
 
 
 def version() -> str:
-    """Returns the Weavon version, for example ``"0.3.1"``."""
+    """Returns the Weavon version, for example ``"0.3.2"``."""
     if _native_mod is not None:
         return _native_mod.version()
     return default_client().version()
