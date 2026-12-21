@@ -165,11 +165,14 @@ impl<'p> Redactor<'p> {
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
         if !self.patterns.is_empty() {
+            let mut images = Vec::new();
             for (index, item) in items.iter().enumerate() {
-                let Item::Image { dict, data } = item else {
-                    continue;
-                };
-                let Some((data, codec)) = inline_image(dict, data, overlay.limits())? else {
+                if let Item::Image { dict, data } = item {
+                    images.push((index, inline_image(dict, data, overlay.doc())?));
+                }
+            }
+            for (index, image) in images {
+                let Some((data, codec)) = image else {
                     self.stats.unchecked += 1;
                     continue;
                 };

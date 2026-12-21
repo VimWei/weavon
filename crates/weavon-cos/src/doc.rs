@@ -39,6 +39,16 @@ struct Decoded {
     streams: HashSet<u64>,
 }
 
+impl Decoded {
+    fn add(&mut self, len: usize, limits: &CosLimits) -> Result<()> {
+        self.total += len as u64;
+        if self.total > limits.max_total_decoded_len {
+            return Err(CosError::Limit(Limit::TotalDecodedLen));
+        }
+        Ok(())
+    }
+}
+
 impl std::fmt::Debug for CosDoc<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CosDoc")
@@ -313,12 +323,17 @@ impl<'s> CosDoc<'s> {
         }
         let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
         if decoded.streams.insert(stream.data_offset) {
-            decoded.total += data.len() as u64;
-            if decoded.total > self.limits.max_total_decoded_len {
-                return Err(CosError::Limit(Limit::TotalDecodedLen));
-            }
+            decoded.add(data.len(), &self.limits)?;
         }
         Ok(data)
+    }
+
+    /// Adds `len` decoded bytes that are not the data of a stream, such as
+    /// an inline image, to [`CosLimits::max_total_decoded_len`]. Each call
+    /// counts.
+    pub(crate) fn count_decoded(&self, len: usize) -> Result<()> {
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        decoded.add(len, &self.limits)
     }
 
     pub(crate) fn earlier_revisions(

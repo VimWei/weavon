@@ -649,7 +649,7 @@ impl Check<'_> {
                 .run_ops(&mut self.ops, items.len() as u64)?;
         }
         self.marked_content(&items, owners);
-        self.inline_images(&items, owners, overlay.limits())?;
+        self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
         if !stack.is_empty() {
             overlay
@@ -697,20 +697,18 @@ impl Check<'_> {
         })
     }
 
-    fn inline_images(
-        &mut self,
-        items: &[Item],
-        owners: &[ObjRef],
-        limits: &CosLimits,
-    ) -> Result<()> {
+    fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {
         let Some(&r) = owners.first().filter(|_| !self.patterns.is_empty()) else {
             return Ok(());
         };
+        let mut images = Vec::new();
         for item in items {
-            let Item::Image { dict, data } = item else {
-                continue;
-            };
-            match inline_image(dict, data, limits)? {
+            if let Item::Image { dict, data } = item {
+                images.push(inline_image(dict, data, doc)?);
+            }
+        }
+        for image in images {
+            match image {
                 Some((data, codec)) => self.data(r, &data, &codec, false),
                 None => {
                     self.unchecked.insert(r);

@@ -24,7 +24,7 @@ use crate::font::{Font, StandardFont};
 use crate::forms::FieldTree;
 use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::limits::{CosLimits, Limit};
+use crate::limits::Limit;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
@@ -151,11 +151,12 @@ pub(crate) fn glyph_data(
 }
 
 /// The data of an inline image before its image codec, with the codec,
-/// or `None` when its filters cannot decode it.
+/// or `None` when its filters cannot decode it. The decoded bytes count
+/// against the `max_total_decoded_len` limit of `doc`.
 pub(crate) fn inline_image(
     dict: &Dict,
     data: &[u8],
-    limits: &CosLimits,
+    doc: &CosDoc<'_>,
 ) -> Result<Option<(Vec<u8>, Codec)>> {
     let mut filters = Dict::new();
     for (short, key) in [(&b"F"[..], "Filter"), (b"DP", "DecodeParms")] {
@@ -168,8 +169,12 @@ pub(crate) fn inline_image(
         return Ok(None);
     };
     let source = SliceSource(data);
-    let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, limits);
-    Ok(readable(decoded)?.map(|data| (data, codec)))
+    let decoded = stream::decode_data(&source, 0, data.len() as u64, &steps, doc.limits());
+    let Some(data) = readable(decoded)? else {
+        return Ok(None);
+    };
+    doc.count_decoded(data.len())?;
+    Ok(Some((data, codec)))
 }
 
 /// Gives `None` for an error of the data, and the error for a stop of the
