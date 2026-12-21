@@ -2,8 +2,8 @@
   "schema": 1,
   "gate": "eval-shield",
   "command": "python3 -B tools/evals/shield/runner.py --weavon WEAVON --fail-on error --json REPORT",
-  "commit": "a2a03f74d3d0940ba1a25ba37ebabd53633e89ee",
-  "measured_utc": "2026-12-19T23:53:23Z",
+  "commit": "181fb4932102a75dfa50436c3c7edc69951197cf",
+  "measured_utc": "2026-12-21T17:35:10Z",
   "tool": "tools/evals/shield/runner.py",
   "passed": 1800,
   "total": 1800
