@@ -265,7 +265,7 @@ fn pdf_in_place(
         );
     }
     #[cfg(not(feature = "pdf-edit"))]
-    let _ = (input, tokens, scrubs_metadata);
+    let _ = (input, rule, tokens, scrubs_metadata);
     Err(crate::opt_err(
         "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o.",
     ))
