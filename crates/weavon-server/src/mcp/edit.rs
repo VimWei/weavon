@@ -972,7 +972,7 @@ mod tests {
 
         std::fs::write(root.join("a.md"), TEXT).unwrap();
         std::fs::write(root.join(&undo), "other data").unwrap();
-        let (failed, refused) = structured(&server, "edit", args);
+        let (failed, refused) = structured(&server, "edit", args.clone());
         assert!(failed, "{refused}");
         assert_eq!(
             refusal(&refused),
@@ -984,6 +984,17 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), TEXT);
         assert_eq!(names(&root), [undo.as_str(), "a.md"]);
+
+        #[cfg(unix)]
+        {
+            std::fs::write(root.join("same.md"), TEXT).unwrap();
+            std::fs::remove_file(root.join(&undo)).unwrap();
+            std::os::unix::fs::symlink("same.md", root.join(&undo)).unwrap();
+            let (failed, refused) = structured(&server, "edit", args);
+            assert!(failed, "{refused}");
+            assert_eq!(refusal(&refused).0, "E_IO", "{refused}");
+            assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), TEXT);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
