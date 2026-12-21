@@ -7,6 +7,7 @@ use weavon::ast::json::JsonWriter;
 use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::locator::{BlockNo, Locator, Part};
+use weavon::parts::Pieces;
 use weavon::{
     CompatMode, FormatId, Host as _, NativeHost, Result, SniffConfidence, shared::stringify,
 };
@@ -265,9 +266,19 @@ fn report_json(
             if let Some(path) = path {
                 w.field("addresses", |w| {
                     w.array(|w| {
-                        for index in 0..loaded.doc.blocks.len() {
-                            if let Some(address) = block_address(path, first + index) {
-                                w.item_str(&address);
+                        for (number, block) in (first..).zip(&loaded.doc.blocks) {
+                            let Some(block_no) = u32::try_from(number).ok().and_then(BlockNo::new)
+                            else {
+                                break;
+                            };
+                            let part = [Part::DocBlock { block: block_no }];
+                            let pieces = Pieces::of_blocks(std::slice::from_ref(block), &part);
+                            if pieces.texts().is_empty() {
+                                continue;
+                            }
+                            let [part] = part;
+                            if let Ok(locator) = Locator::new(path, part) {
+                                w.item_str(&locator.to_string());
                             }
                         }
                     });

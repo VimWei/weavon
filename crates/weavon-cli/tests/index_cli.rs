@@ -373,6 +373,40 @@ mod with_index {
         );
     }
 
+    /// Regression: `inspect` gave EPUB addresses with no text, and `read`
+    /// refused them.
+    #[test]
+    fn inspect_gives_only_the_addresses_that_read_takes() {
+        let work = Work::new();
+        work.put("b.md", "---\ntitle: Book\n---\n\n# One\n\nFirst.\n");
+        work.ok(&["b.md", "-o", "b.epub"]);
+        let inspected = work.json(&["inspect", "b.epub", "--json"]);
+        let addresses = inspected["addresses"].as_array().unwrap();
+        assert!(!addresses.is_empty(), "{inspected}");
+        for address in addresses {
+            assert!(
+                work.ok(&["read", address.as_str().unwrap()])
+                    .contains("First.")
+            );
+        }
+    }
+
+    /// Regression: `read` took the `#` of a file name as the start of a part.
+    #[test]
+    fn a_read_of_a_file_with_a_hash_in_its_name_gives_the_whole_file() {
+        let work = Work::new();
+        work.put("notes#1.md", "One.\n\nTwo.\n");
+        for address in ["notes#1.md", "notes%231.md"] {
+            assert_eq!(work.ok(&["read", address]), "One.\n\nTwo.\n", "{address}");
+        }
+        assert_eq!(work.ok(&["read", "notes%231.md#b2"]), "Two.\n");
+        let error = work.fails(&["read", "other#1.md"], 6);
+        assert!(
+            error.contains("other#1.md is not a valid address."),
+            "{error}"
+        );
+    }
+
     #[test]
     fn a_read_of_a_part_gives_that_block_only() {
         let work = Work::new();
