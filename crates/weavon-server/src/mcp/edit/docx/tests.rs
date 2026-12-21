@@ -184,7 +184,10 @@ fn a_docx_edit_in_place_needs_the_current_sha256_and_a_dry_run_writes_nothing() 
     let (failed, repeated) = structured(&server, "edit", in_place);
     assert!(failed, "{repeated}");
     assert_eq!(refusal(&repeated).0, "E_ADDRESS_STALE");
-    assert_eq!(names(&root), ["a.DOCX"]);
+    let undo = format!("a.{}.undo", sha256(&source));
+    assert_eq!(receipt["undo_path"], undo.as_str());
+    assert_eq!(std::fs::read(root.join(&undo)).unwrap(), source);
+    assert_eq!(names(&root), [undo.as_str(), "a.DOCX"]);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -387,7 +390,7 @@ fn of_concurrent_docx_edits_of_one_revision_one_edit_succeeds() {
         });
         assert_eq!(written, [sha256(&std::fs::read(&file).unwrap())], "{round}");
     }
-    assert_eq!(names(&root), ["a.docx"]);
+    assert_eq!(names(&root), [format!("a.{hash}.undo").as_str(), "a.docx"]);
     std::fs::remove_dir_all(&root).unwrap();
 }
 

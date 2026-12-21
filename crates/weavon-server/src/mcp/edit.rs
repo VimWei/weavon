@@ -91,17 +91,22 @@ impl McpServer {
             changes_json,
         } = replace(path, &bytes, old, new, a, cx)?;
         let result = Sha256Digest::of(&edited);
+        let undo = match &destination {
+            Destination::Source { .. } if !dry_run => Some(undo_name(path, &current)),
+            _ => None,
+        };
         if !dry_run {
-            self.publish(path, &destination, &target, &edited, cx)?;
+            self.publish(path, &destination, &target, &bytes, &edited, cx)?;
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
         Ok(Out::Members(format!(
-            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run},"changes":[{changes_json}]"#,
+            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run}{},"changes":[{changes_json}]"#,
             q(output),
             matches!(destination, Destination::Source { .. }),
+            comma_member("undo_path", undo.as_deref()),
         )))
     }
 
@@ -186,42 +191,53 @@ impl McpServer {
         path: &str,
         destination: &Destination,
         target: &Target,
+        source: &[u8],
         bytes: &[u8],
         cx: &mut Context,
     ) -> Result<(), ToolError> {
-        let shown = target.shown.as_str();
-        let random = cx.host().random_bytes(8);
-        let random = random.iter().fold(0, |n, &byte| n << 8 | u64::from(byte));
-        let mut name = String::from(".wv.");
-        weavon_data::push_hex(&mut name, random, 16, false);
-        name.push_str(".tmp");
-        let temporary = target.path.with_file_name(name);
-        create(&temporary, bytes, &target.permissions)
-            .map_err(|error| write_error(shown, error.kind()))?;
-        let published = read_back(cx, &temporary, bytes, shown).and_then(|()| match destination {
-            Destination::NewFile(_) => link_or_create(cx, &temporary, target, bytes, |from, to| {
-                std::fs::hard_link(from, to)
-            }),
+        let temporary = stage(cx, target, bytes)?;
+        let published = match destination {
+            Destination::NewFile(_) => link_or_create(
+                cx,
+                &temporary,
+                target,
+                bytes,
+                |from, to| std::fs::hard_link(from, to),
+                |_| Err(exists(&target.shown)),
+            ),
             Destination::Source { expected } => {
-                self.replace_if_unchanged(path, expected, &temporary, target, cx, |from, to| {
-                    std::fs::rename(from, to)
-                })
+                let undo = Target {
+                    path: undo_path(&target.path, expected),
+                    shown: undo_name(path, expected),
+                    permissions: target.permissions.clone(),
+                };
+                self.replace_if_unchanged(
+                    path,
+                    expected,
+                    target,
+                    cx,
+                    |cx| save_undo(cx, &undo, source),
+                    |to| std::fs::rename(&temporary, to),
+                )
             }
-        });
+        };
         if published.is_err() {
             let _ = std::fs::remove_file(&temporary);
         }
         published
     }
 
+    /// Under the folder lock, and only while `path` still has the SHA-256
+    /// `expected`, saves the undo copy and then renames the new file to the
+    /// target.
     fn replace_if_unchanged(
         &self,
         path: &str,
         expected: &Sha256Digest,
-        temporary: &Path,
         target: &Target,
         cx: &mut Context,
-        rename: fn(&Path, &Path) -> io::Result<()>,
+        save_undo: impl Fn(&mut Context) -> Result<(), ToolError>,
+        rename_to: impl Fn(&Path) -> io::Result<()>,
     ) -> Result<(), ToolError> {
         let shown = target.shown.as_str();
         let folder = target.path.parent().unwrap_or(Path::new("."));
@@ -231,7 +247,8 @@ impl McpServer {
             if current != *expected {
                 return Err(stale(path, expected, &current));
             }
-            rename(temporary, &target.path).map_err(|error| {
+            save_undo(cx)?;
+            rename_to(&target.path).map_err(|error| {
                 busy.note(&error);
                 write_error(shown, error.kind())
             })
@@ -337,6 +354,60 @@ fn replace(
     })
 }
 
+/// The name of the undo copy that an edit in place keeps, as the command
+/// line names it. `a.md` with the SHA-256 `HASH` gets `a.HASH.undo`.
+fn undo_name(path: &str, hash: &Sha256Digest) -> String {
+    undo_path(Path::new(path), hash)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn undo_path(path: &Path, hash: &Sha256Digest) -> PathBuf {
+    path.with_extension(weavon_data::concat2(&hash.to_string(), ".undo"))
+}
+
+/// Saves `source` as the undo copy. A copy that holds the same bytes from
+/// an earlier edit stays.
+fn save_undo(cx: &mut Context, undo: &Target, source: &[u8]) -> Result<(), ToolError> {
+    let temporary = stage(cx, undo, source)?;
+    link_or_create(
+        cx,
+        &temporary,
+        undo,
+        source,
+        |from, to| std::fs::hard_link(from, to),
+        |cx| {
+            read_back(cx, &undo.path, source, &undo.shown).map_err(|_| {
+                ToolError::new(
+                    "E_IO",
+                    weavon_data::concat2(
+                        &undo.shown,
+                        " exists and holds other data; move it, then repeat the edit",
+                    ),
+                )
+            })
+        },
+    )
+}
+
+/// Writes `bytes` to a new temporary file next to `target` and checks that
+/// the file reads back the same.
+fn stage(cx: &mut Context, target: &Target, bytes: &[u8]) -> Result<PathBuf, ToolError> {
+    let shown = target.shown.as_str();
+    let random = cx.host().random_bytes(8);
+    let random = random.iter().fold(0, |n, &byte| n << 8 | u64::from(byte));
+    let mut name = String::from(".wv.");
+    weavon_data::push_hex(&mut name, random, 16, false);
+    name.push_str(".tmp");
+    let temporary = target.path.with_file_name(name);
+    create(&temporary, bytes, &target.permissions)
+        .map_err(|error| write_error(shown, error.kind()))?;
+    read_back(cx, &temporary, bytes, shown).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })?;
+    Ok(temporary)
+}
+
 fn has_binary_format(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
     weavon::is_binary_input(bytes)
         || input_format(a, bytes, Some(path)).is_ok_and(|format| is_binary_format(&format))
@@ -347,33 +418,35 @@ fn fits(size: usize, cx: &Context) -> bool {
 }
 
 /// Makes the new file `target` a hard link to `temporary`, then removes
-/// `temporary`. Only a file system with no hard links gets a new file in
-/// place of the link. Before that write, the host check refuses a place
-/// outside the root, also after a folder changes to a symbolic link.
+/// `temporary`. When `target` exists, `existing` gives the result. Only a
+/// file system with no hard links gets a new file in place of the link.
+/// Before that write, the host check refuses a place outside the root, also
+/// after a folder changes to a symbolic link.
 fn link_or_create(
     cx: &mut Context,
     temporary: &Path,
     target: &Target,
     bytes: &[u8],
     hard_link: fn(&Path, &Path) -> io::Result<()>,
+    existing: impl Fn(&mut Context) -> Result<(), ToolError>,
 ) -> Result<(), ToolError> {
     let shown = target.shown.as_str();
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::AlreadyExists => exists(shown),
-        kind => write_error(shown, kind),
-    };
     let linked = hard_link(temporary, &target.path);
     let _ = std::fs::remove_file(temporary);
     match linked {
         Err(error) if no_hard_links(&error) => {}
-        linked => return linked.map_err(failed),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(cx),
+        linked => return linked.map_err(|error| write_error(shown, error.kind())),
     }
     match cx.host().path_kind(&target.path.to_string_lossy(), false) {
         Ok(PathKind::Missing) => {}
-        Ok(_) => return Err(exists(shown)),
-        Err(error) => return Err(failed(error)),
+        Ok(_) => return existing(cx),
+        Err(error) => return Err(write_error(shown, error.kind())),
     }
-    create(&target.path, bytes, &target.permissions).map_err(failed)?;
+    match create(&target.path, bytes, &target.permissions) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return existing(cx),
+        created => created.map_err(|error| write_error(shown, error.kind()))?,
+    }
     read_back(cx, &target.path, bytes, shown).inspect_err(|_| {
         let _ = std::fs::remove_file(&target.path);
     })
@@ -584,6 +657,7 @@ pub(super) fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full",
         io::ErrorKind::IsADirectory => "is a folder",
         io::ErrorKind::NotFound => "its folder does not exist",
+        io::ErrorKind::InvalidFilename => "the file name is too long or not valid",
         io::ErrorKind::Unsupported => "the file system cannot make the file",
         _ => "cannot be written",
     };
@@ -881,10 +955,34 @@ mod tests {
         let edited = std::fs::read(root.join("a.md")).unwrap();
         assert_eq!(edited, TEXT.replace("30", "60").as_bytes());
         assert_eq!(receipt["new_sha256"], sha256(&edited).as_str());
-        let (failed, repeated) = structured(&server, "edit", args);
+        let undo = format!("a.{}.undo", sha256(TEXT.as_bytes()));
+        assert_eq!(receipt["undo_path"], undo.as_str());
+        assert_eq!(std::fs::read_to_string(root.join(&undo)).unwrap(), TEXT);
+        let (failed, repeated) = structured(&server, "edit", args.clone());
         assert!(failed, "{repeated}");
         assert_eq!(refusal(&repeated).0, "E_ADDRESS_STALE");
-        assert_eq!(names(&root), ["a.md"]);
+        assert_eq!(names(&root), [undo.as_str(), "a.md"]);
+
+        std::fs::copy(root.join(&undo), root.join("a.md")).unwrap();
+        let (failed, again) = structured(&server, "edit", args.clone());
+        assert!(!failed, "{again}");
+        assert_eq!(again["undo_path"], undo.as_str());
+        assert_eq!(names(&root), [undo.as_str(), "a.md"]);
+
+        std::fs::write(root.join("a.md"), TEXT).unwrap();
+        std::fs::write(root.join(&undo), "other data").unwrap();
+        let (failed, refused) = structured(&server, "edit", args);
+        assert!(failed, "{refused}");
+        assert_eq!(
+            refusal(&refused),
+            (
+                "E_IO",
+                format!("{undo} exists and holds other data; move it, then repeat the edit")
+                    .as_str()
+            )
+        );
+        assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), TEXT);
+        assert_eq!(names(&root), [undo.as_str(), "a.md"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -929,7 +1027,13 @@ mod tests {
             .filter(|change| text.lines().filter(|line| line == change).count() != 1)
             .collect();
         assert_eq!(lost, Vec::<String>::new(), "{text}");
-        assert_eq!(names(&root), ["log.md"]);
+        let mut undo_copies = 0;
+        for name in names(&root).iter().filter(|name| *name != "log.md") {
+            let saved = std::fs::read(root.join(name)).unwrap();
+            assert_eq!(name, &format!("log.{}.undo", sha256(&saved)));
+            undo_copies += 1;
+        }
+        assert_eq!(undo_copies, WORKERS * EDITS);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -969,7 +1073,9 @@ mod tests {
                 "{round}"
             );
         }
-        assert_eq!(names(&root), ["a.md"]);
+        let undo = format!("a.{hash}.undo");
+        assert_eq!(names(&root), [undo.as_str(), "a.md"]);
+        assert_eq!(std::fs::read_to_string(root.join(undo)).unwrap(), TEXT);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1005,8 +1111,14 @@ mod tests {
                 permissions: std::fs::metadata(&file).unwrap().permissions(),
             };
             let expected = Sha256Digest::of(TEXT.as_bytes());
-            let replaced =
-                server.replace_if_unchanged("a.md", &expected, &staged, &target, &mut cx, rename);
+            let replaced = server.replace_if_unchanged(
+                "a.md",
+                &expected,
+                &target,
+                &mut cx,
+                |_| Ok(()),
+                |to| rename(&staged, to),
+            );
             match refusal {
                 None => assert!(replaced.is_ok(), "{replaced:?}"),
                 Some(reason) => assert!(format!("{replaced:?}").contains(reason), "{replaced:?}"),
@@ -1202,7 +1314,13 @@ mod tests {
         }
         let copy = std::fs::read_to_string(root.join("contracts/c-138.edited.md")).unwrap();
         assert!(copy.contains("Payment is due in 45 days."), "{copy}");
-        assert_eq!(names(&root.join("contracts")).len(), 301);
+        let undo = format!("contracts/c-138.{revision}.undo");
+        assert_eq!(receipt["undo_path"], undo.as_str());
+        assert_eq!(
+            std::fs::read_to_string(root.join(undo)).unwrap(),
+            format!("# Contract 138\n\nClause 4.1: Terms apply.\n\n{clause}\n")
+        );
+        assert_eq!(names(&root.join("contracts")).len(), 302);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1445,7 +1563,10 @@ mod tests {
                 shown: name.to_owned(),
                 permissions: Permissions::from_mode(0o640),
             };
-            link_or_create(&mut cx, &staged, &target, b"new", hard_link).is_ok()
+            link_or_create(&mut cx, &staged, &target, b"new", hard_link, |_| {
+                Err(exists(name))
+            })
+            .is_ok()
         };
         let no_links: [HardLink; 4] = [
             |_, _| Err(io::Error::from_raw_os_error(Errno::EPERM as i32)),
@@ -1497,10 +1618,31 @@ mod tests {
     fn an_edit_of_a_long_name_works_and_a_write_error_names_the_write() {
         use std::os::unix::fs::PermissionsExt;
         let root = temp_root("edit-name");
-        let long = format!("{}.md", "n".repeat(240));
-        std::fs::write(root.join(&long), TEXT).unwrap();
+        let hash = sha256(TEXT.as_bytes());
+        let fits = format!("{}.md", "n".repeat(181));
+        let too_long = format!("{}.md", "l".repeat(240));
+        for name in [&fits, &too_long] {
+            std::fs::write(root.join(name), TEXT).unwrap();
+        }
         let server = writer(&root);
-        let args = json!({"path": long, "old": "30", "new": "60", "in_place": true, "expect_sha256": sha256(TEXT.as_bytes())});
+        let args = json!({"path": fits, "old": "30", "new": "60", "in_place": true, "expect_sha256": hash});
+        let (failed, receipt) = structured(&server, "edit", args);
+        assert!(!failed, "{receipt}");
+        let undo = format!("{}.{hash}.undo", "n".repeat(181));
+        assert_eq!(undo.len(), 251);
+        assert_eq!(std::fs::read_to_string(root.join(undo)).unwrap(), TEXT);
+
+        let args = json!({"path": too_long, "old": "30", "new": "60", "in_place": true, "expect_sha256": hash});
+        let (failed, refused) = structured(&server, "edit", args);
+        assert!(failed, "{refused}");
+        let message = format!(
+            "{}.{hash}.undo: the file name is too long or not valid",
+            "l".repeat(240)
+        );
+        assert_eq!(refusal(&refused), ("E_IO", message.as_str()));
+        assert_eq!(std::fs::read_to_string(root.join(&too_long)).unwrap(), TEXT);
+        assert_eq!(names(&root).len(), 3, "{:?}", names(&root));
+        let args = json!({"path": too_long, "old": "30", "new": "60"});
         let (failed, receipt) = structured(&server, "edit", args);
         assert!(!failed, "{receipt}");
         std::fs::create_dir_all(root.join("shut")).unwrap();

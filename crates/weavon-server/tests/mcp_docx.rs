@@ -387,6 +387,8 @@ fn an_agent_changes_clause_4_2_of_one_docx_contract_of_300_in_place() {
         let receipt = agent.ok("edit", change.clone());
         assert_eq!(receipt["changes"], json!([{"address": address}]));
         assert_eq!(receipt["old_sha256"], *revision);
+        let undo = target.replace(".docx", &format!(".{}.undo", revision.as_str().unwrap()));
+        assert_eq!(receipt["undo_path"], undo.as_str());
         let read = agent.ok("read", json!({"address": address}));
         assert_eq!(
             read["text"],
@@ -418,7 +420,7 @@ fn an_agent_changes_clause_4_2_of_one_docx_contract_of_300_in_place() {
     }
     assert_eq!(
         std::fs::read_dir(root.join("contracts")).unwrap().count(),
-        300
+        301
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
