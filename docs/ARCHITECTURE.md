@@ -343,10 +343,11 @@ The default features of `weavon-cli` are `lua`, `server`, `pdf-edit`,
 `weavon::cache::BatchCache` lets the workers of `weavon build` share file
 bytes and parsed bibliographies. Each worker wraps its host in
 `CachedHost::new(ScopedNativeHost::new(), ...)`, so a working directory change
-of one worker does not change the other workers. After the filters,
-`CachedHost::with_read_policy` limits the file reads of the writer to the
-project, the input folders, the resource path, the data folders, and the files
-that an option names. The cache has these limits.
+of one worker does not change the other workers. `CachedHost::with_read_policy`
+limits the file reads of the citation filter and of the writer to the project,
+the input folders, the resource path, the data folders, and the files that an
+option names. The citation filter gets the limit through the `read_roots`
+setting, and the writer gets it after the filters. The cache has these limits.
 
 - It keeps only regular files, at most 16 MiB for each file.
 - All entries together hold at most 512 MiB (`MAX_CACHED_TOTAL_BYTES`).

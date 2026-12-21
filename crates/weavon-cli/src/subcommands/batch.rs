@@ -82,12 +82,12 @@ use html_book::{
 };
 use links::{
     collect_chapter_anchor, copy_referenced_local_assets, normalize_chapter_image_urls,
-    rewrite_book_markdown_links, split_url_suffix,
+    rewrite_book_markdown_links,
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
 use paths::{
     check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
-    validate_book_input_paths, writer_read_policy,
+    validate_book_input_paths,
 };
 pub(super) use paths::{ensure_within_root, resolve_real_path, write_bytes_atomic};
 use target_steps::{BookFilters, expand_target_figures};
