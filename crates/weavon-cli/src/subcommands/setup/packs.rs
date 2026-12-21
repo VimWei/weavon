@@ -355,7 +355,13 @@ pub(super) fn status(out: &mut String) {
                 .collect();
             super::row(out, "OCR", &words.join(" "));
         }
-        None if refused.is_empty() => super::row(out, "Install OCR", "weavon setup ocr"),
+        None if refused.is_empty() => {
+            let install = match network_url() {
+                Ok(Some(_)) => "weavon setup ocr",
+                _ => "weavon setup ocr --from DIR",
+            };
+            super::row(out, "Install OCR", install);
+        }
         None => {}
     }
     for error in refused {
