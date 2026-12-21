@@ -1836,6 +1836,15 @@ fn the_default_checks_find_an_injection_and_name_the_checks_that_ran() {
         "{}",
         text(&all.stderr)
     );
+    work.write("plain.md", "# Title\n\nPlain text.\n");
+    let audited = work.run(&["check", "--checks", "all", "plain.md"]);
+    assert_eq!(audited.status.code(), Some(0), "{}", text(&audited.stderr));
+    let shown = text(&audited.stdout);
+    assert!(shown.starts_with("Loss report "), "{shown}");
+    assert!(
+        shown.ends_with("\nNo findings (checked: audit, fonts, injection, lint, pdf).\n"),
+        "{shown}"
+    );
     let piped = work.run_with_input(&["check", "-f", "markdown"], "Plain text.\n");
     assert_eq!(piped.status.code(), Some(0), "{}", text(&piped.stderr));
     assert_eq!(
