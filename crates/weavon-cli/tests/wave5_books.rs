@@ -20,6 +20,8 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::{CompatMode, Context, PureHost, ReaderOptions, default_extensions, formats};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
 
+#[path = "wave5_books/citations.rs"]
+mod citations;
 #[path = "wave5_books/html_assets.rs"]
 mod html_assets;
 #[path = "wave5_books/mobile_sidebar.rs"]
