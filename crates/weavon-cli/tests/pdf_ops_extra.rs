@@ -989,6 +989,41 @@ fn verify_redaction_finds_a_clipped_or_overlapping_glyph_in_a_rect() {
 }
 
 #[test]
+fn a_redaction_keeps_the_font_program_of_a_direct_font_descriptor() {
+    let work = Work::new("direct-descriptor");
+    let content = b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
+    let bytes = build(&[
+        (1, "<</Type /Catalog /Pages 2 0 R>>", None),
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>", None),
+        (
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources <</Font <</F1 5 0 R>>>>>>",
+            None,
+        ),
+        (4, "", Some(content)),
+        (
+            5,
+            "<</Type /Font /Subtype /TrueType /BaseFont /Demo /FirstChar 72 /LastChar 111 \
+             /Widths [500] /Encoding /WinAnsiEncoding /FontDescriptor <</Type /FontDescriptor \
+             /FontName /Demo /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 \
+             /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 6 0 R>>>>",
+            None,
+        ),
+        (6, "", Some(b"\x00\x01\x00\x00 Zebra42 glyf")),
+    ]);
+    work.write("font.pdf", &bytes);
+    let error = work.fails(&[
+        "pdf", "redact", "font.pdf", "--term", "Zebra42", "-o", "out.pdf",
+    ]);
+    assert!(
+        error.contains("could not read or change 1 stream"),
+        "{error}"
+    );
+    work.untouched("font.pdf", &bytes);
+}
+
+#[test]
 fn a_redaction_that_cannot_read_a_stream_is_refused() {
     let work = Work::new("unchecked");
     let hidden = text_pdf(
@@ -1007,7 +1042,10 @@ fn a_redaction_that_cannot_read_a_stream_is_refused() {
         "-o",
         "out.pdf",
     ]);
-    assert!(error.contains("could not read 1 stream"), "{error}");
+    assert!(
+        error.contains("could not read or change 1 stream"),
+        "{error}"
+    );
     work.untouched("hidden.pdf", &hidden);
     work.ok(&[
         "pdf",
