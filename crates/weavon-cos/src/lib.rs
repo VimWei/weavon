@@ -91,6 +91,7 @@ pub use {
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,
     },
+    encoding::{BaseEncoding, glyph_text},
     error::CosError,
     font::StandardFont,
     forms::{
