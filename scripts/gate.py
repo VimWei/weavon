@@ -2119,8 +2119,8 @@ def _elf_checks(ctx: GateContext, binary: Path, target: str) -> Result:
                 return failed(f"{binary} has no LOAD segments")
             for fields in loads:
                 align = int(fields[-1], 0)
-                if align < 16384 or align % 16384:
-                    return failed(f"{binary} has a LOAD segment alignment {fields[-1]}, not a multiple of 16384")
+                if align < dist_build.ARM64_LINUX_PAGE:
+                    return failed(f"{binary} has a LOAD segment alignment {fields[-1]}, less than {dist_build.ARM64_LINUX_PAGE}")
     return PASSED
 
 

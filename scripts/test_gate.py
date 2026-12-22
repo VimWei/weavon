@@ -2417,6 +2417,15 @@ class FakeProgramPlantedFaultTests(GateTestCase):
             )
         self.assertIn("tools/measure/test_ecosystem.py failed", reason)
 
+    def test_a_static_arm64_program_without_64_kib_segments_fails_the_release(self) -> None:
+        def run(argv, ctx, *, capture=False):
+            return 0, f"  LOAD  0x000000 0x200000 0x200000 0x15ce44 0x15ce44 R   {alignment}\n" if "-l" in argv else ""
+
+        for alignment, passes in (("0x10000", True), ("0x4000", False)):
+            with self.subTest(alignment=alignment), mock.patch.object(gate, "run_cmd", side_effect=run):
+                result = gate._elf_checks(gate.GateContext(), Path("weavon"), "aarch64-unknown-linux-musl")
+                self.assertPasses(result) if passes else self.assertIn(alignment, self.assertFails(result))
+
     @planted_fault("release-binary")
     def test_planted_fault_release_binary_that_crashes_on_a_lua_error(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-relbin-") as tmp:
