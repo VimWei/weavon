@@ -364,6 +364,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-commonmark"
+version = "0.3.2"
+dependencies = [
+ "weavon-ast",
+ "weavon-commonmark-cold",
+ "weavon-core",
+]
+
+[[package]]
+name = "weavon-commonmark-cold"
+version = "0.3.2"
+dependencies = [
+ "weavon-ast",
+ "weavon-core",
+ "weavon-yaml",
+]
+
+[[package]]
 name = "weavon-core"
 version = "0.3.2"
 dependencies = [
@@ -399,6 +417,20 @@ dependencies = [
 [[package]]
 name = "weavon-layout-core"
 version = "0.3.2"
+
+[[package]]
+name = "weavon-plugin-apiref"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-commonmark",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+ "weavon-yaml",
+]
 
 [[package]]
 name = "weavon-plugin-ebooks"
@@ -475,6 +507,18 @@ name = "weavon-plugin-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "weavon-plugin-xliff"
+version = "0.1.0"
+dependencies = [
+ "weavon-archive",
+ "weavon-ast",
+ "weavon-core",
+ "weavon-plugin-kit",
+ "weavon-plugin-sdk",
+ "weavon-wasm-filter",
+]
+
+[[package]]
 name = "weavon-plugin-xml"
 version = "0.1.0"
 dependencies = [
@@ -506,6 +550,10 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
 ]
+
+[[package]]
+name = "weavon-yaml"
+version = "0.3.2"
 
 [[package]]
 name = "winapi"
