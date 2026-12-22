@@ -639,8 +639,8 @@ impl Checker<'_, '_, '_, '_> {
 
     fn accepts(&self, found: &Found, text: &str) -> bool {
         let letters = text.chars().filter(|c| !c.is_whitespace()).count();
-        let most = letters as u32 * self.options.max_drift_percent / 100;
-        found.changes().next().is_none() && found.drift() <= most.max(1)
+        let most = letters as u64 * u64::from(self.options.max_drift_percent) / 100;
+        found.changes().next().is_none() && u64::from(found.drift()) <= most.max(1)
     }
 
     /// The best place of the quote in `sources`.
