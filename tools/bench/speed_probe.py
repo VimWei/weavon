@@ -206,9 +206,9 @@ def _p95(samples: list[float]) -> float:
     return bench_suite._round4(pdf_engines.percentile(samples, 95.0))
 
 
-def _meets_start_target(samples_ms: dict[str, list[float]]) -> bool:
+def _above_empty(samples_ms: dict[str, list[float]]) -> Decimal:
     weavon, empty = (statistics.median(Decimal(str(x)) for x in samples_ms[name]) for name in ("weavon", "empty"))
-    return weavon - empty < Decimal(str(START_TARGET_ABOVE_EMPTY_MS))
+    return weavon - empty
 
 
 def start_summary(samples_ms: dict[str, list[float]], method: StartMethod) -> dict:
@@ -220,7 +220,7 @@ def start_summary(samples_ms: dict[str, list[float]], method: StartMethod) -> di
             "median_ms": bench_suite.compute_median(samples),
             "p95_ms": _p95(samples),
         }
-    above_median = bench_suite._round4(programs["weavon"]["median_ms"] - programs["empty"]["median_ms"])
+    above_empty = _above_empty(samples_ms)
     return {
         "method": {
             "tool": "hyperfine",
@@ -235,11 +235,11 @@ def start_summary(samples_ms: dict[str, list[float]], method: StartMethod) -> di
         "weavon": programs["weavon"],
         "empty": programs["empty"],
         "above_empty_ms": {
-            "median": above_median,
+            "median": bench_suite._round4(above_empty),
             "p95": bench_suite._round4(programs["weavon"]["p95_ms"] - programs["empty"]["p95_ms"]),
         },
         "target_above_empty_ms": START_TARGET_ABOVE_EMPTY_MS,
-        "meets_target": _meets_start_target(samples_ms),
+        "meets_target": above_empty < Decimal(str(START_TARGET_ABOVE_EMPTY_MS)),
     }
 
 
