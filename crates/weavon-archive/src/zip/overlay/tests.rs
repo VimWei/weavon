@@ -1,3 +1,4 @@
+use super::super::DEFLATED;
 use super::*;
 
 const TIME: Option<i64> = Some(1_700_000_000);
@@ -468,4 +469,49 @@ fn a_zip64_locator_in_the_last_comment_does_not_describe_the_copy() {
     let output = package.write().unwrap();
     assert_eq!(open(&output.bytes).entry_names(), ["a"]);
     assert_eq!(records(&output.bytes)[0], records(&source)[0]);
+}
+
+#[test]
+fn a_new_part_above_the_ratio_limit_is_stored() {
+    const FOUR_MIB: usize = 4 << 20;
+    let source = package();
+    let zeros = vec![0; FOUR_MIB];
+    let text = b"<w:p/>".repeat(FOUR_MIB / 6);
+    let mut package = overlay(&source);
+    package.replace(DOCUMENT, zeros.clone()).unwrap();
+    package.add("zeros.bin", zeros.clone()).unwrap();
+    package.add("small.bin", vec![0; 1 << 20]).unwrap();
+    let output = package.write().unwrap();
+    let mut written = open(&output.bytes);
+    for (name, bytes, method) in [
+        (DOCUMENT, &zeros[..], STORED),
+        ("zeros.bin", &zeros, STORED),
+        ("small.bin", &zeros[..1 << 20], DEFLATED),
+    ] {
+        assert_eq!(
+            written.read(name).unwrap().as_deref(),
+            Some(bytes),
+            "{name}"
+        );
+        let idx = written.position(name).unwrap();
+        assert_eq!(written.raw_entry(idx).unwrap().method(), method, "{name}");
+    }
+
+    let ratio_limits = [
+        (None, DEFLATED),
+        (Some(2_000), DEFLATED),
+        (Some(10), STORED),
+    ];
+    for (max_ratio, method) in ratio_limits {
+        let limits = ArchiveLimits {
+            max_ratio,
+            ..ArchiveLimits::default()
+        };
+        let mut package = limited(&source, limits);
+        package.replace(DOCUMENT, text.clone()).unwrap();
+        let output = package.write().unwrap();
+        let mut written = Archive::open(&output.bytes, limits).unwrap();
+        assert_eq!(written.read(DOCUMENT).unwrap().as_ref(), Some(&text));
+        assert_eq!(written.raw_entry(3).unwrap().method(), method);
+    }
 }
