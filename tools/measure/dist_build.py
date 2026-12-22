@@ -187,8 +187,9 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
     if host and "-unknown-linux-" in target:
         env["WEAVON_DIST_LINK"] = "1"
         gcc_ld = bundled_linkers(host)
-        if (gcc_ld / "ld.lld").is_file():
-            flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
+        if not (gcc_ld / "ld.lld").is_file():
+            raise FileNotFoundError(f"the Rust toolchain has no linker {gcc_ld / 'ld.lld'}, which the dist build for {target} needs")
+        flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
     flags += rustflags(target, without)
     flags.append(NO_PANIC_POSITIONS)
     cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
@@ -261,7 +262,11 @@ def main() -> int:
     command.add_argument("--target", required=True, help="Target triple of the build")
     command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
     args = parser.parse_args()
-    return build(args.target, args.features)
+    try:
+        return build(args.target, args.features)
+    except OSError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
