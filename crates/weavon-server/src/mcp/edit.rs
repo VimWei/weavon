@@ -7,11 +7,13 @@ use weavon_ast::slicing::SliceExt as _;
 #[cfg(unix)]
 use nix::errno::Errno;
 use weavon::Context;
-use weavon_core::PathKind;
 use weavon_core::revision::Sha256Digest;
+use weavon_core::{PathKind, read_regular_nofollow_file};
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::{input_format, io_error, leaves_root, outside_root};
+#[cfg(unix)]
+use super::lock::open_folder;
 use super::lock::{Busy, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, is_binary_format, too_large};
@@ -212,7 +214,7 @@ impl McpServer {
                     shown: undo_name(path, expected),
                     permissions: target.permissions.clone(),
                 };
-                self.replace_if_unchanged(
+                replace_if_unchanged(
                     expected,
                     target,
                     cx,
@@ -227,39 +229,38 @@ impl McpServer {
         }
         published
     }
+}
 
-    fn replace_if_unchanged(
-        &self,
-        expected: &Sha256Digest,
-        target: &Target,
-        cx: &mut Context,
-        save_undo: impl FnOnce(&mut Context) -> Result<(), ToolError>,
-        rename_to: impl Fn(&Path) -> io::Result<()>,
-        sync_folder: impl Fn(&Path) -> io::Result<()>,
-    ) -> Result<(), ToolError> {
-        let shown = target.shown.as_str();
-        let folder = target.path.parent().unwrap_or(Path::new("."));
-        let _lock = FolderLock::take(folder, shown, cx)?;
-        let check_source = |cx: &mut Context, busy: &mut Busy| {
-            let current = Sha256Digest::of(&self.try_read_file(shown, cx, busy)?);
-            if current == *expected {
-                Ok(())
-            } else {
-                Err(stale(shown, expected, &current))
-            }
-        };
-        retry(cx, check_source)?;
-        save_undo(cx)?;
-        sync_folder(folder).map_err(|error| write_error(shown, error.kind()))?;
-        retry(cx, |cx, busy| {
-            check_source(cx, busy)?;
-            rename_to(&target.path).map_err(|error| {
-                busy.note(&error);
-                write_error(shown, error.kind())
-            })
-        })?;
-        sync_folder(folder).map_err(|_| not_synced(shown))
-    }
+fn replace_if_unchanged(
+    expected: &Sha256Digest,
+    target: &Target,
+    cx: &mut Context,
+    save_undo: impl FnOnce(&mut Context) -> Result<(), ToolError>,
+    rename_to: impl Fn(&Path) -> io::Result<()>,
+    sync_folder: impl Fn(&Path) -> io::Result<()>,
+) -> Result<(), ToolError> {
+    let shown = target.shown.as_str();
+    let folder = target.path.parent().unwrap_or(Path::new("."));
+    let _lock = FolderLock::take(folder, shown, cx)?;
+    let check_source = |cx: &mut Context, busy: &mut Busy| {
+        let current = Sha256Digest::of(&read_target(target, cx, busy)?);
+        if current == *expected {
+            Ok(())
+        } else {
+            Err(stale(shown, expected, &current))
+        }
+    };
+    retry(cx, check_source)?;
+    save_undo(cx)?;
+    sync_folder(folder).map_err(|error| write_error(shown, error.kind()))?;
+    retry(cx, |cx, busy| {
+        check_source(cx, busy)?;
+        rename_to(&target.path).map_err(|error| {
+            busy.note(&error);
+            write_error(shown, error.kind())
+        })
+    })?;
+    sync_folder(folder).map_err(|_| not_synced(shown))
 }
 
 fn replace(
@@ -483,11 +484,26 @@ fn no_hard_links(error: &io::Error) -> bool {
     )
 }
 
+fn read_target(target: &Target, cx: &mut Context, busy: &mut Busy) -> Result<Vec<u8>, ToolError> {
+    let limit = cx.limits.max_input_size;
+    let refused = |error: io::Error| io_error(&target.shown, error.kind(), limit);
+    let path = target.path.to_string_lossy();
+    if let Err(error) = cx.host().path_kind(&path, false) {
+        busy.note_host(&error, &path, cx);
+        return Err(refused(error));
+    }
+    let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
+    read_regular_nofollow_file(&target.path, Some(max_input)).map_err(|error| {
+        busy.note(&error);
+        refused(error)
+    })
+}
+
 /// A folder with no read permission does not open, and a file system can
 /// refuse to sync a folder. The edit continues with no sync in these cases.
 #[cfg(unix)]
 fn sync_folder(folder: &Path) -> io::Result<()> {
-    std::fs::File::open(folder)
+    open_folder(folder)
         .and_then(|folder| folder.sync_all())
         .or_else(|error| {
             let cannot_sync = error.raw_os_error().is_some_and(|code| {
@@ -1175,7 +1191,7 @@ mod tests {
                 permissions: std::fs::metadata(&file).unwrap().permissions(),
             };
             let expected = Sha256Digest::of(TEXT.as_bytes());
-            let replaced = server.replace_if_unchanged(
+            let replaced = replace_if_unchanged(
                 &expected,
                 &target,
                 &mut cx,
@@ -1209,7 +1225,7 @@ mod tests {
             path,
             shown: shown.to_owned(),
         };
-        let replaced = server.replace_if_unchanged(
+        let replaced = replace_if_unchanged(
             &Sha256Digest::of(TEXT.as_bytes()),
             &target,
             &mut cx,
@@ -1357,7 +1373,7 @@ mod tests {
             let undo = target(undo_path(&file, &expected));
             let _ = std::fs::remove_file(&undo.path);
             let synced = std::cell::RefCell::new(Vec::new());
-            let replaced = server.replace_if_unchanged(
+            let replaced = replace_if_unchanged(
                 &expected,
                 &target(file.clone()),
                 &mut cx,
