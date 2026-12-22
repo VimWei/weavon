@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    AnomalyKind, CosDoc, CosError, CosLimits, Limit, ObjRef, ParsePolicy, XrefEntry, XrefKind,
+    Anomaly, AnomalyKind, CosDoc, CosError, CosLimits, Limit, ObjRef, ParsePolicy, XrefEntry,
+    XrefKind,
 };
 
 use crate::common::{CATALOG, PAGES, Pdf, no_repair, position};
@@ -226,9 +227,147 @@ fn a_section_that_no_marker_names_has_no_end() {
         .map(|revision| doc.revision_end(revision).unwrap())
         .collect();
     assert_eq!(ends, [Some(len - 1), None]);
-    // The section of the older revision comes after the newer one, as in a
-    // linearized file.
-    assert_eq!(doc.anomalies().unwrap(), []);
+}
+
+#[test]
+fn an_update_is_found_on_each_side_of_the_earlier_revision() {
+    for streams in [false, true] {
+        for (prev, start) in [([Some(1), None], 0), ([None, Some(0)], 1)] {
+            let (bytes, offsets) = chain_file(&prev, start, streams);
+            let len = bytes.len() as u64;
+            let source = SliceSource(bytes);
+            let doc = CosDoc::open(&source, no_repair()).unwrap();
+            let update = Anomaly {
+                span: offsets[0]..len - 1,
+                kind: AnomalyKind::Update,
+            };
+            assert_eq!(doc.anomalies().unwrap(), [update], "{prev:?} {streams}");
+        }
+    }
+}
+
+struct Linearized {
+    dict: &'static str,
+    extra_len: usize,
+    first_object: u32,
+}
+
+const LINEARIZED: Linearized = Linearized {
+    dict: "/Linearized 1",
+    extra_len: 0,
+    first_object: 3,
+};
+
+fn linearized_file(shape: &Linearized) -> Vec<u8> {
+    let (mut len, mut main) = (0, 0);
+    loop {
+        let mut pdf = Pdf::new();
+        let dict = format!(
+            "<<{} /L {:06} /H [100 20] /O {} /E {main:06} /N 1 /T {:06}>>",
+            shape.dict,
+            len + shape.extra_len,
+            shape.first_object,
+            main + 8,
+        );
+        pdf.object(5, &dict);
+        let bodies = [
+            (4, CATALOG.to_string()),
+            (3, "<</Type /Page /Parent 2 0 R>>".to_string()),
+        ];
+        let head = pdf.bytes.len();
+        let mut bytes = pdf.bytes;
+        let mut offsets = Vec::new();
+        for _ in 0..2 {
+            bytes.truncate(head);
+            let first = bytes.len();
+            bytes.extend(b"xref\n3 3\n");
+            for at in offsets
+                .iter()
+                .rev()
+                .chain(&[position(&bytes, b"5 0 obj") as usize])
+            {
+                bytes.extend(format!("{at:010} 00000 n\r\n").bytes());
+            }
+            bytes.extend(
+                format!("trailer\n<</Size 6 /Root 4 0 R /Prev {main:06}>>\nstartxref\n0\n%%EOF\n")
+                    .bytes(),
+            );
+            if offsets.is_empty() {
+                bytes.extend([b' '; 40]);
+            }
+            offsets = bodies
+                .iter()
+                .map(|(num, body)| {
+                    let at = bytes.len();
+                    bytes.extend(format!("{num} 0 obj\n{body}\nendobj\n").bytes());
+                    at
+                })
+                .collect();
+            let pages = bytes.len();
+            bytes.extend(b"2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n");
+            main = bytes.len();
+            bytes.extend(
+                format!(
+                    "xref\n0 3\n0000000000 65535 f\r\n0000000000 00000 f\r\n{pages:010} 00000 n\r\n\
+                     trailer\n<</Size 3>>\nstartxref\n{first}\n%%EOF\n"
+                )
+                .bytes(),
+            );
+        }
+        if bytes.len() == len {
+            return bytes;
+        }
+        len = bytes.len();
+    }
+}
+
+#[test]
+fn only_a_genuine_linearized_file_has_two_sections_without_an_update() {
+    let kinds = |bytes: &[u8]| -> Vec<AnomalyKind> {
+        let found = anomalies(bytes);
+        found.into_iter().map(|(kind, _)| kind).collect()
+    };
+    let genuine = linearized_file(&LINEARIZED);
+    assert_eq!(kinds(&genuine), []);
+    for (case, shape) in [
+        (
+            "no dictionary",
+            Linearized {
+                dict: "/Linear 1",
+                ..LINEARIZED
+            },
+        ),
+        (
+            "wrong length",
+            Linearized {
+                extra_len: 10,
+                ..LINEARIZED
+            },
+        ),
+        (
+            "wrong first object",
+            Linearized {
+                first_object: 2,
+                ..LINEARIZED
+            },
+        ),
+    ] {
+        let bytes = linearized_file(&shape);
+        assert_eq!(kinds(&bytes), [AnomalyKind::Update], "{case}");
+    }
+
+    let first = position(&genuine, b"xref\n3 3");
+    let mut updated = genuine;
+    let len = updated.len();
+    let section = updated.len();
+    updated.extend(
+        format!(
+            "xref\n0 0\ntrailer\n<</Size 6 /Root 4 0 R /Prev {first}>>\nstartxref\n{section}\n%%EOF\n"
+        )
+        .bytes(),
+    );
+    let update = String::from_utf8_lossy(&updated[len - 1..updated.len() - 1]).into_owned();
+    assert_eq!(anomalies(&updated), [(AnomalyKind::Update, update)]);
 }
 
 #[test]
@@ -326,6 +465,8 @@ fn a_marker_in_a_trailer_string_does_not_end_the_revision() {
 fn an_object_without_its_last_delimiter_is_broken() {
     for body in [
         "<</A 1>\nendobj",
+        "<</A 1>endobj",
+        "<</Length 4>stream\nabcd\nendstream\nendobj",
         "<</A [1 2>>",
         "(open",
         "<</A 1>> enobj",
@@ -396,4 +537,98 @@ fn the_entry_limit_stops_the_list_of_anomalies() {
         doc.anomalies(),
         Err(CosError::Limit(Limit::Entries))
     ));
+}
+
+#[test]
+fn a_stream_without_endobj_is_broken() {
+    let fake = b"x\nendstream\nendobj\ny";
+    for (length, data) in [("2", &b"ab"[..]), ("4 0 R", fake)] {
+        for end in ["\nendstream\nendobj\n", "\nendstream\n"] {
+            let mut pdf = Pdf::with_catalog();
+            pdf.object(4, &data.len().to_string());
+            pdf.stream_with_length(3, "", length, data);
+            let whole = pdf.bytes.len() - b"\nendstream\nendobj\n".len();
+            pdf.bytes.truncate(whole);
+            pdf.bytes.extend(end.bytes());
+            pdf.xref_table("/Root 1 0 R");
+            let kinds: Vec<_> = anomalies(&pdf.bytes)
+                .into_iter()
+                .map(|(kind, _)| kind)
+                .collect();
+            let expected = if end.contains("endobj") {
+                vec![]
+            } else {
+                vec![AnomalyKind::Broken]
+            };
+            assert_eq!(kinds, expected, "/Length {length} {end:?}");
+        }
+    }
+}
+
+#[test]
+fn an_object_whose_header_does_not_match_its_entry_is_broken() {
+    for header in ["4 0 obj", "3 1 obj"] {
+        let mut pdf = Pdf::with_catalog();
+        pdf.object(3, "(three)");
+        pdf.xref_table("/Root 1 0 R");
+        let at = position(&pdf.bytes, b"3 0 obj") as usize;
+        pdf.bytes.splice(at..at + 7, header.bytes());
+        let expected = (AnomalyKind::Broken, format!("{header}\n(three)\nendobj"));
+        assert_eq!(anomalies(&pdf.bytes), [expected]);
+    }
+}
+
+fn hybrid_file(row: [u8; 7], hidden: &str) -> Vec<u8> {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(shown)");
+    let mut row = row;
+    row[1..5].copy_from_slice(&(pdf.len() as u32).to_be_bytes());
+    pdf.bytes
+        .extend(format!("3 0 obj\n{hidden}\nendobj\n").bytes());
+    let stream = pdf.len();
+    pdf.stream(6, "/Type /XRef /Size 7 /W [1 4 2] /Index [3 1]", &row);
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream}"));
+    pdf.bytes
+}
+
+#[test]
+fn an_object_that_the_two_parts_of_a_hybrid_section_define_is_found() {
+    let bytes = hybrid_file([1, 0, 0, 0, 0, 0, 0], "(hidden)");
+    let source = SliceSource(bytes.as_slice());
+    let hidden = position(&bytes, b"3 0 obj\n(hidden)");
+    for limits in [no_repair(), repair()] {
+        let doc = CosDoc::open(&source, limits).unwrap();
+        let spans: Vec<_> = doc
+            .anomalies()
+            .unwrap()
+            .into_iter()
+            .map(|anomaly| anomaly.span)
+            .collect();
+        let end = hidden + b"3 0 obj\n(hidden)\nendobj".len() as u64;
+        assert_eq!(spans, [hidden..end]);
+    }
+    let with_comment = hybrid_file([1, 0, 0, 0, 0, 0, 0], "(hidden) % note");
+    assert!(anomalies(&with_comment).contains(&(AnomalyKind::Comment, "% note".to_string())));
+
+    let mut plain = Pdf::with_catalog();
+    plain.object_stream(5, &[(3, "(three)")]);
+    plain.hybrid(6, "/Root 1 0 R");
+    assert_eq!(anomalies(&plain.bytes), []);
+}
+
+#[test]
+fn a_dictionary_with_one_closing_bracket_ends_at_that_bracket() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "<</X <</A 1>/Contents <41>>>")
+        .object(4, "null");
+    pdf.xref_table("/Root 1 0 R");
+    let source = SliceSource(pdf.bytes.as_slice());
+    let doc = CosDoc::open(&source, repair()).unwrap();
+    let span = doc.value_span(ObjRef::new(3, 0), b"Contents").unwrap();
+    let span = span.map(|span| &pdf.bytes[span.start as usize..span.end as usize]);
+    assert_eq!(span, Some(&b"<41>"[..]));
+    assert_eq!(
+        anomalies(&pdf.bytes),
+        [(AnomalyKind::Broken, ">".to_string())]
+    );
 }

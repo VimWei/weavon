@@ -198,3 +198,6 @@ impl<'a> Source<'a> {
         Ok(data)
     }
 }
+
+#[cfg(test)]
+mod tests;

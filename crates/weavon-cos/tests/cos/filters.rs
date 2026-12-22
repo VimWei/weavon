@@ -369,3 +369,36 @@ fn only_the_repair_policy_reads_damaged_filter_data() {
         );
     }
 }
+
+#[test]
+fn a_stream_of_a_document_reads_raw_deflate_data_only_with_the_repair_policy() {
+    let flate = zlib(b"raw deflate data");
+    let raw = &flate[2..flate.len() - 4];
+    let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+    for (dict, data) in [
+        ("/Filter /FlateDecode", raw),
+        ("/Filter [/AHx /Fl]", hex.as_bytes()),
+    ] {
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        assert_eq!(decode(dict, data, repair).unwrap(), b"raw deflate data");
+        let error = decode(dict, data, no_repair()).unwrap_err();
+        assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn a_predictor_below_one_is_malformed_without_repair() {
+    for predictor in [0, -1, i64::MIN] {
+        let dict = format!("/Filter /FlateDecode /DecodeParms <</Predictor {predictor}>>");
+        let error = decode(&dict, &zlib(b"data"), no_repair()).unwrap_err();
+        assert!(matches!(error, CosError::Malformed { .. }), "{error:?}");
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        assert_eq!(decode(&dict, &zlib(b"data"), repair).unwrap(), b"data");
+    }
+}

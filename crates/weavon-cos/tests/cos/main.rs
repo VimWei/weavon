@@ -14,6 +14,7 @@ mod cancel;
 mod common;
 mod edit;
 mod filters;
+mod footer;
 mod forms;
 mod incremental;
 mod objstm;

@@ -316,3 +316,37 @@ fn a_token_reads_the_same_at_each_place_of_the_read_window() {
         assert_eq!(found, expected, "{pad}");
     }
 }
+
+#[test]
+fn a_single_closing_bracket_ends_only_its_own_dictionary() {
+    let repair = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..CosLimits::default()
+    };
+    for (text, expected) in [
+        (&b"<</X <</A 1>/B 2>>>>"[..], "<</X <</A 1>> /B 2>>"),
+        (b"<</X <</A 1>/B 2>>", "<</X <</A 1>> /B 2>>"),
+        (b"[<</A 1>(b)]", "[<</A 1>> (b)]"),
+        (b"[<</A 1>]", "[<</A 1>>]"),
+    ] {
+        let object = parse_with(text, &repair).unwrap();
+        let shown = text.escape_ascii();
+        assert_eq!(
+            String::from_utf8(written(&object)).unwrap(),
+            expected,
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn a_number_past_the_range_of_a_real_is_never_infinite() {
+    let digits = "9".repeat(400);
+    for text in [digits.clone(), format!("-{digits}"), format!("{digits}.5")] {
+        assert_eq!(
+            tokens(text.as_bytes(), ParsePolicy::Repair),
+            [Ok(Token::Real(0.0))]
+        );
+        assert_eq!(tokens(text.as_bytes(), ParsePolicy::Strict), [Err(())]);
+    }
+}

@@ -545,3 +545,33 @@ fn the_policy_chooses_between_the_two_entries_of_a_hybrid_section() {
         }
     );
 }
+
+#[test]
+fn a_prev_that_names_the_stream_of_a_hybrid_section_comes_back() {
+    let mut pdf = Pdf::with_catalog();
+    let stream = pdf.len();
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1] /Length 7>>\nstream\n",
+            row(1, stream as u32, 0).as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream} /Prev {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let strict = CosDoc::open(&source, no_repair());
+    assert!(
+        matches!(strict, Err(CosError::Malformed { .. })),
+        "{strict:?}"
+    );
+    let repair = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..no_repair()
+    };
+    let doc = CosDoc::open(&source, repair).unwrap();
+    assert_eq!(doc.revisions().len(), 1);
+    assert_eq!(doc.decoded_len(), 0);
+}
