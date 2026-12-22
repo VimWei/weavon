@@ -12,7 +12,7 @@ use weavon_core::revision::Sha256Digest;
 
 use super::document::{ITEMS_PER_DEADLINE_CHECK, comma_member, is_docx, parse_bytes};
 use super::handlers::{input_format, io_error, leaves_root, outside_root};
-use super::lock::{FolderLock, retry};
+use super::lock::{Busy, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, is_binary_format, too_large};
 use crate::rpc::quote as q;
@@ -213,12 +213,12 @@ impl McpServer {
                     permissions: target.permissions.clone(),
                 };
                 self.replace_if_unchanged(
-                    path,
                     expected,
                     target,
                     cx,
                     |cx| save_undo(cx, &undo, source),
                     |to| std::fs::rename(&temporary, to),
+                    sync_folder,
                 )
             }
         };
@@ -228,32 +228,37 @@ impl McpServer {
         published
     }
 
-    /// Under the folder lock, and only while `path` still has the SHA-256
-    /// `expected`, saves the undo copy and then renames the new file to the
-    /// target.
     fn replace_if_unchanged(
         &self,
-        path: &str,
         expected: &Sha256Digest,
         target: &Target,
         cx: &mut Context,
-        save_undo: impl Fn(&mut Context) -> Result<(), ToolError>,
+        save_undo: impl FnOnce(&mut Context) -> Result<(), ToolError>,
         rename_to: impl Fn(&Path) -> io::Result<()>,
+        sync_folder: impl Fn(&Path) -> io::Result<()>,
     ) -> Result<(), ToolError> {
         let shown = target.shown.as_str();
         let folder = target.path.parent().unwrap_or(Path::new("."));
         let _lock = FolderLock::take(folder, shown, cx)?;
-        retry(cx, |cx, busy| {
-            let current = Sha256Digest::of(&self.try_read_file(path, cx, busy)?);
-            if current != *expected {
-                return Err(stale(path, expected, &current));
+        let check_source = |cx: &mut Context, busy: &mut Busy| {
+            let current = Sha256Digest::of(&self.try_read_file(shown, cx, busy)?);
+            if current == *expected {
+                Ok(())
+            } else {
+                Err(stale(shown, expected, &current))
             }
-            save_undo(cx)?;
+        };
+        retry(cx, check_source)?;
+        save_undo(cx)?;
+        sync_folder(folder).map_err(|error| write_error(shown, error.kind()))?;
+        retry(cx, |cx, busy| {
+            check_source(cx, busy)?;
             rename_to(&target.path).map_err(|error| {
                 busy.note(&error);
                 write_error(shown, error.kind())
             })
-        })
+        })?;
+        sync_folder(folder).map_err(|_| not_synced(shown))
     }
 }
 
@@ -478,6 +483,31 @@ fn no_hard_links(error: &io::Error) -> bool {
     )
 }
 
+/// A folder with no read permission does not open, and a file system can
+/// refuse to sync a folder. The edit continues with no sync in these cases.
+#[cfg(unix)]
+fn sync_folder(folder: &Path) -> io::Result<()> {
+    std::fs::File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .or_else(|error| {
+            let cannot_sync = error.raw_os_error().is_some_and(|code| {
+                [
+                    Errno::EACCES,
+                    Errno::EINVAL,
+                    Errno::ENOTSUP,
+                    Errno::EOPNOTSUPP,
+                ]
+                .contains(&Errno::from_raw(code))
+            });
+            if cannot_sync { Ok(()) } else { Err(error) }
+        })
+}
+
+#[cfg(not(unix))]
+fn sync_folder(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 fn read_back(cx: &mut Context, file: &Path, bytes: &[u8], shown: &str) -> Result<(), ToolError> {
     match cx
         .host()
@@ -646,6 +676,18 @@ fn exists(shown: &str) -> ToolError {
         shown,
         " exists; give another `output`, or `in_place` with `expect_sha256`",
     ))
+}
+
+#[cold]
+#[inline(never)]
+fn not_synced(shown: &str) -> ToolError {
+    ToolError::new(
+        "E_IO",
+        weavon_data::concat2(
+            shown,
+            " has the edit, but its folder did not sync to the disk; read the file again",
+        ),
+    )
 }
 
 #[cold]
@@ -1134,12 +1176,12 @@ mod tests {
             };
             let expected = Sha256Digest::of(TEXT.as_bytes());
             let replaced = server.replace_if_unchanged(
-                "a.md",
                 &expected,
                 &target,
                 &mut cx,
                 |_| Ok(()),
                 |to| rename(&staged, to),
+                sync_folder,
             );
             match refusal {
                 None => assert!(replaced.is_ok(), "{replaced:?}"),
@@ -1165,7 +1207,6 @@ mod tests {
         };
         let expected = Sha256Digest::of(TEXT.as_bytes());
         let replaced = server.replace_if_unchanged(
-            "a.md",
             &expected,
             &target,
             &mut cx,
@@ -1174,6 +1215,7 @@ mod tests {
                 Ok(())
             },
             |to| std::fs::rename(&staged, to),
+            sync_folder,
         );
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -1182,6 +1224,85 @@ mod tests {
         assert!(
             format!("{replaced:?}").contains("E_ADDRESS_STALE"),
             "{replaced:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_edit_in_place_syncs_its_folder_with_the_undo_copy_and_then_with_the_edit() {
+        let root = temp_root("edit-sync-folder");
+        let (file, staged) = (root.join("a.md"), root.join("staged"));
+        let server = writer(&root);
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let expected = Sha256Digest::of(TEXT.as_bytes());
+        let text = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+        let before = (TEXT.to_owned(), TEXT.to_owned());
+        let after = (TEXT.to_owned(), "new".to_owned());
+        for (failed_sync, refusal, states) in [
+            (None, None, vec![before.clone(), after.clone()]),
+            (
+                Some(1),
+                Some("a.md: cannot be written"),
+                vec![before.clone()],
+            ),
+            (Some(2), Some("a.md has the edit"), vec![before, after]),
+        ] {
+            std::fs::write(&file, TEXT).unwrap();
+            std::fs::write(&staged, "new").unwrap();
+            let target = |path: PathBuf| Target {
+                shown: path.file_name().unwrap().to_string_lossy().into_owned(),
+                permissions: std::fs::metadata(&file).unwrap().permissions(),
+                path,
+            };
+            let undo = target(undo_path(&file, &expected));
+            let _ = std::fs::remove_file(&undo.path);
+            let synced = std::cell::RefCell::new(Vec::new());
+            let replaced = server.replace_if_unchanged(
+                &expected,
+                &target(file.clone()),
+                &mut cx,
+                |cx| save_undo(cx, &undo, TEXT.as_bytes()),
+                |to| std::fs::rename(&staged, to),
+                |folder| {
+                    let mut synced = synced.borrow_mut();
+                    synced.push((text(&undo.path), text(&file)));
+                    if failed_sync == Some(synced.len()) {
+                        return Err(io::Error::other("the sync failed"));
+                    }
+                    sync_folder(folder)
+                },
+            );
+            match refusal {
+                None => assert!(replaced.is_ok(), "{replaced:?}"),
+                Some(reason) => assert!(format!("{replaced:?}").contains(reason), "{replaced:?}"),
+            }
+            assert_eq!(synced.into_inner(), states);
+            assert_eq!(text(&file), states.last().unwrap().1);
+            assert_eq!(text(&undo.path), TEXT);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_in_place_works_in_a_folder_that_does_not_open() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = temp_root("edit-closed-folder");
+        std::fs::write(root.join("a.md"), TEXT).unwrap();
+        let server = writer(&root);
+        let mode = |bits| {
+            std::fs::set_permissions(&root, Permissions::from_mode(bits)).unwrap();
+        };
+        mode(0o300);
+        let args = json!({"path": "a.md", "old": "30", "new": "60", "in_place": true, "expect_sha256": sha256(TEXT.as_bytes())});
+        let (failed, receipt) = structured(&server, "edit", args);
+        mode(0o700);
+        assert!(!failed, "{receipt}");
+        let undo = receipt["undo_path"].as_str().unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(undo)).unwrap(), TEXT);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.md")).unwrap(),
+            TEXT.replace("30", "60")
         );
         std::fs::remove_dir_all(&root).unwrap();
     }
