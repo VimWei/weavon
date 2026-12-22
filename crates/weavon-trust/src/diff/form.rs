@@ -1,15 +1,17 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use weavon_cos::{Dict, Name, ObjRef, Object, Page};
 
 use super::Diff;
-use super::paint::paint;
+use super::paint::{LOOKS, appearances, paint};
+use super::text::Line;
 use crate::error::Result;
 use crate::form::{Field, Lock, catalog, form};
 use crate::report::{ChangeKind, FindingKind};
 
 /// The bits of `/Ff` (ISO 32000-2, Tables 227, 230 and 233).
 const READ_ONLY: i64 = 1;
+const MULTILINE: i64 = 1 << 12;
 const PASSWORD: i64 = 1 << 13;
 const COMBO: i64 = 1 << 17;
 
@@ -55,7 +57,6 @@ impl Diff<'_> {
         let r = catalog(self.after, &mut self.budget)?.get_ref(b"AcroForm");
         let needs_looks =
             |form: &Dict| form.get(b"NeedAppearances").and_then(Object::as_bool) == Some(true);
-        self.reader_draws_values = needs_looks(&after);
         let Some(before) = form(self.before, &mut self.budget)? else {
             if after.get(b"XFA").is_some() {
                 self.finding(FindingKind::FieldAdded, r, None);
@@ -67,7 +68,8 @@ impl Diff<'_> {
         if !keeps_resources || !self.changed_keys(&before, &after, &ignored)?.is_empty() {
             self.finding(FindingKind::FieldChanged, r, None);
         }
-        if self.reader_draws_values && !needs_looks(&before) {
+        self.redraws_fields = needs_looks(&before) != needs_looks(&after);
+        if self.redraws_fields && needs_looks(&after) {
             self.change(ChangeKind::FieldValue, r, None);
         }
         Ok(())
@@ -133,7 +135,11 @@ impl Diff<'_> {
         let new_look = has_changed(b"AP") || has_changed(b"AS");
         let new_value = !self.same(old.value.as_deref(), new.value.as_deref())?;
         if !new_look && !new_value {
-            if has_changed(b"RV") || has_changed(b"I") {
+            let is_drawn_again = self.redraws_fields && (new.is(b"Tx") || new.is(b"Ch"));
+            if has_changed(b"RV")
+                || has_changed(b"I")
+                || is_drawn_again && !self.shows_its_value(old, new)?
+            {
                 self.finding(FindingKind::FieldAppearance, r, page);
             }
             return Ok(());
@@ -182,25 +188,88 @@ impl Diff<'_> {
             .budget
             .dict(self.before, old.dict.get(b"AA"))?
             .is_some_and(|actions| actions.get(b"F").is_some());
-        let is_list = new.is(b"Ch") && new.flags & COMBO == 0;
-        let is_password = new.is(b"Tx") && new.flags & PASSWORD != 0;
-        let is_drawn = self.reader_draws_values || new.dict.get(b"AP").is_none();
-        if is_drawn || formats || is_list || is_password {
+        if new.dict.get(b"AP").is_none() || formats {
             return Ok(true);
         }
-        let Some(shown) = paint(self.after, &new.dict, rect, &mut self.budget)?.text else {
-            return Ok(true);
-        };
-        let value = self
-            .budget
-            .text(self.after, new.value.as_deref())?
-            .map(|text| text.to_text())
-            .unwrap_or_default();
-        let shown = letters(&shown);
-        Ok(shown == letters(&value)
-            || self
-                .label(old, &value)?
-                .is_some_and(|label| shown == letters(&label)))
+        let values = self.values(old, new)?;
+        let source = self.updated();
+        for look in LOOKS {
+            let has_look = !appearances(source, &new.dict, look, &mut self.budget)?.is_empty();
+            if look != LOOKS[0] && !has_look {
+                continue;
+            }
+            let paint = paint(source, &new.dict, look, rect, &mut self.budget)?;
+            let is_list = new.is(b"Ch") && new.flags & COMBO == 0;
+            let has_lines = is_list || new.flags & MULTILINE != 0;
+            let Some(lines) = paint.text.lines(has_lines) else {
+                return Ok(false);
+            };
+            let is_shown = match new.is(b"Tx") && new.flags & PASSWORD != 0 {
+                true => !lines
+                    .iter()
+                    .any(|line| line.text.contains(char::is_alphanumeric)),
+                false if is_list => self.lists(old, &values, &lines)?,
+                false => {
+                    let shown: String = lines.iter().map(|line| &line.text[..]).collect();
+                    let shown = letters(&shown);
+                    match &values[..] {
+                        [] => shown.is_empty(),
+                        [value] => value.contains(&shown),
+                        _ => false,
+                    }
+                }
+            };
+            if !is_shown {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Returns the letters of each value of a field. A value of `/Opt` also
+    /// has the letters of its label.
+    fn values(&mut self, old: &Field, new: &Field) -> Result<Vec<Vec<String>>> {
+        let value = new.value.as_deref();
+        let mut items = self.budget.array(self.after, value)?;
+        if items.is_empty() {
+            items.extend(value.cloned());
+        }
+        let mut values = Vec::new();
+        for item in &items {
+            let Some(text) = self.budget.text(self.after, Some(item))? else {
+                continue;
+            };
+            let text = text.to_text();
+            let label = self.label(old, &text)?;
+            let texts = [Some(text), label].into_iter().flatten();
+            values.push(texts.map(|text| letters(&text)).collect());
+        }
+        Ok(values)
+    }
+
+    /// Returns whether a list shows its options and marks its values.
+    fn lists(&mut self, field: &Field, values: &[Vec<String>], lines: &[Line]) -> Result<bool> {
+        let mut options: HashSet<String> = HashSet::new();
+        for option in self.budget.array(self.before, field.dict.get(b"Opt"))? {
+            let parts = self.budget.array(self.before, Some(&option))?;
+            let label = self
+                .budget
+                .text(self.before, Some(parts.last().unwrap_or(&option)))?;
+            options.extend(label.map(|label| letters(&label.to_text())));
+        }
+        let has_marks = lines.iter().any(|line| line.is_marked);
+        let mut shows_a_value = false;
+        for line in lines {
+            let shown = letters(&line.text);
+            self.budget.take(values.len())?;
+            let is_value = values.iter().any(|value| value.contains(&shown));
+            if line.is_marked && !is_value || !is_value && !options.contains(&shown) {
+                return Ok(false);
+            }
+            shows_a_value |= is_value && (line.is_marked || !has_marks);
+        }
+        let is_clear = has_marks || lines.len() <= values.len();
+        Ok(values.is_empty() || shows_a_value && is_clear)
     }
 
     fn label(&mut self, field: &Field, value: &str) -> Result<Option<String>> {
@@ -243,8 +312,25 @@ impl Diff<'_> {
     }
 }
 
-/// Returns the printable ASCII characters of `text`. Fonts and strings can
-/// have different codes for the other ones.
+/// Returns the characters of `text` that a user can tell apart. A tool can
+/// use a different space, quotation mark or dash than the value has.
 fn letters(text: &str) -> String {
-    text.chars().filter(char::is_ascii_graphic).collect()
+    let is_blank = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{FEFF}')
+    };
+    let mut letters = String::with_capacity(text.len());
+    for c in text.chars().filter(|&c| !is_blank(c)) {
+        match c {
+            '\u{60}' | '\u{2018}' | '\u{2019}' => letters.push('\''),
+            '\u{201C}' | '\u{201D}' => letters.push('"'),
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => letters.push('-'),
+            '\u{2026}' => letters.push_str("..."),
+            '\u{FB01}' => letters.push_str("fi"),
+            '\u{FB02}' => letters.push_str("fl"),
+            c => letters.push(c),
+        }
+    }
+    letters
 }

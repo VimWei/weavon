@@ -5,9 +5,10 @@ use weavon_cos::{
 
 use crate::check::CheckLimits;
 use crate::error::{Result, TrustError};
-use crate::lexer::{Lexer, Token, is_whitespace};
+use crate::lexer::{Lexer, Token, is_whitespace, only_entry};
 
 const END_OF_FILE: &[u8] = b"%%EOF";
+const END_OF_STREAM: &[u8] = b"endstream";
 
 pub(crate) fn prefix(file: &[u8], end: usize) -> SliceSource<&[u8]> {
     SliceSource(&file[..end])
@@ -22,36 +23,85 @@ pub(crate) fn strict(limits: &CosLimits) -> CosLimits {
     }
 }
 
+/// Returns the end of each state of the file. The data of a stream can also
+/// have the marks of an end. These marks only count when the file has less
+/// of them than the limit, because no reader needs them.
 pub(crate) fn ends(file: &[u8], limits: &CheckLimits) -> Result<Vec<usize>> {
-    let mut found = Vec::new();
+    let mut found: Vec<(usize, bool)> = Vec::new();
+    let mut object = None;
+    let mut stream: Option<OpenStream> = None;
     let mut at = 0;
-    while let Some(next) = file[at..].iter().position(|&byte| byte == b's') {
+    while let Some(next) = file[at..].iter().position(|byte| b"eos".contains(byte)) {
         let start = at + next;
+        let rest = &file[start..];
         at = start + 1;
-        if !file[start..].starts_with(b"startxref") {
-            continue;
-        }
-        let mut lexer = Lexer::new(file, start + b"startxref".len());
-        let is_offset = matches!(
-            lexer.next(),
-            Some((_, Token::Word(word))) if word.iter().all(u8::is_ascii_digit)
-        );
-        let blank = file[lexer.at()..]
-            .iter()
-            .take_while(|&&byte| is_whitespace(byte))
-            .count();
-        let end = lexer.at() + blank + END_OF_FILE.len();
-        let has_marker = file
-            .get(..end)
-            .is_some_and(|head| head.ends_with(END_OF_FILE));
-        if is_offset && has_marker {
-            if found.len() == limits.max_revisions {
-                return Err(TrustError::Limit("max_revisions"));
+        if rest.starts_with(b"obj") {
+            object = Some(at + 2);
+        } else if rest.starts_with(END_OF_STREAM) {
+            at = start + END_OF_STREAM.len();
+            if let Some(open) = stream.take_if(|open| open.least_end <= start) {
+                for (_, is_data) in &mut found[open.first_mark..] {
+                    *is_data = true;
+                }
             }
-            found.push(end + line_end(&file[end..]));
+        } else if rest.starts_with(b"stream") && stream.is_none() {
+            let least_end = object
+                .take()
+                .and_then(|object| data_end(file, object, start));
+            stream = least_end.map(|least_end| OpenStream {
+                least_end,
+                first_mark: found.len(),
+            });
+        } else if rest.starts_with(b"startxref") {
+            found.extend(end_after(file, at + 8).map(|end| (end, false)));
         }
     }
-    Ok(found)
+    if found.len() > limits.max_revisions {
+        found.retain(|(_, is_data)| !is_data);
+    }
+    if found.len() > limits.max_revisions {
+        return Err(TrustError::Limit("max_revisions"));
+    }
+    Ok(found.into_iter().map(|(end, _)| end).collect())
+}
+
+struct OpenStream {
+    least_end: usize,
+    /// The number of the marks before the data.
+    first_mark: usize,
+}
+
+/// Returns the end of the state whose `startxref` ends at `at`.
+fn end_after(file: &[u8], at: usize) -> Option<usize> {
+    let mut lexer = Lexer::new(file, at);
+    let is_digits = |word: &[u8]| word.iter().all(u8::is_ascii_digit);
+    lexer
+        .next()
+        .filter(|(_, token)| matches!(token, Token::Word(word) if is_digits(word)))?;
+    let rest = &file[lexer.at()..];
+    let blank = rest.iter().take_while(|&&byte| is_whitespace(byte)).count();
+    let end = lexer.at() + blank + END_OF_FILE.len();
+    let has_marker = rest[blank..].starts_with(END_OF_FILE);
+    has_marker.then(|| end + line_end(&file[end..]))
+}
+
+/// Returns a place that is not after the end of the data of a stream. `at`
+/// is the start of its dictionary, and `keyword` is the place of `stream`.
+fn data_end(file: &[u8], at: usize, keyword: usize) -> Option<usize> {
+    let start = keyword + b"stream".len();
+    let mut lexer = Lexer::new(&file[..start], at);
+    let len = only_entry(&mut lexer, b"Length")?;
+    if lexer.next()?.0.start != keyword {
+        return None;
+    }
+    let start = start + line_end(&file[start..]);
+    let len = std::str::from_utf8(&file[len]).ok()?.parse().ok();
+    let end = len.and_then(|len: usize| start.checked_add(len));
+    let is_end = |end: &usize| {
+        file.get(*end..)
+            .is_some_and(|rest| rest[line_end(rest)..].starts_with(END_OF_STREAM))
+    };
+    Some(end.filter(is_end).unwrap_or(start))
 }
 
 fn line_end(rest: &[u8]) -> usize {
@@ -118,7 +168,7 @@ fn is_regular_update(doc: &CosDoc<'_>, file: &[u8], start: usize) -> Result<bool
             }
             _ => {
                 let data_end = if list.xref == (XrefKind::Stream { offset }) {
-                    data_end(file, offset, &list.trailer)
+                    list_end(file, offset, &list.trailer)
                 } else {
                     match listed_object(doc, word, offset)? {
                         Some(Indirect::Stream(stream)) => {
@@ -169,7 +219,7 @@ fn listed_object(doc: &CosDoc<'_>, word: &[u8], offset: u64) -> Result<Option<In
     }
 }
 
-fn data_end(file: &[u8], offset: u64, dict: &Dict) -> Option<usize> {
+fn list_end(file: &[u8], offset: u64, dict: &Dict) -> Option<usize> {
     let len = usize::try_from(dict.get_int(b"Length")?).ok()?;
     let mut lexer = Lexer::new(file, usize::try_from(offset).ok()?);
     lexer.find(|(_, token)| *token == Token::Word(b"stream"))?;

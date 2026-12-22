@@ -210,7 +210,16 @@ fn literal_bytes(text: &[u8]) -> Vec<u8> {
 pub(crate) fn only_value(bytes: &[u8], offset: usize, key: &[u8]) -> Option<Range<usize>> {
     let mut lexer = Lexer::new(bytes, offset);
     let header = [lexer.next()?, lexer.next()?, lexer.next()?];
-    if header[2].1 != Token::Word(b"obj") || lexer.next()?.1 != Token::DictStart {
+    if header[2].1 != Token::Word(b"obj") {
+        return None;
+    }
+    only_entry(&mut lexer, key)
+}
+
+/// Reads a dictionary to its end, and returns the value of a key that occurs
+/// one time.
+pub(crate) fn only_entry(lexer: &mut Lexer<'_>, key: &[u8]) -> Option<Range<usize>> {
+    if lexer.next()?.1 != Token::DictStart {
         return None;
     }
     let mut found = None;
@@ -220,7 +229,7 @@ pub(crate) fn only_value(bytes: &[u8], offset: usize, key: &[u8]) -> Option<Rang
             Token::Name(name) => name == key,
             _ => return None,
         };
-        let value = value(&mut lexer)?;
+        let value = value(lexer)?;
         if is_key && found.replace(value).is_some() {
             return None;
         }

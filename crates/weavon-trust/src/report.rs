@@ -111,6 +111,8 @@ pub enum UnverifiedReason {
 pub enum ChangeKind {
     /// Certificates and revocation data for a later check (`/DSS`).
     ValidationData,
+    /// The PDF version of the document, or its extensions.
+    Version,
     /// The metadata of the document.
     Metadata,
     /// A time stamp of the document.
@@ -130,7 +132,9 @@ impl ChangeKind {
             ChangeKind::ValidationData | ChangeKind::Metadata | ChangeKind::Timestamp => {
                 Permission::NoChange
             }
-            ChangeKind::Signature | ChangeKind::FieldValue => Permission::FillForms,
+            ChangeKind::Version | ChangeKind::Signature | ChangeKind::FieldValue => {
+                Permission::FillForms
+            }
             ChangeKind::Annotation => Permission::Annotate,
         }
     }

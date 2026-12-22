@@ -4,20 +4,27 @@ mod content;
 mod font;
 mod form;
 mod geometry;
+mod ink;
 mod overlay;
 mod paint;
+mod path;
 mod structure;
+mod text;
+mod thin;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use weavon_cos::{CosDoc, Dict, ObjRef, Page, Rect};
+use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page, Rect};
 
 use self::overlay::Overlay;
+use self::thin::ThinLine;
 use crate::budget::Budget;
 use crate::check::CheckLimits;
 use crate::error::Result;
 use crate::form::{Field, Rules, catalog, fields};
 use crate::report::{Change, ChangeKind, Finding, FindingKind, Permission};
+
+const ETSI_EXTENSION: &[u8] = b"ESIC";
 
 pub(crate) struct Diff<'a> {
     file: &'a [u8],
@@ -29,8 +36,11 @@ pub(crate) struct Diff<'a> {
     compared_apart: HashSet<ObjRef>,
     equal: HashSet<(ObjRef, ObjRef)>,
     budget: Budget,
-    reader_draws_values: bool,
+    /// The update turns `/NeedAppearances` on or off, so a reader can show a
+    /// different text for each field.
+    redraws_fields: bool,
     overlays: Vec<Overlay>,
+    thin_lines: BTreeMap<usize, Vec<(Option<ObjRef>, ThinLine)>>,
     findings: Vec<Finding>,
     changes: Vec<Change>,
 }
@@ -51,8 +61,9 @@ pub(crate) fn diff(
         compared_apart: HashSet::new(),
         equal: HashSet::new(),
         budget: Budget::new(limits.max_values),
-        reader_draws_values: false,
+        redraws_fields: false,
         overlays: Vec::new(),
+        thin_lines: BTreeMap::new(),
         findings: Vec::new(),
         changes: Vec::new(),
     };
@@ -70,6 +81,38 @@ fn sorted<T: Ord>(items: Vec<T>) -> Vec<T> {
         .collect::<BTreeSet<T>>()
         .into_iter()
         .collect()
+}
+
+/// A state of the file, and the state that the signer saw.
+#[derive(Clone, Copy)]
+struct Source<'d, 's> {
+    doc: &'d CosDoc<'s>,
+    signed: &'d CosDoc<'s>,
+}
+
+impl Source<'_, '_> {
+    fn is_signed(&self, object: &Object) -> bool {
+        object.as_reference().is_some_and(|r| {
+            let signed = self.signed.xref_entry(r.num);
+            signed.is_some() && signed == self.doc.xref_entry(r.num)
+        })
+    }
+}
+
+impl<'a> Diff<'a> {
+    fn signed(&self) -> Source<'a, 'a> {
+        Source {
+            doc: self.before,
+            signed: self.before,
+        }
+    }
+
+    fn updated(&self) -> Source<'a, 'a> {
+        Source {
+            doc: self.after,
+            signed: self.before,
+        }
+    }
 }
 
 impl Diff<'_> {
@@ -136,8 +179,10 @@ impl Diff<'_> {
         for key in self.changed_keys(&before, &after, &[b"AcroForm", b"StructTreeRoot"])? {
             let object = after.get_ref(&key);
             match key.as_slice() {
-                b"DSS" | b"Extensions" | b"Version" => {
-                    self.change(ChangeKind::ValidationData, object, None);
+                b"DSS" => self.change(ChangeKind::ValidationData, object, None),
+                b"Extensions" | b"Version" => {
+                    let kind = self.version_change(&key, &before, &after)?;
+                    self.change(kind, object, None);
                 }
                 b"Metadata" => self.change(ChangeKind::Metadata, object, None),
                 b"Pages" => self.finding(FindingKind::PageTree, object, None),
@@ -146,6 +191,20 @@ impl Diff<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A tool that adds validation data or a time stamp also names the
+    /// extension of ETSI EN 319 142-1 that permits them.
+    fn version_change(&mut self, key: &[u8], before: &Dict, after: &Dict) -> Result<ChangeKind> {
+        let old = self.budget.dict(self.before, before.get(key))?;
+        let new = self.budget.dict(self.after, after.get(key))?;
+        let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+        let names_etsi = new.get(ETSI_EXTENSION).is_some();
+        let is_same = self.changed_keys(&old, &new, &[ETSI_EXTENSION])?.is_empty();
+        Ok(match names_etsi && is_same {
+            true => ChangeKind::ValidationData,
+            false => ChangeKind::Version,
+        })
     }
 
     fn page_list(&mut self, before: &[Page], after: &[Page]) {
