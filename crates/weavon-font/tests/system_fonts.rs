@@ -477,7 +477,7 @@ impl<'a> ttf_parser::colr::Painter<'a> for StepRecorder {
 
 fn our_steps(ops: &[PaintOp]) -> Steps {
     // `ttf-parser` keeps 8 bits of the alpha value and drops the fraction.
-    let bytes = |c: Color| [c.red, c.green, c.blue, (c.alpha * 255.0 + 1e-3) as u8];
+    let bytes = |c: Color| [c.red, c.green, c.blue, (c.alpha * 255.0) as u8];
     let line_text = |line: &weavon_font::ColorLine| {
         let stops = stops_text(line.stops.iter().map(|s| (s.offset, bytes(s.color))));
         format!("{:?} {stops}", line.extend)
