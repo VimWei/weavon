@@ -168,8 +168,15 @@ pub(crate) fn read_capped(input: &mut dyn Read, limits: &CosLimits) -> Result<Ve
     Ok(out)
 }
 
+const FIRST_READ: usize = 8 * 1024;
+
 fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Result<()> {
     let cap = limits.max_decoded_len;
+    // The output that a damaged stream keeps with the repair policy depends
+    // on the size of each read, so only the strict policy reads in large parts.
+    if limits.policy == ParsePolicy::Strict {
+        out.reserve(FIRST_READ);
+    }
     let result = input.take(cap.saturating_add(1)).read_to_end(out);
     if out.len() as u64 > cap {
         return Err(CosError::Limit(Limit::DecodedLen).into());
