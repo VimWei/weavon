@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use weavon_font::{
     EmbeddingPermission, Face, FontLimits, GlyphId, MathCorner, MathStretch, MathTable,
+    VariationSetting,
 };
 
 /// The folders that hold the fonts of macOS, Linux and Windows, and the test
@@ -311,4 +312,62 @@ fn math_table_matches_the_other_parser() {
         assert!(checked >= 1, "macOS has STIX Two Math");
     }
     println!("{checked} faces with a MATH table");
+}
+
+#[test]
+fn variations_match_the_other_parser() {
+    let checked = for_each_face(|name, ours, theirs| {
+        let variations = ours.variations().expect("variations");
+        assert_eq!(variations.is_some(), theirs.is_variable(), "{name}");
+        let Some(variations) = variations else {
+            return false;
+        };
+        // `ttf-parser` 0.25.1 does not read the hidden flag from bit 0, so the
+        // comparison leaves the flag out.
+        let mine: Vec<_> = variations
+            .axes()
+            .map(|a| {
+                let range = [a.min, a.default, a.max].map(|v| v as f32);
+                (a.tag, range, a.name_id)
+            })
+            .collect();
+        let other: Vec<_> = theirs
+            .variation_axes()
+            .into_iter()
+            .map(|a| {
+                let range = [a.min_value, a.def_value, a.max_value];
+                (a.tag.to_bytes(), range, a.name_id)
+            })
+            .collect();
+        assert_eq!(mine, other, "{name}");
+        for axis in variations.axes() {
+            for step in 0..=20 {
+                let share = f64::from(step) / 20.0;
+                let value = (axis.min + (axis.max - axis.min) * share).round();
+                let mut moved = theirs.clone();
+                moved.set_variation(ttf_parser::Tag::from_bytes(&axis.tag), value as f32);
+                let position = variations.normalize(&[VariationSetting {
+                    tag: axis.tag,
+                    value,
+                }]);
+                let other = moved.variation_coordinates();
+                assert_eq!(position.len(), other.len(), "{name}");
+                // `ttf-parser` drops the fraction of the position before it
+                // applies `avar`. This crate rounds as the specification
+                // tells, so the last digits can differ.
+                for (mine, other) in position.iter().zip(other) {
+                    assert!(
+                        mine.0.abs_diff(other.get()) <= 3,
+                        "{name} axis {:?} at {value}: {} and {}",
+                        axis.tag,
+                        mine.0,
+                        other.get()
+                    );
+                }
+            }
+        }
+        true
+    });
+    println!("{checked} variable faces");
+    assert!(checked >= 1, "the repository has a variable font");
 }

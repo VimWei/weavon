@@ -34,6 +34,7 @@ mod runs;
 mod shape;
 mod subset;
 mod text;
+mod variations;
 
 pub use collection::{Collection, FaceStyle};
 pub use embedding::{EmbeddingMethod, EmbeddingPermission, EmbeddingRights};
@@ -56,6 +57,9 @@ pub use text::{
     BidiRun, BreakOpportunity, Direction, LineBreakStrictness, WordBreak, is_indivisible_pair,
     is_no_line_end, is_no_line_start, line_break_opportunities, line_break_opportunities_with,
     needs_complex_shaper, paragraph_direction, reorder_bidi,
+};
+pub use variations::{
+    NamedInstance, NormalizedCoordinate, VariationAxis, VariationSetting, Variations,
 };
 
 #[cfg(test)]

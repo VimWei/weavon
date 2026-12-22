@@ -9,6 +9,7 @@ mod collection;
 mod embedding;
 mod fallback;
 mod math;
+mod variations;
 
 fn u16s(values: &[u16]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()

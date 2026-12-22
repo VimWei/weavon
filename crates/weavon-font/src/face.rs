@@ -188,6 +188,9 @@ pub(crate) mod tag {
     pub(crate) const SFNT: [u8; 4] = *b"sfnt";
     pub(crate) const DSIG: [u8; 4] = *b"DSIG";
     pub(crate) const MATH: [u8; 4] = *b"MATH";
+    pub(crate) const FVAR: [u8; 4] = *b"fvar";
+    pub(crate) const AVAR: [u8; 4] = *b"avar";
+    pub(crate) const GVAR: [u8; 4] = *b"gvar";
 }
 
 /// The location of a table in the font file.
