@@ -9,8 +9,8 @@ use weavon_core::CompatMode;
 use weavon_core::cfb;
 
 use super::directory::{
-    Directory, Entry, check_declared_count, ends_file, eocd_start, extra_field, missing_directory,
-    next_eocd, orphans_data, parse_directory, set_entry_ends,
+    Directory, EndRecord, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
+    orphans_data, parse_directory, set_entry_ends,
 };
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
@@ -100,9 +100,21 @@ impl<'a> Archive<'a> {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
             };
-            check_declared_count(bytes, eocd, limits.max_entries)?;
             saw_eocd |= ends_file(bytes, eocd);
-            if let Some(dir) = parse_directory(bytes, eocd).filter(|dir| !orphans_data(bytes, dir))
+            // A search past a damaged ZIP64 tail would find the end record of
+            // an archive in the entry data.
+            let Some(record) = EndRecord::read(bytes, eocd) else {
+                break;
+            };
+            if record.declared > limits.max_entries as u64 {
+                return Err(ArchiveError::TooManyEntries {
+                    count: usize::try_from(record.declared).unwrap_or(usize::MAX),
+                    limit: limits.max_entries,
+                }
+                .into());
+            }
+            if let Some(dir) =
+                parse_directory(bytes, &record).filter(|dir| !orphans_data(bytes, dir))
             {
                 directory = Some(dir);
                 break;

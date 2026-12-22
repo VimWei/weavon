@@ -28,8 +28,6 @@ pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]
-use directory::zip64_eocd;
-#[cfg(test)]
 use reader::next_zip_buffer_extra;
 #[cfg(test)]
 use writer::deflate_into;
@@ -936,10 +934,7 @@ mod tests {
         buf[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
             Archive::open(&buf, limits).err(),
-            Some(ArchiveError::TooManyEntries {
-                count: 65_535,
-                limit: 100
-            })
+            Some(ArchiveError::NoCentralDirectory)
         );
     }
 
@@ -1714,7 +1709,10 @@ mod tests {
         let bytes = writer.finish().unwrap();
         let eocd = bytes.len() - EOCD_LEN;
         assert_eq!(le_u16(&bytes, eocd + 10), Some(SENTINEL16));
-        assert!(zip64_eocd(&bytes, eocd).is_some());
+        assert_eq!(
+            le_u32(&bytes, eocd - ZIP64_LOCATOR_LEN),
+            Some(ZIP64_LOCATOR_SIG)
+        );
         let limits = ArchiveLimits {
             max_entries: count,
             ..ArchiveLimits::default()
