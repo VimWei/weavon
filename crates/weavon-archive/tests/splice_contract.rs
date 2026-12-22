@@ -9,7 +9,6 @@ use weavon_archive::xml::{Splice, SpliceError, Splices};
 
 const INPUT: &[u8] = b"abcd";
 
-/// The result of each push, and the output of the edits that are in the set.
 #[derive(Clone)]
 struct Run {
     pushes: Vec<Result<(), SpliceError>>,
@@ -108,7 +107,6 @@ fn each_sequence(edits: &[Splice], len: usize, visit: &mut impl FnMut(&[Splice])
     extend(edits, len, &mut Vec::new(), visit);
 }
 
-/// One edit for each pair of `points` and each of `new_bytes`.
 fn edits(points: &[usize], new_bytes: &[&[u8]]) -> Vec<Splice> {
     let mut edits = Vec::new();
     for &start in points {

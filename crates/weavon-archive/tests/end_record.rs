@@ -119,9 +119,6 @@ fn central_header(name: &str, data: &[u8], offset: usize, comment: &[u8]) -> Vec
     [&out, name.as_bytes(), comment].concat()
 }
 
-/// The archive `outer` with the stored entry `outer.txt`. Its data holds a
-/// directory of `inner.txt` with an own ZIP64 record, and its comment holds a
-/// locator for that record.
 struct TwoDirectories {
     prefix: &'static [u8],
     inner_count: u64,
@@ -263,13 +260,11 @@ fn a_comment_that_names_no_zip64_record_is_only_a_comment() {
     }
 }
 
-/// The writer gives this archive a ZIP64 tail, because its last name looks
-/// like a ZIP64 locator.
+const NAME_LIKE_A_LOCATOR: &str = "PK\u{6}\u{7}0123456789abcdef";
+
 fn with_a_zip64_tail() -> Vec<u8> {
     let mut writer = ArchiveWriter::new();
-    writer
-        .write_stored("PK\u{6}\u{7}0123456789abcdef", b"data")
-        .unwrap();
+    writer.write_stored(NAME_LIKE_A_LOCATOR, b"data").unwrap();
     writer.finish().unwrap()
 }
 

@@ -15,7 +15,7 @@ use super::directory::{
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
     FLAGS_MUST_MATCH, Fields, LOCAL_SIG, MAX_EOCD_ATTEMPTS, RATIO_CHECK_MIN_BYTES, SENTINEL32,
-    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, sequential,
+    STORED, ZIP64_EXTRA_ID, corrupt, crc32_bytes, excess_ratio, sequential,
 };
 
 /// How an [`Archive`] found its entries.
@@ -36,7 +36,6 @@ pub struct Archive<'a> {
     pub(super) layout: Layout,
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
-    /// The position of the end record.
     eocd: usize,
     used: u64,
 }
@@ -105,17 +104,17 @@ impl<'a> Archive<'a> {
                 break;
             };
             saw_eocd |= ends_file(bytes, eocd);
-            // A search past a damaged ZIP64 tail would find the end record of
+            // A search past a damaged ZIP64 tail can find the end record of
             // an archive in the entry data.
             let Some(record) = EndRecord::read(bytes, eocd) else {
                 break;
             };
-            if record.declared > limits.max_entries as u64 {
+            if record.largest_count > limits.max_entries as u64 {
                 let error = ArchiveError::TooManyEntries {
-                    count: usize::try_from(record.declared).unwrap_or(usize::MAX),
+                    count: usize::try_from(record.largest_count).unwrap_or(usize::MAX),
                     limit: limits.max_entries,
                 };
-                if record.has_room(bytes) {
+                if record.has_room_for_each_entry(bytes) {
                     return Err(error.into());
                 }
                 too_many.get_or_insert(error);
@@ -282,7 +281,7 @@ impl<'a> Archive<'a> {
         compressed: u64,
         remaining_total: u64,
     ) -> Result<(), ArchiveError> {
-        if let Some((ratio, limit)) = self.limits.excess_ratio(declared, compressed) {
+        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, declared, compressed) {
             return Err(ArchiveError::CompressionRatioExceeded {
                 name: name.into_text(),
                 ratio,
@@ -339,7 +338,7 @@ impl<'a> Archive<'a> {
                 limit: self.limits.max_entry,
             });
         }
-        if let Some((ratio, limit)) = self.limits.excess_ratio(actual, compressed) {
+        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, actual, compressed) {
             return Err(ArchiveError::CompressionRatioExceeded {
                 name: name.into_text(),
                 ratio,

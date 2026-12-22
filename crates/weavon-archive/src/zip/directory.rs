@@ -49,15 +49,12 @@ pub(super) fn eocd_start(bytes: &[u8]) -> (Option<usize>, usize) {
     (bytes.len().checked_sub(EOCD_LEN), first)
 }
 
-/// The central directory that the end records describe.
 pub(super) struct EndRecord {
     count: u64,
-    /// The larger of the two entry counts, for this disk and in total.
-    pub(super) declared: u64,
+    pub(super) largest_count: u64,
     size: u64,
     offset: u64,
-    /// The start of the first end record, which is the directory end.
-    end: usize,
+    directory_end: usize,
 }
 
 impl EndRecord {
@@ -73,10 +70,10 @@ impl EndRecord {
         let Some((record, locator)) = zip64_record(bytes, eocd) else {
             return Some(Self {
                 count,
-                declared: count.max(disk_count),
+                largest_count: count.max(disk_count),
                 size,
                 offset,
-                end: eocd,
+                directory_end: eocd,
             });
         };
 
@@ -89,8 +86,8 @@ impl EndRecord {
         let [disk_count, count] = [fields.u64()?, fields.u64()?];
         let [size, offset] = [fields.u64()?, fields.u64()?];
 
-        // The record size does not count its first 12 bytes (APPNOTE.TXT
-        // 4.3.14.1). The locator directly follows the record (4.3.6).
+        // The record size does not count the signature and the size field
+        // (APPNOTE.TXT 4.3.14.1). The locator directly follows the record (4.3.6).
         let ends_at_locator = record_size.checked_add(12) == Some((locator - record) as u64);
         let one_disk = record_disk == 0 && disk == 0 && directory_disk == 0 && disks <= 1;
         // A field of the end record holds the ZIP64 value, or the sentinel
@@ -105,33 +102,29 @@ impl EndRecord {
                 .all(|(short, value)| u64::from(short) == SENTINEL32 || u64::from(short) == value);
         (named == record as u64 && ends_at_locator && one_disk && agrees).then_some(Self {
             count,
-            declared: count.max(disk_count),
+            largest_count: count.max(disk_count),
             size,
             offset,
-            end: record,
+            directory_end: record,
         })
     }
 
-    /// Returns the directory bytes, the directory start, and the number of
-    /// bytes in front of the archive. Such bytes, for example a self-extractor
-    /// stub, move every offset by the same amount.
+    /// Bytes in front of the archive, for example a self-extractor stub, move
+    /// every offset by the same amount.
     fn directory<'a>(&self, bytes: &'a [u8]) -> Option<(&'a [u8], u64, u64)> {
-        let start = (self.end as u64).checked_sub(self.size)?;
+        let start = (self.directory_end as u64).checked_sub(self.size)?;
         let prefix = start.checked_sub(self.offset)?;
-        let directory = bytes.get(usize::try_from(start).ok()?..self.end)?;
+        let directory = bytes.get(usize::try_from(start).ok()?..self.directory_end)?;
         Some((directory, start, prefix))
     }
 
-    /// Returns `true` when the directory has room for the declared entries.
-    pub(super) fn has_room(&self, bytes: &[u8]) -> bool {
-        self.directory(bytes)
-            .is_some_and(|(directory, ..)| self.declared <= (directory.len() / CENTRAL_LEN) as u64)
+    pub(super) fn has_room_for_each_entry(&self, bytes: &[u8]) -> bool {
+        self.directory(bytes).is_some_and(|(directory, ..)| {
+            self.largest_count <= (directory.len() / CENTRAL_LEN) as u64
+        })
     }
 }
 
-/// Returns the positions of the ZIP64 record and of its locator before
-/// `eocd`. The record is where the locator says, or directly before the
-/// locator. Bytes that look like a locator with no record are a comment.
 fn zip64_record(bytes: &[u8], eocd: usize) -> Option<(usize, usize)> {
     let locator = eocd.checked_sub(ZIP64_LOCATOR_LEN)?;
     if le_u32(bytes, locator)? != ZIP64_LOCATOR_SIG {
@@ -172,7 +165,6 @@ pub(super) struct Directory<'a> {
     pub(super) start: u64,
 }
 
-/// Parses the central directory that `record` describes.
 pub(super) fn parse_directory<'a>(bytes: &'a [u8], record: &EndRecord) -> Option<Directory<'a>> {
     let (directory, start, prefix) = record.directory(bytes)?;
     let count = usize::try_from(record.count).ok()?;

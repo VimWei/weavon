@@ -103,14 +103,12 @@ impl ArchiveLimits {
             max_ratio: Some(1_000),
         }
     }
+}
 
-    /// Returns the ratio and its limit when an entry of `size` bytes has a
-    /// ratio above `max_ratio`.
-    fn excess_ratio(&self, size: u64, compressed: u64) -> Option<(u64, u64)> {
-        let limit = self.max_ratio?;
-        let ratio = size.div_ceil(compressed.max(1));
-        (size > RATIO_CHECK_MIN_BYTES && ratio > limit).then_some((ratio, limit))
-    }
+fn excess_ratio(max_ratio: Option<u64>, size: u64, compressed: u64) -> Option<(u64, u64)> {
+    let limit = max_ratio?;
+    let ratio = size.div_ceil(compressed.max(1));
+    (size > RATIO_CHECK_MIN_BYTES && ratio > limit).then_some((ratio, limit))
 }
 
 impl Default for ArchiveLimits {

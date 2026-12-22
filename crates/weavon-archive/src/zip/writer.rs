@@ -12,8 +12,8 @@ use super::raw::RawEntry;
 use super::{
     ArchiveError, ArchiveLimits, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX,
     LOCAL_SIG, SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG,
-    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, le_u32, put16, put32, put64,
-    write_error,
+    ZIP64_EXTRA_ID, ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, excess_ratio, le_u32, put16,
+    put32, put64, write_error,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,9 +161,7 @@ pub struct ArchiveWriter {
     names: HashSet<Vec<u8>>,
     max_input: u64,
     remaining_input: u64,
-    /// The writer stores an entry that a reader with these limits refuses
-    /// when it is deflated.
-    reader_limits: Option<ArchiveLimits>,
+    max_ratio: Option<u64>,
 }
 
 impl Default for ArchiveWriter {
@@ -187,13 +185,13 @@ impl ArchiveWriter {
             names: HashSet::new(),
             max_input: max,
             remaining_input: max,
-            reader_limits: None,
+            max_ratio: None,
         }
     }
 
     pub(super) fn for_reader(limits: ArchiveLimits) -> Self {
         Self {
-            reader_limits: Some(limits),
+            max_ratio: limits.max_ratio,
             ..Self::with_input_limit(limits.max_total)
         }
     }
@@ -348,11 +346,10 @@ impl ArchiveWriter {
                 return Err(write_error(error.to_string()));
             }
             record.compressed = (self.out.len() - data_start) as u64;
-            let refused = self
-                .reader_limits
-                .and_then(|limits| limits.excess_ratio(uncompressed, record.compressed))
-                .is_some();
-            if refused || (method == Method::Smallest && record.compressed >= uncompressed) {
+            let above_max_ratio =
+                excess_ratio(self.max_ratio, uncompressed, record.compressed).is_some();
+            if above_max_ratio || (method == Method::Smallest && record.compressed >= uncompressed)
+            {
                 self.out.truncate(start);
                 record.method = STORED;
                 record.compressed = uncompressed;

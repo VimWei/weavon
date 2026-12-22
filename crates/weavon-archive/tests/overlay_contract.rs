@@ -260,8 +260,6 @@ fn source(parts: &[Part]) -> Vec<u8> {
     out
 }
 
-/// The local and central headers that the writer gives a new part. The
-/// offset in the central header is zero.
 fn new_headers(
     name: &str,
     stored: bool,
@@ -290,14 +288,12 @@ fn new_headers(
     [local, central]
 }
 
-/// The bytes after a central directory of `count` entries. A ZIP64 record
-/// and its locator separate a comment that looks like a locator from the end
-/// record.
 fn tail(count: usize, directory: &[u8], start: usize) -> Vec<u8> {
     let place = Some((directory.len() as u32, start as u32));
     let end = end_record(count as u16, place);
     let last = directory.len().saturating_sub(LOCATOR_LEN);
-    if !directory[last..].starts_with(b"PK\x06\x07") {
+    let ends_like_a_locator = directory[last..].starts_with(b"PK\x06\x07");
+    if !ends_like_a_locator {
         return end;
     }
     let record = zip64_end_record(count as u32, place);
@@ -419,14 +415,15 @@ impl<'a> Model<'a> {
                 (State::New(bytes), _) => {
                     let time = part.map_or(DEFAULT_TIME, |_| SOURCE_TIME);
                     let data = entry.data();
-                    let [header, central] = new_headers(name, stored, time, data, &bytes);
+                    let [header, central_without_offset] =
+                        new_headers(name, stored, time, data, &bytes);
                     if !local.starts_with(&[&header, data].concat()) {
                         return Err(format!("{name} has a wrong local header"));
                     }
                     if archive.read_index(idx).map_err(fail)? != bytes {
                         return Err(format!("{name} does not have its new bytes"));
                     }
-                    (central, header.len() + data.len())
+                    (central_without_offset, header.len() + data.len())
                 }
                 _ => return Err(format!("{name} is not a part")),
             };
@@ -486,7 +483,6 @@ fn names_a_zip64_record(bytes: &[u8], locator: &[u8]) -> bool {
         .is_some_and(|record| record.starts_with(b"PK\x06\x06"))
 }
 
-/// The part of a written package before its ZIP64 tail, if it has one.
 fn before_zip64_tail(bytes: &[u8]) -> Option<&[u8]> {
     let (package, tail) = bytes.split_at_checked(bytes.len().checked_sub(ZIP64_END_LEN)?)?;
     tail.starts_with(b"PK\x06\x06").then_some(package)
