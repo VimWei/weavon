@@ -94,10 +94,13 @@ pub use text::{
     has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,
 };
-pub use weavon_ast::{
-    json::{show_char, show_string},
-    text_from,
-};
+pub use weavon_ast::json::{show_char, show_string};
+
+/// Converts a string slice to document text through one shared function.
+#[inline(always)]
+pub fn text_from(s: &str) -> weavon_ast::Text {
+    weavon_ast::text_from(s)
+}
 
 /// Converts a string to document text through a shared function.
 /// This keeps one panic location for each input type.
