@@ -83,6 +83,32 @@ fn a_gap_other_than_the_signature_breaks_the_signature() {
     assert!(matches!(with([a, b, c, d]), Integrity::Intact { .. }));
 }
 
+#[test]
+fn a_byte_range_with_another_value_than_four_integers_is_broken() {
+    let signed = sign(&Base::contract().build());
+    let start = find(&signed, "/ByteRange [") + 12;
+    let end = start + find(&signed[start..], "/");
+    let text = String::from_utf8(signed[start..end].to_vec()).unwrap();
+    let numbers = text.trim_end().trim_end_matches(']').split(' ');
+    let [a, b, c, d] = numbers.collect::<Vec<_>>()[..] else {
+        panic!("{text}");
+    };
+    let expected = Integrity::Broken(BrokenReason::ByteRange(ByteRangeError::NotFourIntegers));
+    for array in [
+        format!("{a}/x {b}(a){c} {d}]"),
+        format!("{a} {b} {c} {d} true]"),
+        format!("{a} {b} {c} {d}.0]"),
+        format!("{a} {b} {c}]"),
+        format!("{a} {b} {c} {d} 0]"),
+        "]".to_owned(),
+    ] {
+        let mut changed = signed.clone();
+        changed[start..end].fill(b' ');
+        changed[start..start + array.len()].copy_from_slice(array.as_bytes());
+        assert_eq!(check(&changed)[0].integrity, expected, "{array}");
+    }
+}
+
 fn with_dictionary(old: &str, new: &str) -> Integrity {
     assert_eq!(old.len(), new.len());
     let mut signed = sign(&Base::contract().build());

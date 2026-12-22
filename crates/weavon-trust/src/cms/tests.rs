@@ -1,9 +1,9 @@
 //! Checks against the values that OpenSSL made (`tools/make_fixtures.sh`).
 
 use super::*;
-use crate::asn1::oid;
 use crate::asn1::writer::{self, sequence};
-use crate::crypto::{BuiltinVerifier, Curve, Ed25519Backend, HashAlgorithm, PublicKey};
+use crate::asn1::{NULL, oid};
+use crate::crypto::{BuiltinVerifier, Curve, Ed25519Backend, HashAlgorithm, KeyBackend, PublicKey};
 use crate::x509::{PathError, TrustAnchors};
 
 const MESSAGE: &[u8] = b"The signed bytes of a PDF file.";
@@ -341,6 +341,226 @@ fn a_signature_of_a_key_backend_is_valid() {
     let signer = check(&cms, MESSAGE).unwrap();
     assert_eq!(signer.certificate, certificate("signer"));
     assert_eq!(check(&cms, b"other").unwrap_err(), CmsError::WrongDigest);
+}
+
+/// Changes the content of the value at `path`, which gives the number of a
+/// part at each level.
+fn edit(der: &[u8], path: &[usize], change: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    let whole = Reader::new(der).any().unwrap();
+    let Some((&number, path)) = path.split_first() else {
+        return writer::tlv(whole.tag, &change(whole.value));
+    };
+    let mut parts = Reader::new(whole.value);
+    let mut out = Vec::new();
+    for at in 0.. {
+        if parts.is_empty() {
+            break;
+        }
+        let part = parts.any().unwrap().whole;
+        match at == number {
+            true => out.extend(edit(part, path, change)),
+            false => out.extend_from_slice(part),
+        }
+    }
+    writer::tlv(whole.tag, &out)
+}
+
+fn append(der: &[u8], path: &[usize], more: &[u8]) -> Vec<u8> {
+    edit(der, path, &|value| [value, more].concat())
+}
+
+const SIGNED_DATA: &[usize] = &[1, 0];
+const DIGEST_ALGORITHMS: &[usize] = &[1, 0, 1];
+const CERTIFICATES: &[usize] = &[1, 0, 3];
+const SIGNER: &[usize] = &[1, 0, 4, 0];
+const SIGNER_DIGEST_ALGORITHM: &[usize] = &[1, 0, 4, 0, 2];
+const ATTRIBUTES: &[usize] = &[1, 0, 4, 0, 3];
+const SIGNATURE_ALGORITHM: &[usize] = &[1, 0, 4, 0, 4];
+
+fn ed25519_signature() -> Vec<u8> {
+    let key = Ed25519Backend::new([7; 32], [data("signer.der"), data("issuing.der")]);
+    let digest = HashAlgorithm::Sha512.digest(MESSAGE);
+    signed_data(&key, &certificate("signer"), &digest).unwrap()
+}
+
+/// Signs the attributes of `cms` again, after a change of them.
+fn sign_again(cms: &[u8]) -> Vec<u8> {
+    let key = Ed25519Backend::new([7; 32], Vec::new());
+    let mut part = cms;
+    for &number in ATTRIBUTES {
+        let mut parts = Reader::new(Reader::new(part).any().unwrap().value);
+        for _ in 0..number {
+            parts.any().unwrap();
+        }
+        part = parts.any().unwrap().whole;
+    }
+    let attributes = writer::tlv(SET, Reader::new(part).any().unwrap().value);
+    let signature = key.sign(&attributes).unwrap();
+    edit(cms, &[SIGNER, &[5]].concat(), &|_| signature.clone())
+}
+
+/// Returns the number of the attribute `id` of `cms`.
+fn attribute(cms: &[u8], id: &[u8]) -> usize {
+    let attributes = SignedData::from_der(cms).unwrap().signer.attributes;
+    let signed = attributes.unwrap().signed;
+    let mut parts = Reader::new(&signed).enter(SET).unwrap();
+    (0..)
+        .find(|_| parts.enter(SEQUENCE).unwrap().expect(OID).unwrap().value == id)
+        .unwrap()
+}
+
+fn is_valid(cms: &[u8]) -> bool {
+    SignedData::from_der(cms)
+        .is_ok_and(|cms| cms.verify(oid::DATA, MESSAGE, &BuiltinVerifier).is_ok())
+}
+
+#[test]
+fn more_data_in_a_signature_is_refused() {
+    let cms = ed25519_signature();
+    assert!(is_valid(&sign_again(&cms)));
+    let of_certificate = attribute(&cms, oid::SIGNING_CERTIFICATE_V2);
+    let named = |path: &[usize]| [ATTRIBUTES, &[of_certificate], path].concat();
+    let accepted: Vec<&str> = [
+        ("ContentInfo", vec![]),
+        ("the content of ContentInfo", vec![1]),
+        ("SignedData", SIGNED_DATA.to_vec()),
+        ("EncapsulatedContentInfo", [SIGNED_DATA, &[2]].concat()),
+        ("SignerInfo", SIGNER.to_vec()),
+        ("IssuerAndSerialNumber", [SIGNER, &[1]].concat()),
+        ("the digest algorithm", SIGNER_DIGEST_ALGORITHM.to_vec()),
+        ("the signature algorithm", SIGNATURE_ALGORITHM.to_vec()),
+        ("Attribute", named(&[])),
+        ("the values of SigningCertificateV2", named(&[1])),
+        ("SigningCertificateV2", named(&[1, 0])),
+        ("ESSCertIDv2", named(&[1, 0, 0, 0])),
+    ]
+    .into_iter()
+    .filter(|(_, path)| is_valid(&sign_again(&append(&cms, path, &[NULL, 0, NULL, 0]))))
+    .map(|(name, _)| name)
+    .collect();
+    assert_eq!(accepted, [""; 0]);
+}
+
+#[test]
+fn the_digest_algorithm_of_the_signer_is_in_the_list() {
+    let cms = ed25519_signature();
+    let sha256 = sequence(&[&writer::oid(oid::SHA256), &writer::null()]);
+    let sha512 = sequence(&[&writer::oid(oid::SHA512), &writer::null()]);
+    let with = |list: &[&[u8]]| edit(&cms, DIGEST_ALGORITHMS, &|_| list.concat());
+    assert!(is_valid(&with(&[&sha512])));
+    assert!(is_valid(&with(&[&sha256, &sha512])));
+    let found = [
+        is_valid(&with(&[&sha256])),
+        is_valid(&with(&[])),
+        is_valid(&with(&[&sha512, &[NULL, 0]])),
+    ];
+    assert_eq!(found, [false; 3]);
+}
+
+#[test]
+fn an_ed25519_signature_has_a_sha512_digest() {
+    let cms = ed25519_signature();
+    let of_digest = attribute(&cms, oid::MESSAGE_DIGEST);
+    let with = |hash: HashAlgorithm| {
+        let id = sequence(&[&writer::oid(hash.oid())]);
+        let cms = edit(&cms, DIGEST_ALGORITHMS, &|_| id.clone());
+        let cms = edit(&cms, SIGNER_DIGEST_ALGORITHM, &|_| writer::oid(hash.oid()));
+        let value = [ATTRIBUTES, &[of_digest, 1, 0]].concat();
+        is_valid(&sign_again(&edit(&cms, &value, &|_| hash.digest(MESSAGE))))
+    };
+    assert!(with(HashAlgorithm::Sha512));
+    assert!(!with(HashAlgorithm::Sha256));
+    assert!(!with(HashAlgorithm::Sha384));
+}
+
+#[test]
+fn a_pss_signature_has_the_trailer_of_rfc_8017() {
+    let cms = data("rsa-pss.p7s");
+    let parameters = [SIGNATURE_ALGORITHM, &[1]].concat();
+    let with = |more: &[u8]| is_valid(&append(&cms, &parameters, more));
+    let trailer = |number| writer::tlv(context(3), &writer::small_integer(number));
+    assert!(with(&[]));
+    assert!(with(&trailer(1)));
+    let found = [
+        with(&trailer(2)),
+        with(&writer::tlv(context(3), &[INTEGER, 1, 1, NULL, 0])),
+        with(&[NULL, 0]),
+    ];
+    assert_eq!(found, [false; 3]);
+}
+
+/// RFC 5035 (5.4.1): the first identifier names the certificate of the
+/// signer, and the others limit the certificates of its path.
+#[test]
+fn a_signature_can_name_the_certificates_of_its_path() {
+    let cms = ed25519_signature();
+    let of_certificate = attribute(&cms, oid::SIGNING_CERTIFICATE_V2);
+    let list = [ATTRIBUTES, &[of_certificate, 1, 0, 0]].concat();
+    let length_with = |digest: &[u8]| {
+        let id = sequence(&[&writer::octets(digest)]);
+        let cms = SignedData::from_der(&sign_again(&append(&cms, &list, &id))).unwrap();
+        let signer = cms.verify(oid::DATA, MESSAGE, &BuiltinVerifier).unwrap();
+        TrustAnchors::new([certificate("root")])
+            .path(
+                &signer.certificate,
+                &cms.certificates,
+                IN_2026,
+                &BuiltinVerifier,
+            )
+            .map(|path| path.len())
+    };
+    let issuing = HashAlgorithm::Sha256.digest(&data("issuing.der"));
+    assert_eq!(length_with(&issuing), Ok(3));
+    assert_eq!(length_with(&[0; 32]), Err(PathError::NoTrustedIssuer));
+}
+
+#[test]
+fn a_damaged_certificate_other_than_the_one_of_the_signer_is_left_out() {
+    let cms = ed25519_signature();
+    let damaged = |number: usize| {
+        let validity = [CERTIFICATES, &[number, 0, 4]].concat();
+        edit(&cms, &validity, &|_| vec![NULL, 0])
+    };
+    assert!(is_valid(&damaged(1)));
+    assert!(SignedData::from_der(&damaged(0)).is_err());
+}
+
+#[test]
+fn a_time_stamp_has_the_form_of_rfc_3161() {
+    let token = SignedData::from_der(&data("timestamp.p7s")).unwrap();
+    let info = token.content.unwrap();
+    let time = |text: &[u8]| TimeStamp::from_der(&edit(&info, &[4], &|_| text.to_vec()));
+    let whole = time(b"20260602000000Z").unwrap();
+    assert_eq!(time(b"20260602000000.5Z").unwrap(), whole);
+    assert_eq!(time(b"20260602000000.123456Z").unwrap(), whole);
+    let accepted: Vec<&str> = [
+        ("letters", time(b"20260602000000.BADZ")),
+        ("a point only", time(b"20260602000000.Z")),
+        ("two points", time(b"20260602000000.1.2Z")),
+        ("second 60", time(b"20260602000060Z")),
+        ("no zone", time(b"20260602000000.5")),
+        (
+            "version 99",
+            TimeStamp::from_der(&edit(&info, &[0], &|_| vec![99])),
+        ),
+        (
+            "more data in the imprint",
+            TimeStamp::from_der(&append(&info, &[2], &[NULL, 0])),
+        ),
+        (
+            "more data at the end",
+            TimeStamp::from_der(&append(&info, &[], &[NULL, 0])),
+        ),
+        (
+            "more data after the value",
+            TimeStamp::from_der(&[&info[..], &[NULL, 0]].concat()),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, stamp)| stamp.is_ok())
+    .map(|(name, _)| name)
+    .collect();
+    assert_eq!(accepted, [""; 0]);
 }
 
 #[test]

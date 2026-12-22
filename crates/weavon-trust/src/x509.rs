@@ -1,4 +1,6 @@
 mod path;
+#[cfg(test)]
+mod tests;
 
 use crate::asn1::writer::{sequence, tlv};
 use crate::asn1::{
