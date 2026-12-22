@@ -210,7 +210,11 @@ impl<'a> Cursor<'a> {
             if len >= max_window {
                 return Err(CosError::Limit(Limit::StringLen));
             }
-            self.fill(if from == 0 { len * 4 } else { WINDOW })?;
+            self.fill(if from == 0 {
+                (len * 4).min(max_window)
+            } else {
+                WINDOW
+            })?;
         }
     }
 
