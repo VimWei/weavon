@@ -11,3 +11,5 @@ mod limits;
 mod overlays;
 mod shadow_attacks;
 mod signatures;
+mod structure;
+mod values;

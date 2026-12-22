@@ -7,12 +7,6 @@ use weavon_trust::{
     UnverifiedReason, Verdict, check_signatures,
 };
 
-fn findings(file: &[u8]) -> Vec<FindingKind> {
-    let report = &check(file)[0];
-    let kinds = report.findings.iter().map(|finding| finding.kind);
-    kinds.collect()
-}
-
 fn find(file: &[u8], text: &str) -> usize {
     let text = text.as_bytes();
     let mut windows = file.windows(text.len());
@@ -228,6 +222,35 @@ fn a_signature_can_forbid_a_change() {
     assert_eq!(findings(&commented), [refused(ChangeKind::Annotation)]);
     let commented = update(&certified(Permission::Annotate), note);
     assert_eq!(findings(&commented), []);
+}
+
+#[test]
+fn a_file_with_no_permitted_change_keeps_its_version() {
+    let certified = |permission| {
+        let kind = SignatureKind::Certification(permission);
+        sign_as(&Base::contract().build(), "first", kind)
+    };
+    let change = |file: &[u8], entries: &str| findings(&update(file, |u| u.edit(CATALOG, entries)));
+    let no_change = certified(Permission::NoChange);
+    let adobe = "/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 99>>>>";
+    let etsi = "/ESIC<</Type/DeveloperExtensions/BaseVersion/1.7/ExtensionLevel 1>>";
+    for entries in [
+        "<</Version/2.0>>".to_string(),
+        format!("<<{adobe}>>"),
+        format!("<</Version/2.0{adobe}>>"),
+        format!("<</Extensions<<{etsi}/ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>>>"),
+    ] {
+        let found = change(&no_change, &entries);
+        let is_refused = matches!(found[..], [FindingKind::NotPermitted(_)]);
+        assert!(is_refused, "{entries}, {found:?}");
+        assert_eq!(change(&certified(Permission::FillForms), &entries), []);
+    }
+    // A tool names the extension of ETSI EN 319 142-1 with validation data
+    // and time stamps, which `/P 1` permits.
+    assert_eq!(
+        change(&no_change, &format!("<</Extensions<<{etsi}>>>>")),
+        []
+    );
 }
 
 #[test]

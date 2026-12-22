@@ -1,8 +1,8 @@
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, ObjRef, Object, parse_object};
 use weavon_trust::{
-    CheckOptions, Ed25519Backend, HashAlgorithm, KeyBackend, SignatureDraft, SignatureKind,
-    SignatureReport, SigningPolicy, check_signatures,
+    CheckOptions, Ed25519Backend, FindingKind, HashAlgorithm, KeyBackend, SignatureDraft,
+    SignatureKind, SignatureReport, SigningPolicy, check_signatures,
 };
 
 pub(crate) const SIGNED_AT: i64 = 1_780_272_000;
@@ -18,6 +18,12 @@ pub(crate) fn signer() -> Ed25519Backend {
 
 pub(crate) fn check(file: &[u8]) -> Vec<SignatureReport> {
     check_signatures(file, &CheckOptions::default()).unwrap()
+}
+
+pub(crate) fn findings(file: &[u8]) -> Vec<FindingKind> {
+    let reports = check(file);
+    let found = reports[0].findings.iter().map(|finding| finding.kind);
+    found.collect()
 }
 
 pub(crate) fn object(text: &str) -> Object {

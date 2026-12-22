@@ -102,3 +102,58 @@ fn a_deep_stack_of_graphics_states_counts_as_opaque() {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].kind, FindingKind::Overlay);
 }
+
+#[test]
+fn the_data_of_a_stream_holds_no_update_of_the_file() {
+    let ends = "startxref\n0\n%%EOF\n".repeat(300);
+    let mut base = Base::contract();
+    base.stream(28, "", &ends);
+    base.stream(29, "", &format!("endstream\n{ends}"));
+    let text = format!("<</Length 31 0 R>>\nstream\n{ends}\nendstream");
+    base.set(30, &text);
+    base.set(31, &ends.len().to_string());
+    let signed = sign(&base.build());
+    assert_eq!(check(&signed)[0].verdict(), Verdict::Valid);
+
+    let updated = update(&signed, |u| {
+        u.add_stream("<<>>", &ends);
+    });
+    assert_eq!(check(&updated)[0].verdict(), Verdict::Valid);
+    let second = sign_as(&updated, "second", SignatureKind::Approval);
+    assert_eq!(check(&second).len(), 2);
+}
+
+#[test]
+fn a_file_with_too_many_updates_is_an_error() {
+    let signed = sign(&Base::contract().build());
+    let mut file = signed.clone();
+    file.extend("startxref\n0\n%%EOF\n".repeat(300).bytes());
+    assert_eq!(limit(&file, CheckLimits::default()), "max_revisions");
+}
+
+#[test]
+fn text_that_looks_like_a_stream_hides_no_update() {
+    for text in ["(1 0 obj <<>>\nstream\n)", "% 1 0 obj <<>> stream\n0"] {
+        let mut base = Base::contract();
+        base.set(28, text);
+        let signed = sign(&base.build());
+        let removed = update(&signed, |u| {
+            u.stream(28, "<<>>", "");
+            u.edit(CATALOG, "<</AcroForm null>>");
+            u.edit(PAGE_1, "<</Annots[12 0 R]>>");
+        });
+        let reports = check(&removed);
+        assert_eq!(reports.len(), 1, "{text}");
+        assert_eq!(reports[0].verdict(), Verdict::Changed, "{text}");
+    }
+}
+
+#[test]
+fn a_thin_border_on_a_large_page_is_in_the_limits() {
+    let signed = sign(&Base::contract().build());
+    let border = "<</Type/Annot/Subtype/Square/Rect[0 0 14400 14400]/BS<</W 1>>>>";
+    let file = update(&signed, |u| {
+        u.annotate(PAGE_1, border);
+    });
+    assert_eq!(check(&file)[0].verdict(), Verdict::Valid);
+}
