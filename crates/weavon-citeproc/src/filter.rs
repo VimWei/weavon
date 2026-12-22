@@ -304,8 +304,8 @@ fn process_citations_inner(
 /// an alias wins over an equal identifier (oracle).
 fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
     let key = Variable::new("other-ids");
-    let mut aliases = HashMap::new();
-    for reference in references {
+    let mut aliases: HashMap<String, usize> = HashMap::new();
+    for (index, reference) in references.iter().enumerate().rev() {
         let text = match reference.variables.get(&key) {
             Some(Val::Text(text)) => text.clone(),
             Some(Val::Fancy(inlines)) => stringify(inlines).into_string(),
@@ -313,14 +313,12 @@ fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citat
             _ => continue,
         };
         for alias in crate::style::haskell_words(&text) {
-            aliases
-                .entry(alias.to_owned())
-                .or_insert(reference.id.as_str());
+            aliases.insert(alias.to_owned(), index);
         }
     }
     for item in citations.iter_mut().flat_map(|c| &mut c.items) {
-        if let Some(&id) = aliases.get(&item.id) {
-            id.clone_into(&mut item.id);
+        if let Some(reference) = aliases.get(&item.id).and_then(|&i| references.get(i)) {
+            item.id.clone_from(&reference.id);
         }
     }
 }
