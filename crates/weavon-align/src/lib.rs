@@ -138,6 +138,7 @@
 
 mod address;
 mod chain;
+pub mod citations;
 mod compare;
 mod digest;
 pub mod doc_diff;

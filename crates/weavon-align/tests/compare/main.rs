@@ -7,6 +7,7 @@
     reason = "a fixture error must stop the test"
 )]
 
+mod citations;
 mod common;
 mod doc_diff;
 mod matrix;
