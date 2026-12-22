@@ -5,23 +5,12 @@
 
 use std::sync::OnceLock;
 
-use super::packed::Tailorings;
-use super::{Element, Node, Table, child_key, root_table};
+use super::{Element, Node, Table, child_key, root_table, tables};
 use weavon_ast::slicing::SliceExt as _;
 
 /// The number of the tailoring in the packed data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tailoring(usize);
-
-const COUNT: usize = include!(concat!(env!("OUT_DIR"), "/tailoring-count.rs"));
-
-fn data() -> Option<Tailorings<'static>> {
-    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
-    Tailorings::read(DATA.get_or_init(|| {
-        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/tailorings.lzma"));
-        weavon_data::lzma_decompress_prefix(packed, usize::MAX).unwrap_or_default()
-    }))
-}
 
 impl Tailoring {
     /// The tailoring of a language, for example `es`. `collation` is the
@@ -32,7 +21,7 @@ impl Tailoring {
         region: Option<&str>,
         collation: Option<&str>,
     ) -> Option<Self> {
-        let tags = data()?.tags;
+        let tags = tables()?.tags;
         let find = |wanted: &str| {
             tags.lines()
                 .position(|line| line.split(' ').any(|tag| tag == wanted))
@@ -48,13 +37,17 @@ impl Tailoring {
     }
 
     pub(super) fn table(self) -> &'static Table {
-        static TABLES: [OnceLock<Table>; COUNT] = [const { OnceLock::new() }; COUNT];
-        let Some(cached) = TABLES.get(self.0) else {
+        static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
+        let cache = TABLES.get_or_init(|| {
+            let count = tables().map_or(0, |data| data.tags.lines().count());
+            vec![OnceLock::new(); count]
+        });
+        let Some(cached) = cache.get(self.0) else {
             return root_table();
         };
         cached.get_or_init(|| {
             let mut table = root_table().clone();
-            if let Some(data) = data() {
+            if let Some(data) = tables() {
                 #[cfg(feature = "cjk-collations")]
                 if let Some(order) = data.tags.lines().nth(self.0).and_then(han::order) {
                     table.push_han_order(&order);

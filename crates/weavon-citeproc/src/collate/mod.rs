@@ -13,6 +13,7 @@ mod legacy;
 mod packed;
 mod tailor;
 
+use packed::Tables;
 pub use tailor::Tailoring;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -70,9 +71,6 @@ struct Table {
 fn child_key(node: u32, cp: u32) -> u64 {
     (u64::from(node) << 32) | u64::from(cp)
 }
-
-/// The packed collation columns compressed by the build script.
-static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ducet.zlib"));
 
 const LATER_NFC_RANGES: &[(u32, u32)] = &[
     (0x05C8, 0x05C9),
@@ -257,14 +255,17 @@ fn decompose(cp: u32, out: &mut Vec<u32>) {
     }
 }
 
+fn tables() -> Option<Tables<'static>> {
+    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
+    Tables::read(DATA.get_or_init(|| {
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation.lzma"));
+        weavon_data::lzma_decompress_prefix(packed, usize::MAX).unwrap_or_default()
+    }))
+}
+
 fn root_table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        weavon_data::inflate_zlib(DATA)
-            .ok()
-            .and_then(|data| packed::parse(&data))
-            .unwrap_or_default()
-    })
+    TABLE.get_or_init(|| tables().and_then(Tables::root).unwrap_or_default())
 }
 
 /// Removes what the `ja` order of Pandoc skips from decomposed text: the kana
