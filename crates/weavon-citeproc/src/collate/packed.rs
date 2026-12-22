@@ -1,7 +1,6 @@
 //! Reads the collation columns that the build script packs.
 
 use weavon_ast::SortCold as _;
-use weavon_ast::slicing::SliceExt as _;
 
 use super::{Element, Node, Table, child_key};
 
@@ -146,42 +145,25 @@ impl<'a> Tables<'a> {
             nodes: vec![Node::default()],
             ..Table::default()
         };
-        let mut singles_sorted = false;
-        let mut extra_children: Vec<(u64, u32)> = Vec::new();
+        let mut sorted = false;
         for _ in 0..self.counts.varint()? {
             let entry = self.entries.read(&mut table.elements)?;
-            let cps = entry.sequence();
-            let node = if let (&[cp], false) = (cps, singles_sorted) {
-                let child = u32::try_from(table.nodes.len()).ok()?;
+            let node = if let &[cp] = entry.sequence() {
+                table
+                    .children
+                    .push((child_key(0, cp), table.nodes.len() as u32));
                 table.nodes.push(Node::default());
-                table.children.push((child_key(0, cp), child));
-                child as usize
+                table.nodes.len() - 1
             } else {
-                if !singles_sorted {
-                    table.children.sort_cold_by_key(|&(k, _)| k);
-                    singles_sorted = true;
+                // The packed table has each single code point first.
+                if !sorted {
+                    table.children.sort_cold_by_key(|&(key, _)| key);
+                    sorted = true;
                 }
-                let mut cur = 0u32;
-                for &cp in cps {
-                    let key = child_key(cur, cp);
-                    cur = if let Ok(i) = table.children.binary_search_by_key(&key, |&(k, _)| k) {
-                        table.children.at(i).1
-                    } else if let Ok(i) = extra_children.binary_search_by_key(&key, |&(k, _)| k) {
-                        extra_children.at(i).1
-                    } else {
-                        let child = u32::try_from(table.nodes.len()).ok()?;
-                        table.nodes.push(Node::default());
-                        let idx = extra_children.partition_point(|&(k, _)| k < key);
-                        extra_children.insert(idx, (key, child));
-                        child
-                    };
-                }
-                cur as usize
+                table.node_of(entry.sequence())
             };
             table.nodes.get_mut(node)?.value = Some(entry.value);
         }
-        table.children.extend(extra_children);
-        table.children.sort_cold_by_key(|&(k, _)| k);
         Some(table)
     }
 

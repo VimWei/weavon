@@ -62,7 +62,6 @@ impl Tailoring {
 impl Table {
     /// Sets the weights of a lower case sequence and of its upper case forms.
     pub(super) fn tailor(&mut self, sequence: &[u32], elements: &[Element]) {
-        self.set(sequence, elements.iter().copied());
         let upper = |cps: &[u32]| -> Vec<u32> {
             cps.iter()
                 .filter_map(|&cp| char::from_u32(cp))
@@ -70,24 +69,27 @@ impl Table {
                 .map(u32::from)
                 .collect()
         };
-        let all = upper(sequence);
         let mut first = upper(sequence.get(..1).unwrap_or_default());
         first.extend(sequence.get(1..).unwrap_or_default());
-        for cased in [all, first] {
-            if cased != sequence {
-                let elements = elements.iter().map(|e| Element {
-                    l3: if e.l3 == 2 { 8 } else { e.l3 },
-                    ..*e
-                });
-                self.set(&cased, elements);
+        for cased in [sequence, &upper(sequence), &first] {
+            let start = self.elements.len() as u32;
+            self.elements.extend(elements.iter().map(|e| Element {
+                l3: if e.l3 == 2 && cased != sequence {
+                    8
+                } else {
+                    e.l3
+                },
+                ..*e
+            }));
+            let node = self.node_of(cased);
+            if let Some(node) = self.nodes.get_mut(node) {
+                node.value = Some((start, elements.len() as u32));
             }
         }
     }
 
-    fn set(&mut self, sequence: &[u32], elements: impl Iterator<Item = Element>) {
-        let start = self.elements.len();
-        self.elements.extend(elements);
-        let count = self.elements.len() - start;
+    /// The node of a sequence. `children` must have its order.
+    pub(super) fn node_of(&mut self, sequence: &[u32]) -> usize {
         let mut node = 0;
         for &cp in sequence {
             let key = child_key(node, cp);
@@ -101,9 +103,7 @@ impl Table {
                 }
             };
         }
-        if let Some(node) = self.nodes.get_mut(node as usize) {
-            node.value = Some((start as u32, count as u32));
-        }
+        node as usize
     }
 }
 
