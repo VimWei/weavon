@@ -53,3 +53,6 @@ panic = "abort"
 
 [profile.release.package.weavon-plugin-ebooks]
 opt-level = 3
+
+[profile.release.package.weavon-plugin-legacy-office]
+opt-level = 3
