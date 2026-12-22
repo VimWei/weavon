@@ -460,6 +460,7 @@ fn wave10_documents_match_the_oracle() {
     compare_documents(include_str!("replay/wave10-engine.txt"));
 }
 
+/// `tools/edge_engine.py` records the replay file.
 #[test]
 fn aliases_date_ranges_and_gbt_7714_match_the_oracle() {
     compare_documents(include_str!("replay/edge-engine.txt"));

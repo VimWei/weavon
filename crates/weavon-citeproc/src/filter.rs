@@ -214,13 +214,7 @@ fn process_citations_inner(
         .into_iter()
         .filter(|r| all || cited.contains(r.id.as_str()))
         .collect();
-    if let Some(aliases) = reference_aliases(&references) {
-        for item in citations.iter_mut().flat_map(|c| &mut c.items) {
-            if let Some(id) = aliases.get(&item.id) {
-                item.id.clone_from(id);
-            }
-        }
-    }
+    resolve_aliases(&references, &mut citations);
     let show_bibliography =
         style.bibliography.is_some() && !meta_flag(doc, "suppress-bibliography").unwrap_or(false);
     let options = RenderOptions {
@@ -305,10 +299,10 @@ fn process_citations_inner(
     Ok(())
 }
 
-/// The words of the variable `other-ids` of each reference, with the
-/// identifier that each one stands for. The first reference with an alias
-/// wins, and an alias wins over an equal identifier (oracle).
-fn reference_aliases(references: &[Reference<Vec<Inline>>]) -> Option<HashMap<String, String>> {
+/// Replaces each alias from the variable `other-ids` in the citations by the
+/// identifier of its reference. The first reference with an alias wins, and
+/// an alias wins over an equal identifier (oracle).
+fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
     let key = Variable::new("other-ids");
     let mut aliases = HashMap::new();
     for reference in references {
@@ -327,7 +321,11 @@ fn reference_aliases(references: &[Reference<Vec<Inline>>]) -> Option<HashMap<St
                 .or_insert_with(|| reference.id.clone());
         }
     }
-    (!aliases.is_empty()).then_some(aliases)
+    for item in citations.iter_mut().flat_map(|c| &mut c.items) {
+        if let Some(id) = aliases.get(&item.id) {
+            item.id.clone_from(id);
+        }
+    }
 }
 
 /// Puts the bibliography into the div `refs`, or at the end of the
