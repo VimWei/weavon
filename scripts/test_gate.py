@@ -2417,7 +2417,7 @@ class FakeProgramPlantedFaultTests(GateTestCase):
             )
         self.assertIn("tools/measure/test_ecosystem.py failed", reason)
 
-    def test_a_static_arm64_program_without_64_kib_segments_fails_the_release(self) -> None:
+    def test_a_static_arm64_program_without_large_page_segments_fails_the_release(self) -> None:
         def run(argv, ctx, *, capture=False):
             return 0, f"  LOAD  0x000000 0x200000 0x200000 0x15ce44 0x15ce44 R   {alignment}\n" if "-l" in argv else ""
 
