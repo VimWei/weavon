@@ -300,6 +300,12 @@ pub(super) fn drift(quote: &str, source: &str) -> Option<u32> {
             if a.at(i - 1) == b.at(j - 1) {
                 best = from(1, 1);
             }
+            let before = (i.saturating_sub(2)..=i)
+                .flat_map(|i| cost.at(i * width + j.saturating_sub(2)..=i * width + j));
+            if before.min().is_none_or(|cost| *cost >= most) {
+                *cost.at_mut(i * width + j) = best;
+                continue;
+            }
             if let Some((x, y)) = find(&STRONG, i, j) {
                 best = best.min(from(x, y) + 1);
             }

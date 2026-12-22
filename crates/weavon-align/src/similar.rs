@@ -127,6 +127,10 @@ impl Rarity {
             return 0;
         }
         let common = || small.0.iter().filter(|&&token| large.contains(token));
+        if common().next().is_none() {
+            return 0;
+        }
+        budget.spend(a.0.len() + b.0.len());
         let mut num = 2 * common().map(|&token| self.weight(token)).sum::<u64>();
         let mut den = self.total(a) + self.total(b);
         if den == 0 {
