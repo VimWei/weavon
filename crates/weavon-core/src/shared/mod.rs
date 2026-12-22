@@ -94,7 +94,10 @@ pub use text::{
     normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,
 };
-pub use weavon_ast::json::{show_char, show_string};
+pub use weavon_ast::{
+    json::{show_char, show_string},
+    text_from,
+};
 
 /// Converts a string to document text through a shared function.
 /// This keeps one panic location for each input type.
@@ -115,13 +118,6 @@ impl IntoText for String {
     fn into_text(self) -> weavon_ast::Text {
         text_owned(self)
     }
-}
-
-/// Converts a string slice into a [`weavon_ast::Text`] out-of-line so cold call
-/// sites do not inline `CompactString::new` or emit per-site panic locations.
-#[inline(never)]
-pub fn text_from(s: &str) -> weavon_ast::Text {
-    weavon_ast::Text::from(s)
 }
 
 /// Converts an owned `String` into a [`weavon_ast::Text`] out-of-line so cold

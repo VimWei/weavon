@@ -98,7 +98,7 @@ one is used only by its parent crate, except `weavon-layout-core`, which both
 
 | Crate | Parent | Role |
 | --- | --- | --- |
-| [`weavon-ast-core`](../crates/weavon-ast-core/Cargo.toml) | `weavon-ast` | Hot AST types, traversal, Unicode categories, and the fast JSON codec. |
+| [`weavon-ast-core`](../crates/weavon-ast-core/Cargo.toml) | `weavon-ast` | Hot AST types, traversal, Unicode categories, the fast JSON codec, checked slices, and packed name tables. |
 | [`weavon-layout-core`](../crates/weavon-layout-core/Cargo.toml) | `weavon-layout` | Hot streaming layout sink and Unicode display widths. |
 | [`weavon-highlight-core`](../crates/weavon-highlight-core/Cargo.toml) | `weavon-highlight` | Hot highlighting tokenizer and regular expression engine. |
 | [`weavon-html-core`](../crates/weavon-html-core/Cargo.toml) | `weavon-html` | Hot HTML writer loops and highlighted code output. |
