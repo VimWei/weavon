@@ -28,7 +28,7 @@ pub use reader::Archive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]
-use directory::{precheck_eocd_entry_count, zip64_eocd};
+use directory::zip64_eocd;
 #[cfg(test)]
 use reader::next_zip_buffer_extra;
 #[cfg(test)]
@@ -935,8 +935,8 @@ mod tests {
         );
         buf[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(
-            precheck_eocd_entry_count(&buf, 100),
-            Err(ArchiveError::TooManyEntries {
+            Archive::open(&buf, limits).err(),
+            Some(ArchiveError::TooManyEntries {
                 count: 65_535,
                 limit: 100
             })

@@ -63,31 +63,26 @@ pub(super) fn zip64_eocd(bytes: &[u8], eocd: usize) -> Option<usize> {
     (fits && le_u32(bytes, record)? == ZIP64_EOCD_SIG).then_some(record)
 }
 
-/// Pre-checks the raw end-of-central-directory (and ZIP64 record when present)
-/// entry count of every candidate before the central directory is parsed,
-/// preventing unbounded allocation on crafted archives.
-pub(super) fn precheck_eocd_entry_count(
+pub(super) fn check_declared_count(
     bytes: &[u8],
+    eocd: usize,
     max_entries: usize,
 ) -> Result<(), ArchiveError> {
-    let (mut cursor, first) = eocd_start(bytes);
-    while let Some(eocd) = next_eocd(bytes, &mut cursor, first) {
-        let declared = match zip64_eocd(bytes, eocd) {
-            Some(record) => le_u64(bytes, record + 24)
+    let declared = match zip64_eocd(bytes, eocd) {
+        Some(record) => le_u64(bytes, record + 24)
+            .unwrap_or(0)
+            .max(le_u64(bytes, record + 32).unwrap_or(0)),
+        None => u64::from(
+            le_u16(bytes, eocd + 8)
                 .unwrap_or(0)
-                .max(le_u64(bytes, record + 32).unwrap_or(0)),
-            None => u64::from(
-                le_u16(bytes, eocd + 8)
-                    .unwrap_or(0)
-                    .max(le_u16(bytes, eocd + 10).unwrap_or(0)),
-            ),
-        };
-        if declared > max_entries as u64 {
-            return Err(ArchiveError::TooManyEntries {
-                count: usize::try_from(declared).unwrap_or(usize::MAX),
-                limit: max_entries,
-            });
-        }
+                .max(le_u16(bytes, eocd + 10).unwrap_or(0)),
+        ),
+    };
+    if declared > max_entries as u64 {
+        return Err(ArchiveError::TooManyEntries {
+            count: usize::try_from(declared).unwrap_or(usize::MAX),
+            limit: max_entries,
+        });
     }
     Ok(())
 }

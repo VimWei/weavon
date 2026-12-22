@@ -9,8 +9,8 @@ use weavon_core::CompatMode;
 use weavon_core::cfb;
 
 use super::directory::{
-    Directory, Entry, ends_file, eocd_start, extra_field, missing_directory, next_eocd,
-    orphans_data, parse_directory, precheck_eocd_entry_count, set_entry_ends,
+    Directory, Entry, check_declared_count, ends_file, eocd_start, extra_field, missing_directory,
+    next_eocd, orphans_data, parse_directory, set_entry_ends,
 };
 use super::{
     ArchiveError, ArchiveLimits, ArchiveOpenError, DEFLATED, FLAG_DESCRIPTOR, FLAG_ENCRYPTED,
@@ -93,7 +93,6 @@ impl<'a> Archive<'a> {
                 used: 0,
             });
         }
-        precheck_eocd_entry_count(bytes, limits.max_entries)?;
         let (mut cursor, first) = eocd_start(bytes);
         let mut directory = None;
         let mut saw_eocd = false;
@@ -101,6 +100,7 @@ impl<'a> Archive<'a> {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
             };
+            check_declared_count(bytes, eocd, limits.max_entries)?;
             saw_eocd |= ends_file(bytes, eocd);
             if let Some(dir) = parse_directory(bytes, eocd).filter(|dir| !orphans_data(bytes, dir))
             {
@@ -110,15 +110,7 @@ impl<'a> Archive<'a> {
         }
         let Directory { mut entries, start } =
             directory.ok_or_else(|| missing_directory(bytes, saw_eocd))?;
-        let count = entries.len();
-        if count > limits.max_entries {
-            return Err(ArchiveError::TooManyEntries {
-                count,
-                limit: limits.max_entries,
-            }
-            .into());
-        }
-        let mut seen = HashSet::with_capacity(count);
+        let mut seen = HashSet::with_capacity(entries.len());
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
         }
