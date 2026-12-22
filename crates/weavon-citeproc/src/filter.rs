@@ -312,18 +312,15 @@ fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citat
             Some(Val::Num(number)) => number.to_string(),
             _ => continue,
         };
-        for alias in text
-            .split(crate::haskell::is_space)
-            .filter(|word| !word.is_empty())
-        {
+        for alias in crate::style::haskell_words(&text) {
             aliases
                 .entry(alias.to_owned())
-                .or_insert_with(|| reference.id.clone());
+                .or_insert(reference.id.as_str());
         }
     }
     for item in citations.iter_mut().flat_map(|c| &mut c.items) {
-        if let Some(id) = aliases.get(&item.id) {
-            item.id.clone_from(id);
+        if let Some(&id) = aliases.get(&item.id) {
+            id.clone_into(&mut item.id);
         }
     }
 }
