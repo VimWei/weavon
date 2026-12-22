@@ -1634,13 +1634,20 @@ def build_dist(ctx: GateContext, source: Path, features: str) -> int:
     """Build `source` with its own recipe.
 
     So the growth over --base counts a change of the recipe as well as a change
-    of the code, and it is the difference between the two release programs.
+    of the code, and it is the difference between the two release programs. The
+    release names its target, and a build without that name has a different size.
     """
     recipe = dist_recipe(source)
-    env = recipe.build_env(source, dist_build.host_triple() or "", os.environ)
-    env["CARGO_TARGET_DIR"] = str(repo_paths.cargo_target_dir(root=ctx.root))
-    argv = [*recipe.cargo_command(None), *cargo_features(features)]
+    host = dist_build.host_triple()
+    env = recipe.build_env(source, host or "", os.environ)
+    target_dir = repo_paths.cargo_target_dir(root=ctx.root)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
+    argv = [*recipe.cargo_command(host), *cargo_features(features)]
     code, _ = run_cmd(argv, ctx, cwd=source, env=env)
+    if code == 0 and host:
+        program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
+        program.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target_dir / host / "dist" / program.name, program)
     return code
 
 

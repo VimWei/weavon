@@ -2181,7 +2181,8 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             builds.append((Path(cwd), argv))
             if flags is not None:
                 flags.append(env["RUSTFLAGS"])
-            out = Path(env["CARGO_TARGET_DIR"]) / "dist" / "weavon"
+            triple = argv[argv.index("--target") + 1] if "--target" in argv else ""
+            out = Path(env["CARGO_TARGET_DIR"]) / triple / "dist" / "weavon"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"\0" * int((Path(cwd) / "size.txt").read_text()))
             return 0, ""
@@ -2227,6 +2228,11 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         result, _, _, _ = self._size_check(1_000_000, 1_017_000, base_recipe=base_recipe, flags=flags)
         self.assertIn("binary size gate failed", self.assertFails(result))
         self.assertEqual(["-Cbase-recipe" in text.split() for text in flags], [False, True])
+
+    def test_the_gate_measures_the_build_that_the_release_publishes(self) -> None:
+        _, builds, _, _ = self._size_check(1_000_000, 1_000_100)
+        self.assertEqual([argv[argv.index("--target") + 1] for _, argv in builds if "--target" in argv],
+                         ["aarch64-apple-darwin"] * 2)
 
     def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
         full = ("index", "lua", "office-edit", "pdf-edit", "server")
@@ -2384,9 +2390,11 @@ class FakeProgramPlantedFaultTests(GateTestCase):
     @planted_fault("dist-smoke")
     def test_planted_fault_dist_binary_without_the_pandoc_name(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-dist-") as tmp, \
-                mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": tmp}):
-            (Path(tmp) / "dist").mkdir()
-            self._program(Path(tmp) / "dist", "weavon", 'echo "weavon 0.3.0"\n')
+                mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": tmp}), \
+                mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+            built = Path(tmp) / "aarch64-apple-darwin/dist"
+            built.mkdir(parents=True)
+            self._program(built, "weavon", 'echo "weavon 0.3.0"\n')
             with mock.patch.object(gate, "run_cmd", return_value=(0, "")):
                 reason = self.assertFails(gate.check_dist_smoke(gate.GateContext(profile="dist")))
         self.assertIn("pandoc --version", reason)
