@@ -9,3 +9,4 @@
 
 mod common;
 mod doc_diff;
+mod merge3;
