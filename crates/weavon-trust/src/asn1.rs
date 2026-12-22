@@ -6,8 +6,8 @@ pub(crate) mod writer;
 
 pub(crate) use ber::definite;
 pub use reader::DerError;
-pub(crate) use reader::{Reader, Result, Tlv, unsigned};
-pub(crate) use time::{read_time, write_pdf_time};
+pub(crate) use reader::{Reader, Result, Tlv, boolean, integer, number, unsigned};
+pub(crate) use time::{read_stamp_time, read_time, write_pdf_time};
 
 pub(crate) const BOOLEAN: u8 = 0x01;
 pub(crate) const INTEGER: u8 = 0x02;

@@ -3,6 +3,10 @@ use std::fmt;
 use super::Certificate;
 use crate::crypto::{SignatureVerifier, VerifyError};
 
+/// The bits of `keyUsage` that let a key sign other data than certificates
+/// and revocation lists (RFC 5280, 4.2.1.3).
+const DIGITAL_SIGNATURE: u32 = 0;
+const CONTENT_COMMITMENT: u32 = 1;
 /// The bit of `keyUsage` that lets a key sign certificates.
 const SIGNS_CERTIFICATES: u32 = 5;
 const MAX_PATH_LEN: usize = 10;
@@ -24,6 +28,9 @@ pub enum PathError {
     NotValidAtTime,
     /// The signature of a certificate did not pass its check.
     Signature(VerifyError),
+    /// The `keyUsage` of the signer permits neither `digitalSignature` nor
+    /// `contentCommitment`.
+    NotASigner,
     /// A certificate of the path cannot issue certificates, or cannot issue
     /// a path of this length.
     NotAnIssuer,
@@ -41,6 +48,7 @@ impl fmt::Display for PathError {
             PathError::Signature(error) => {
                 return write!(f, "a certificate did not pass its check ({error})");
             }
+            PathError::NotASigner => "the certificate of the signer does not permit a signature",
             PathError::NotAnIssuer => "a certificate cannot issue the certificate below it",
             PathError::UnknownCriticalExtension => {
                 "a certificate has a critical extension that is not supported"
@@ -79,6 +87,12 @@ impl TrustAnchors {
         time: i64,
         verifier: &dyn SignatureVerifier,
     ) -> Result<Vec<&'c Certificate>, PathError> {
+        let permits_signatures = signer.key_usage.is_none_or(|usage| {
+            usage.allows(DIGITAL_SIGNATURE) || usage.allows(CONTENT_COMMITMENT)
+        });
+        if !permits_signatures {
+            return Err(PathError::NotASigner);
+        }
         let mut search = Search {
             anchors: &self.0,
             others,

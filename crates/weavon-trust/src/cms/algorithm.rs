@@ -1,5 +1,5 @@
 use crate::asn1::writer::{null, oid as oid_value, sequence, small_integer, tlv};
-use crate::asn1::{DerError, INTEGER, OID, Reader, SEQUENCE, context, oid, unsigned};
+use crate::asn1::{DerError, INTEGER, OID, Reader, SEQUENCE, Tlv, context, number, oid};
 use crate::crypto::{HashAlgorithm, SignatureAlgorithm};
 
 type Result<T> = std::result::Result<T, DerError>;
@@ -35,14 +35,31 @@ const WITH_HASH: [(&[u8], SignatureAlgorithm); 6] = [
     ),
 ];
 
+/// Reads the content of an `AlgorithmIdentifier` (RFC 5280, 4.1.1.2), and
+/// returns the OID and the parameters.
+pub(crate) fn identifier<'a>(mut parts: Reader<'a>) -> Result<(&'a [u8], Option<Tlv<'a>>)> {
+    let id = parts.expect(OID)?.value;
+    let parameters = match parts.is_empty() {
+        true => None,
+        false => Some(parts.any()?),
+    };
+    parts.finish()?;
+    Ok((id, parameters))
+}
+
+/// Reads the content of an `AlgorithmIdentifier` that names a hash. The
+/// result is `None` for a hash that this crate does not know.
+pub(crate) fn hash_algorithm(parts: Reader<'_>) -> Result<Option<HashAlgorithm>> {
+    identifier(parts).map(|(id, _)| HashAlgorithm::from_oid(id))
+}
+
 /// An algorithm that names no hash takes `digest`, the digest algorithm of
 /// the signer.
 pub(crate) fn signature_algorithm(
     parts: &[u8],
     digest: Option<HashAlgorithm>,
 ) -> Result<Option<SignatureAlgorithm>> {
-    let mut parts = Reader::new(parts);
-    let id = parts.expect(OID)?.value;
+    let (id, parameters) = identifier(Reader::new(parts))?;
     if let Some((_, algorithm)) = WITH_HASH.iter().find(|(known, _)| *known == id) {
         return Ok(Some(*algorithm));
     }
@@ -56,7 +73,8 @@ pub(crate) fn signature_algorithm(
         return Ok(digest.map(SignatureAlgorithm::Ecdsa));
     }
     if id == oid::RSA_PSS {
-        return pss(parts.enter(SEQUENCE)?);
+        let parameters = parameters.map_or(&[][..], |parameters| parameters.whole);
+        return pss(Reader::enter_only(parameters, SEQUENCE)?);
     }
     Ok(None)
 }
@@ -64,28 +82,29 @@ pub(crate) fn signature_algorithm(
 /// Reads `RSASSA-PSS-params` (RFC 8017, A.2.3).
 fn pss(mut parameters: Reader<'_>) -> Result<Option<SignatureAlgorithm>> {
     let hash = match parameters.optional(context(0))? {
-        Some(hash) => {
-            HashAlgorithm::from_oid(Reader::new(hash.value).enter(SEQUENCE)?.expect(OID)?.value)
-        }
+        Some(hash) => hash_algorithm(Reader::enter_only(hash.value, SEQUENCE)?)?,
         None => None,
     };
     let mask_hash = match parameters.optional(context(1))? {
-        Some(mask) => {
-            let mut mask = Reader::new(mask.value).enter(SEQUENCE)?;
-            let is_mgf1 = mask.expect(OID)?.value == oid::MGF1;
-            let hash = HashAlgorithm::from_oid(mask.enter(SEQUENCE)?.expect(OID)?.value);
-            hash.filter(|_| is_mgf1)
-        }
+        Some(mask) => match identifier(Reader::enter_only(mask.value, SEQUENCE)?)? {
+            (oid::MGF1, Some(hash)) => hash_algorithm(Reader::enter_only(hash.whole, SEQUENCE)?)?,
+            _ => None,
+        },
         None => None,
     };
     let salt_len = match parameters.optional(context(2))? {
-        Some(len) => unsigned(Reader::new(len.value).expect(INTEGER)?.value)?
-            .iter()
-            .fold(0usize, |len, &byte| {
-                len.saturating_mul(256).saturating_add(usize::from(byte))
-            }),
+        Some(len) => {
+            let len = number(Reader::only(len.value, INTEGER)?.value)?;
+            usize::try_from(len).unwrap_or(usize::MAX)
+        }
         None => DEFAULT_SALT_LEN,
     };
+    if let Some(trailer) = parameters.optional(context(3))?
+        && Reader::only(trailer.value, INTEGER)?.value != [1]
+    {
+        return Err(DerError("RSASSA-PSS has an unknown trailer"));
+    }
+    parameters.finish()?;
     Ok(hash
         .filter(|_| hash == mask_hash)
         .map(|hash| SignatureAlgorithm::RsaPss { hash, salt_len }))

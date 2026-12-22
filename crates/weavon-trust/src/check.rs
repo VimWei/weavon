@@ -4,7 +4,7 @@ use weavon_cos::{CosDoc, CosError, CosLimits, Dict, Name, ObjRef, Object, XrefEn
 
 use crate::asn1::{definite, oid};
 use crate::budget::Budget;
-use crate::byte_range::{ContentsSpan, ValidByteRange};
+use crate::byte_range::{ByteRangeError, ContentsSpan, ValidByteRange};
 use crate::cms::{CmsError, SignedData, TimeStamp};
 use crate::crypto::{BuiltinVerifier, SignatureVerifier, VerifyError};
 use crate::diff::diff;
@@ -252,15 +252,12 @@ fn signed_range(file: &[u8], signature: &Found) -> SignedPlace {
     let span = ContentsSpan::of_hex_string(place.start as u64, &file[place])
         .filter(|_| same_value)
         .ok_or(malformed)?;
-    let numbers: Vec<i64> = signature
-        .dict
-        .get(b"ByteRange")
-        .and_then(Object::as_array)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Object::as_int)
-        .collect();
-    let numbers = <[i64; 4]>::try_from(numbers).map_err(|_| malformed)?;
+    let items = signature.dict.get(b"ByteRange").and_then(Object::as_array);
+    let items = items.unwrap_or_default().iter();
+    let numbers: Option<Vec<i64>> = items.map(Object::as_int).collect();
+    let numbers = numbers
+        .and_then(|numbers| <[i64; 4]>::try_from(numbers).ok())
+        .ok_or(BrokenReason::ByteRange(ByteRangeError::NotFourIntegers))?;
     let range =
         ValidByteRange::new(numbers, file.len() as u64, span).map_err(BrokenReason::ByteRange)?;
     Ok((range, contents))

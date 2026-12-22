@@ -227,8 +227,8 @@ fn a_signer_needs_a_key_usage_for_signatures() {
     assert_eq!(path(&root, &draft(1, 2, &[])), Ok(2));
     let key_encipherment = usage(&[5, 0b0010_0000]);
     let signs_certificates = usage(&[2, 0b0000_0100]);
-    assert!(key_encipherment.is_err());
-    assert!(signs_certificates.is_err());
+    let refused = Err(PathError::NotASigner);
+    assert_eq!((key_encipherment, signs_certificates), (refused, refused));
 }
 
 #[test]

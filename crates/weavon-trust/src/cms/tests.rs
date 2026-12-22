@@ -304,7 +304,7 @@ fn a_signature_of_another_certificate_is_not_valid() {
     let cms = data("rsa-pkcs1-sha512.p7s");
     let mut parsed = SignedData::from_der(&cms).unwrap();
     let attributes = parsed.signer.attributes.as_mut().unwrap();
-    attributes.certificate.as_mut().unwrap().digest[0] ^= 1;
+    attributes.certificates[0].digest[0] ^= 1;
     let found = parsed.verify(oid::DATA, MESSAGE, &BuiltinVerifier);
     assert_eq!(found.unwrap_err(), CmsError::WrongCertificate);
 
@@ -600,12 +600,12 @@ fn a_path_leads_through_the_issuers_to_a_trusted_certificate() {
             "{signer}"
         );
     }
-    assert_eq!(path("root", &[], IN_2026), Ok(1));
 }
 
 #[test]
 fn a_path_with_a_fault_is_not_trusted() {
     let error = |signer, others: &[&str]| path(signer, others, IN_2026).unwrap_err();
+    assert_eq!(error("root", &[]), PathError::NotASigner);
     assert_eq!(error("rsa", &[]), PathError::NoTrustedIssuer);
     assert_eq!(
         error("below-leaf", &["p256", "issuing"]),
