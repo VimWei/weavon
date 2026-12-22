@@ -216,8 +216,6 @@ pub(crate) fn only_value(bytes: &[u8], offset: usize, key: &[u8]) -> Option<Rang
     only_entry(&mut lexer, key)
 }
 
-/// Reads a dictionary to its end, and returns the value of a key that occurs
-/// one time.
 pub(crate) fn only_entry(lexer: &mut Lexer<'_>, key: &[u8]) -> Option<Range<usize>> {
     if lexer.next()?.1 != Token::DictStart {
         return None;

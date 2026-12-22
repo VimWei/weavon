@@ -1,9 +1,6 @@
 use super::common::*;
 use weavon_trust::FindingKind as Kind;
 
-/// Adds a note and the structure element `element`. `NOTE` in `element` and
-/// in `parents` is the reference of the note, and `NEW` is the one of the
-/// element.
 fn with_element(element: &str, parents: &str) -> Vec<Kind> {
     findings(&update(&sign(&Base::tagged().build()), |u| {
         let note = u.annotate(

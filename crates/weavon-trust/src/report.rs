@@ -109,7 +109,8 @@ pub enum UnverifiedReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ChangeKind {
-    /// Certificates and revocation data for a later check (`/DSS`).
+    /// Certificates and revocation data for a later check (`/DSS`), or the
+    /// extension of ETSI EN 319 142-1 that permits them.
     ValidationData,
     /// The PDF version of the document, or its extensions.
     Version,
@@ -213,7 +214,8 @@ pub enum FindingKind {
     FieldChanged,
     /// The document has a new form field that is not for a signature.
     FieldAdded,
-    /// A form field shows a different value than it has.
+    /// A form field shows a different value than it has, or a text that the
+    /// check cannot read.
     FieldAppearance,
     /// A signature field that had a signature has a different value.
     SignatureReplaced,

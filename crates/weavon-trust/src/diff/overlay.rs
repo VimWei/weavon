@@ -23,7 +23,6 @@ pub(super) struct Overlay {
     pub(super) object: Option<ObjRef>,
     pub(super) page: usize,
     pub(super) rect: Rect,
-    /// The part of the light that the overlay lets through.
     light: Light,
 }
 
@@ -51,10 +50,9 @@ impl Diff<'_> {
                 paints.extend(self.default_look(annotation, rect)?);
             }
         }
-        // A line through signed text changes what the text says.
-        let strikes = annotation.has_name(b"Subtype", b"StrikeOut");
+        let changes_meaning = annotation.has_name(b"Subtype", b"StrikeOut");
         for (rect, paint) in paints {
-            let hides = strikes || paint.hides();
+            let hides = changes_meaning || paint.hides();
             self.overlay(page, object, rect, paint, hides);
         }
         Ok(())
@@ -108,7 +106,6 @@ impl Diff<'_> {
         Ok(())
     }
 
-    /// Returns what a reader draws for an annotation that has no look.
     fn default_look(
         &mut self,
         annotation: &Dict,
@@ -220,7 +217,6 @@ impl Diff<'_> {
         Ok(border.get(2).copied().unwrap_or(DEFAULT_BORDER))
     }
 
-    /// Returns the points of each line of a drawing.
     fn points(&mut self, annotation: &Dict) -> Result<Vec<Vec<Point>>> {
         let mut lines = Vec::new();
         for key in POINTS {

@@ -67,7 +67,6 @@ fn the_numbers_survive_a_round_trip() {
     }
 }
 
-/// Returns numbers that start at 0 and that sign two parts of the file.
 fn any_two_parts(file_len: u64) -> [i64; 4] {
     let numbers: [i64; 4] = kani::any();
     let [first, first_len, second, second_len] = numbers;

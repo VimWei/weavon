@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use crate::asn1::writer::{sequence, tlv};
 use crate::asn1::{
     BIT_STRING, BOOLEAN, DerError, INTEGER, OCTET_STRING, OID, Reader, SEQUENCE, Tlv, boolean,
-    context, integer, number, oid, read_time, unsigned,
+    context, integer, oid, read_time, saturating_number, unsigned,
 };
 use crate::cms::algorithm::{identifier, signature_algorithm};
 use crate::crypto::{Curve, PublicKey, SignatureAlgorithm};
@@ -143,7 +143,6 @@ impl Certificate {
         Ok(found)
     }
 
-    /// Reads one extension, and returns its OID.
     fn extension<'a>(&mut self, mut extension: Reader<'a>) -> Result<&'a [u8]> {
         let flag = |value: Option<Tlv<'_>>| value.map_or(Ok(false), |flag| boolean(flag.value));
         let id = extension.expect(OID)?.value;
@@ -156,7 +155,7 @@ impl Certificate {
                 is_issuer: flag(parts.optional(BOOLEAN)?)?,
                 max_path_len: parts
                     .optional(INTEGER)?
-                    .map(|length| number(length.value))
+                    .map(|length| saturating_number(length.value))
                     .transpose()?,
             };
             parts.finish()?;

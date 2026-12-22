@@ -270,8 +270,24 @@ fn a_short_rsa_modulus_with_zeros_in_front_is_too_weak() {
     }
 }
 
-/// The number `signature` is 3 * 2^681, so its cube is 27 * 2^2043. With the
-/// modulus `cube - block`, the signature opens to `block`.
+/// Returns `digit` * 2^`bits`, which has 2048 bits.
+fn shifted(digit: u8, bits: usize) -> Vec<u8> {
+    let mut number = vec![0; 256];
+    number[255 - bits / 8] = digit << (bits % 8);
+    number
+}
+
+fn difference(large: &[u8], small: &[u8]) -> Vec<u8> {
+    let mut difference = large.to_vec();
+    let mut borrow = 0;
+    for (digit, part) in difference.iter_mut().zip(small).rev() {
+        let rest = 0x100 + i32::from(*digit) - i32::from(*part) - borrow;
+        *digit = rest as u8;
+        borrow = i32::from(rest < 0x100);
+    }
+    difference
+}
+
 #[test]
 fn an_rsa_signature_names_its_hash_with_a_null_parameter() {
     let hash = HashAlgorithm::Sha256;
@@ -279,18 +295,11 @@ fn an_rsa_signature_names_its_hash_with_a_null_parameter() {
     let message = messages
         .find(|message| hash.digest(message)[31] % 2 == 1)
         .unwrap();
-    let mut signature = [0; 256];
-    signature[256 - 86] = 3 << 1;
+    let signature = shifted(3, 681);
+    let cube_of_signature = shifted(27, 3 * 681);
     let verify = |parameters: &[u8]| {
-        let mut modulus = vec![0u8; 256];
-        modulus[0] = 27 << 3;
-        let mut borrow = 0;
         let block = pkcs1_block(&message, parameters);
-        for (digit, part) in modulus.iter_mut().zip(block).rev() {
-            let rest = 0x100 + i32::from(*digit) - i32::from(part) - borrow;
-            *digit = rest as u8;
-            borrow = i32::from(rest < 0x100);
-        }
+        let modulus = difference(&cube_of_signature, &block);
         let exponent = vec![3];
         let key = PublicKey::Rsa { modulus, exponent };
         BuiltinVerifier.verify(&key, RSA, &message, &signature)
@@ -311,7 +320,7 @@ fn a_signature_of_another_certificate_is_not_valid() {
     let mut parsed = SignedData::from_der(&cms).unwrap();
     let own = certificate("rsa");
     parsed
-        .certificates
+        .path_certificates
         .retain(|certificate| *certificate != own);
     let found = parsed.verify(oid::DATA, MESSAGE, &BuiltinVerifier);
     assert_eq!(found.unwrap_err(), CmsError::WrongCertificate);
@@ -343,8 +352,6 @@ fn a_signature_of_a_key_backend_is_valid() {
     assert_eq!(check(&cms, b"other").unwrap_err(), CmsError::WrongDigest);
 }
 
-/// Changes the content of the value at `path`, which gives the number of a
-/// part at each level.
 fn edit(der: &[u8], path: &[usize], change: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let whole = Reader::new(der).any().unwrap();
     let Some((&number, path)) = path.split_first() else {
@@ -383,7 +390,6 @@ fn ed25519_signature() -> Vec<u8> {
     signed_data(&key, &certificate("signer"), &digest).unwrap()
 }
 
-/// Signs the attributes of `cms` again, after a change of them.
 fn sign_again(cms: &[u8]) -> Vec<u8> {
     let key = Ed25519Backend::new([7; 32], Vec::new());
     let mut part = cms;
@@ -399,7 +405,6 @@ fn sign_again(cms: &[u8]) -> Vec<u8> {
     edit(cms, &[SIGNER, &[5]].concat(), &|_| signature.clone())
 }
 
-/// Returns the number of the attribute `id` of `cms`.
 fn attribute(cms: &[u8], id: &[u8]) -> usize {
     let attributes = SignedData::from_der(cms).unwrap().signer.attributes;
     let signed = attributes.unwrap().signed;
@@ -489,7 +494,7 @@ fn a_pss_signature_has_the_trailer_of_rfc_8017() {
     assert_eq!(found, [false; 3]);
 }
 
-/// RFC 5035 (5.4.1): the first identifier names the certificate of the
+/// In RFC 5035 (5.4.1), the first identifier names the certificate of the
 /// signer, and the others limit the certificates of its path.
 #[test]
 fn a_signature_can_name_the_certificates_of_its_path() {
@@ -503,7 +508,7 @@ fn a_signature_can_name_the_certificates_of_its_path() {
         TrustAnchors::new([certificate("root")])
             .path(
                 &signer.certificate,
-                &cms.certificates,
+                &cms.path_certificates,
                 IN_2026,
                 &BuiltinVerifier,
             )

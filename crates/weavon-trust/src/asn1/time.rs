@@ -1,8 +1,7 @@
 use super::{DerError, GENERALIZED_TIME, Result, Tlv, UTC_TIME};
 
 const DAY: i64 = 86_400;
-/// The number of digits of YYYYMMDDHHMMSS.
-const WHOLE_SECONDS: usize = 14;
+const WHOLE_SECONDS: usize = b"YYYYMMDDHHMMSS".len();
 
 const INVALID: DerError =
     DerError("a time does not have the form YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ");

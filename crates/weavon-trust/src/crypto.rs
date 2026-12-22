@@ -53,7 +53,6 @@ impl SignatureAlgorithm {
         }
     }
 
-    /// Returns whether a signature of this algorithm can belong to `key`.
     pub(crate) fn fits(self, key: &PublicKey) -> bool {
         match key {
             PublicKey::Ed25519(_) => self == SignatureAlgorithm::Ed25519,

@@ -1,16 +1,12 @@
 use super::geometry::{Extent, Matrix, Point, Side, apply};
 
-/// The most distance from a straight line that rounding causes.
 const ROUNDING: f64 = 1e-3;
 
-/// The lines of a path, in the coordinates of the page.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Path {
     pub(super) lines: Vec<Side>,
-    /// The lines between the control points of the curves.
-    pub(super) bends: Vec<Side>,
+    pub(super) control_lines: Vec<Side>,
     pub(super) curves: usize,
-    /// The lines that a fill adds to close each part.
     closes: Vec<Side>,
     parts: usize,
     start: Point,
@@ -51,7 +47,7 @@ impl Path {
             self.move_to(points[0]);
         }
         for &point in points {
-            self.bends.push([self.at, point]);
+            self.control_lines.push([self.at, point]);
             self.at = point;
         }
         self.curves += 1;
@@ -73,7 +69,7 @@ impl Path {
     }
 
     pub(super) fn drawn(&self) -> impl Iterator<Item = Side> {
-        self.lines.iter().chain(&self.bends).copied()
+        self.lines.iter().chain(&self.control_lines).copied()
     }
 
     fn outline(&self) -> impl Iterator<Item = Side> {
@@ -81,14 +77,13 @@ impl Path {
     }
 
     pub(super) fn len(&self) -> usize {
-        self.lines.len() + self.bends.len() + self.closes.len()
+        self.lines.len() + self.control_lines.len() + self.closes.len()
     }
 
     pub(super) fn extent(&self) -> Option<Extent> {
         Extent::of(self.drawn().flatten())
     }
 
-    /// Returns the area of a path that is one rectangle with no turn.
     pub(super) fn as_rectangle(&self) -> Option<Extent> {
         let extent = self.extent()?;
         let near = |a: f64, b: f64| (a - b).abs() <= ROUNDING;
@@ -107,7 +102,6 @@ impl Path {
         is_rectangle.then_some(extent)
     }
 
-    /// Returns whether a fill of the path paints `point`.
     pub(super) fn holds(&self, [x, y]: Point, is_even_odd: bool) -> bool {
         let (mut crossings, mut turns) = (0usize, 0i64);
         for [from, to] in self.outline() {

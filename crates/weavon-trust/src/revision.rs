@@ -47,7 +47,7 @@ pub(crate) fn ends(file: &[u8], limits: &CheckLimits) -> Result<Vec<usize>> {
         } else if rest.starts_with(b"stream") && stream.is_none() {
             let least_end = object
                 .take()
-                .and_then(|object| data_end(file, object, start));
+                .and_then(|object| least_data_end(file, object, start));
             stream = least_end.map(|least_end| OpenStream {
                 least_end,
                 first_mark: found.len(),
@@ -67,11 +67,9 @@ pub(crate) fn ends(file: &[u8], limits: &CheckLimits) -> Result<Vec<usize>> {
 
 struct OpenStream {
     least_end: usize,
-    /// The number of the marks before the data.
     first_mark: usize,
 }
 
-/// Returns the end of the state whose `startxref` ends at `at`.
 fn end_after(file: &[u8], at: usize) -> Option<usize> {
     let mut lexer = Lexer::new(file, at);
     let is_digits = |word: &[u8]| word.iter().all(u8::is_ascii_digit);
@@ -85,9 +83,7 @@ fn end_after(file: &[u8], at: usize) -> Option<usize> {
     has_marker.then(|| end + line_end(&file[end..]))
 }
 
-/// Returns a place that is not after the end of the data of a stream. `at`
-/// is the start of its dictionary, and `keyword` is the place of `stream`.
-fn data_end(file: &[u8], at: usize, keyword: usize) -> Option<usize> {
+fn least_data_end(file: &[u8], at: usize, keyword: usize) -> Option<usize> {
     let start = keyword + b"stream".len();
     let mut lexer = Lexer::new(&file[..start], at);
     let len = only_entry(&mut lexer, b"Length")?;

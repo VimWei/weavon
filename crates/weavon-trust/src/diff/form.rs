@@ -18,6 +18,9 @@ const COMBO: i64 = 1 << 17;
 const VALUE_ENTRIES: [&[u8]; 6] = [b"V", b"AP", b"AS", b"I", b"RV", b"M"];
 const LINKS: [&[u8]; 3] = [b"Kids", b"Parent", b"P"];
 
+/// The texts that can show one value.
+type Spellings = Vec<String>;
+
 impl Diff<'_> {
     pub(super) fn form(
         &mut self,
@@ -226,9 +229,7 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    /// Returns the letters of each value of a field. A value of `/Opt` also
-    /// has the letters of its label.
-    fn values(&mut self, old: &Field, new: &Field) -> Result<Vec<Vec<String>>> {
+    fn values(&mut self, old: &Field, new: &Field) -> Result<Vec<Spellings>> {
         let value = new.value.as_deref();
         let mut items = self.budget.array(self.after, value)?;
         if items.is_empty() {
@@ -247,8 +248,7 @@ impl Diff<'_> {
         Ok(values)
     }
 
-    /// Returns whether a list shows its options and marks its values.
-    fn lists(&mut self, field: &Field, values: &[Vec<String>], lines: &[Line]) -> Result<bool> {
+    fn lists(&mut self, field: &Field, values: &[Spellings], lines: &[Line]) -> Result<bool> {
         let mut options: HashSet<String> = HashSet::new();
         for option in self.budget.array(self.before, field.dict.get(b"Opt"))? {
             let parts = self.budget.array(self.before, Some(&option))?;

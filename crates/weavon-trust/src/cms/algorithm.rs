@@ -1,5 +1,5 @@
 use crate::asn1::writer::{null, oid as oid_value, sequence, small_integer, tlv};
-use crate::asn1::{DerError, INTEGER, OID, Reader, SEQUENCE, Tlv, context, number, oid};
+use crate::asn1::{DerError, INTEGER, OID, Reader, SEQUENCE, Tlv, context, oid, saturating_number};
 use crate::crypto::{HashAlgorithm, SignatureAlgorithm};
 
 type Result<T> = std::result::Result<T, DerError>;
@@ -47,8 +47,6 @@ pub(crate) fn identifier<'a>(mut parts: Reader<'a>) -> Result<(&'a [u8], Option<
     Ok((id, parameters))
 }
 
-/// Reads the content of an `AlgorithmIdentifier` that names a hash. The
-/// result is `None` for a hash that this crate does not know.
 pub(crate) fn hash_algorithm(parts: Reader<'_>) -> Result<Option<HashAlgorithm>> {
     identifier(parts).map(|(id, _)| HashAlgorithm::from_oid(id))
 }
@@ -94,7 +92,7 @@ fn pss(mut parameters: Reader<'_>) -> Result<Option<SignatureAlgorithm>> {
     };
     let salt_len = match parameters.optional(context(2))? {
         Some(len) => {
-            let len = number(Reader::only(len.value, INTEGER)?.value)?;
+            let len = saturating_number(Reader::only(len.value, INTEGER)?.value)?;
             usize::try_from(len).unwrap_or(usize::MAX)
         }
         None => DEFAULT_SALT_LEN,

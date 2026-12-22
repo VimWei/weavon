@@ -1,5 +1,3 @@
-//! Checks of certificates that a test builds and signs.
-
 use super::*;
 use crate::asn1::writer::{octets, oid as oid_value, set_of, small_integer};
 use crate::asn1::{GENERALIZED_TIME, NULL, UTC_TIME};
@@ -11,7 +9,6 @@ const FALSE: &[u8] = &[0];
 const SERVER_AUTH: &[u8] = &[0x2B, 6, 1, 5, 5, 7, 3, 1];
 const UNKNOWN: &[u8] = &[0x2A, 3, 4];
 
-/// The parts of a certificate. The key of the owner `n` has the seed `n`.
 #[derive(Clone)]
 struct Draft {
     issuer: u8,
@@ -94,7 +91,6 @@ fn purposes(critical: Option<&[u8]>, ids: &[&[u8]]) -> Vec<u8> {
     extension(oid::EXTENDED_KEY_USAGE, critical, &sequence(&[&ids]))
 }
 
-/// Returns the names of the drafts that read as a certificate.
 fn accepted(drafts: Vec<(&'static str, Draft)>) -> Vec<&'static str> {
     let accepted = drafts.into_iter().filter(|(_, draft)| draft.read().is_ok());
     accepted.map(|(name, _)| name).collect()

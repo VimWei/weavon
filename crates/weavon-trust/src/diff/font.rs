@@ -11,7 +11,7 @@ const TEXT_FONTS: [&[u8]; 4] = [b"Helvetica", b"Times", b"Courier", b"Arial"];
 const SYMBOL_FONTS: [&[u8]; 4] = [b"Symbol", b"Dingbats", b"Wingdings", b"Webdings"];
 const FONT_PROGRAMS: [&[u8]; 3] = [b"FontFile", b"FontFile2", b"FontFile3"];
 /// The names of the glyphs of a text font, each one with its character (ISO
-/// 32000-2, Annex D). The name of a letter with no accent is the letter.
+/// 32000-2, Annex D, and the Adobe Glyph List). The name of a letter with no accent is the letter.
 const GLYPHS: &str = "\
     exclam! quotedbl\" numbersign# dollar$ percent% ampersand& quotesingle' parenleft( \
     parenright) asterisk* plus+ comma, hyphen- period. slash/ zero0 one1 two2 three3 \
@@ -35,13 +35,11 @@ const GLYPHS: &str = "\
     quotedblleft\u{201C} quotedblright\u{201D} quotedblbase\u{201E} dagger† daggerdbl‡ \
     bullet• ellipsis… perthousand‰ guilsinglleft‹ guilsinglright› fraction\u{2044} \
     Euro€ trademark™ minus\u{2212} fi\u{FB01} fl\u{FB02}";
-/// The characters of the codes 0x80 to 0x9F of `/WinAnsiEncoding`. A space
-/// is a code with no character.
-const WIN_ANSI: &str = "\u{20AC} \u{201A}\u{192}\u{201E}\u{2026}\u{2020}\u{2021}\u{2C6}\u{2030}\
+const NO_CHARACTER: char = ' ';
+const WIN_ANSI_AFTER_ASCII: &str = "\u{20AC} \u{201A}\u{192}\u{201E}\u{2026}\u{2020}\u{2021}\u{2C6}\u{2030}\
     \u{160}\u{2039}\u{152} \u{17D}  \u{2018}\u{2019}\u{201C}\u{201D}\u{2022}\u{2013}\u{2014}\
     \u{2DC}\u{2122}\u{161}\u{203A}\u{153} \u{17E}\u{178}";
-/// The characters of the codes 0x80 to 0xFF of `/MacRomanEncoding`.
-const MAC_ROMAN: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨ ÆØ ±  ¥µ     ªº æø\
+const MAC_ROMAN_AFTER_ASCII: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨ ÆØ ±  ¥µ     ªº æø\
     ¿¡¬ ƒ  «»…\u{A0}ÀÃÕŒœ\u{2013}\u{2014}“”‘’÷ ÿŸ⁄ ‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
 
 type Letters = [Option<char>; 256];
@@ -50,15 +48,13 @@ type Letters = [Option<char>; 256];
 pub(super) struct Font {
     /// The reader draws the text with a text font of its own.
     is_built_in: bool,
-    /// The character that each code shows, for a code that can not show
-    /// something else.
-    letters: Letters,
+    certain_letters: Letters,
 }
 
 impl Font {
     pub(super) const UNKNOWN: Font = Font {
         is_built_in: false,
-        letters: [None; 256],
+        certain_letters: [None; 256],
     };
 
     /// Reads a font. The shapes of a font program that came after the
@@ -108,13 +104,13 @@ impl Font {
         }
         Ok(Font {
             is_built_in,
-            letters,
+            certain_letters: letters,
         })
     }
 
     pub(super) fn decode(&self, text: &[u8]) -> Option<String> {
         text.iter()
-            .map(|&code| self.letters[usize::from(code)])
+            .map(|&code| self.certain_letters[usize::from(code)])
             .collect()
     }
 
@@ -129,17 +125,17 @@ fn base_letters(encoding: &[u8]) -> Letters {
         letters[usize::from(code)] = Some(char::from(code));
     }
     let table = match encoding {
-        b"WinAnsiEncoding" => WIN_ANSI,
-        b"MacRomanEncoding" => MAC_ROMAN,
+        b"WinAnsiEncoding" => WIN_ANSI_AFTER_ASCII,
+        b"MacRomanEncoding" => MAC_ROMAN_AFTER_ASCII,
         _ => return letters,
     };
-    if table == WIN_ANSI {
+    if table == WIN_ANSI_AFTER_ASCII {
         for code in 0xA0..=0xFF {
             letters[usize::from(code)] = Some(char::from(code));
         }
     }
     for (letter, character) in letters[0x80..].iter_mut().zip(table.chars()) {
-        *letter = Some(character).filter(|&character| character != ' ');
+        *letter = Some(character).filter(|&character| character != NO_CHARACTER);
     }
     letters
 }

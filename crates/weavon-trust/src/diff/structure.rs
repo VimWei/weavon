@@ -13,7 +13,6 @@ const SILENT_ENTRIES: [&[u8]; 11] = [
     b"Type", b"S", b"P", b"K", b"Pg", b"ID", b"A", b"C", b"R", b"T", b"Lang",
 ];
 
-/// The structure elements of each number of `/ParentTree`.
 type Parents = BTreeMap<i64, Vec<Object>>;
 
 impl Diff<'_> {
@@ -100,7 +99,6 @@ impl Diff<'_> {
         Ok(Some(pairs))
     }
 
-    /// Returns whether an element only gives a new annotation its place.
     fn is_for_annotation(&mut self, kid: &Object) -> Result<bool> {
         let Some(element) = self.budget.dict(self.after, Some(kid))? else {
             return Ok(false);
@@ -122,7 +120,6 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    /// Returns the values of an entry that is an array or one value.
     fn items(&mut self, doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Vec<Object>> {
         let Some(value) = value else {
             return Ok(Vec::new());
@@ -135,8 +132,6 @@ impl Diff<'_> {
         })
     }
 
-    /// Returns the elements of the signed content when the update keeps them
-    /// in `/ParentTree`.
     fn kept_parents(&mut self, old: &Dict, new: &Dict) -> Result<Option<Vec<(Object, Object)>>> {
         let (old, new) = (old.get(b"ParentTree"), new.get(b"ParentTree"));
         let trees = (

@@ -20,18 +20,13 @@ const MAX_FORM_DEPTH: usize = 8;
 const MAX_SAVED_STATES: usize = 256;
 const MAX_VEILS: usize = 1024;
 const ROUND_SHAPE_CURVES: usize = 4;
-/// The least share of the shorter axis of a slanted line.
 const LEAST_SLANT: f64 = 0.1;
 const LEAST_CONTRAST: f64 = 0.25;
 const LEAST_FONT_SIZE: f64 = 2.0;
-/// The widths of a character of a text font, in sizes of the font.
-const LEAST_WIDTH: f64 = 0.2;
-const TYPICAL_WIDTH: f64 = 0.5;
-const MOST_WIDTH: f64 = 0.8;
-/// The least number in the text of `TJ` that is a gap and not a small
-/// correction.
-const LEAST_GAP: f64 = 500.0;
-/// The number of values that one stored part of a drawing counts as.
+const LEAST_CHARACTER_WIDTH: f64 = 0.2;
+const TYPICAL_CHARACTER_WIDTH: f64 = 0.5;
+const MOST_CHARACTER_WIDTH: f64 = 0.8;
+const LEAST_TJ_GAP: f64 = 500.0;
 const VALUES_PER_PART: usize = 32;
 const VALUES_PER_SIDE: usize = 8;
 
@@ -90,13 +85,11 @@ struct State {
     stroke: Ink,
     blend: Blend,
     is_partial: bool,
-    /// The visible area. `None` when it is not a rectangle.
-    view: Option<Extent>,
+    known_view: Option<Extent>,
     font: Rc<Font>,
     text: TextState,
 }
 
-/// The text state of ISO 32000-2, Table 103.
 #[derive(Clone, Copy)]
 struct TextState {
     matrix: Matrix,
@@ -111,7 +104,7 @@ struct TextState {
 }
 
 impl State {
-    fn new(matrix: Matrix, view: Option<Extent>) -> Self {
+    fn new(matrix: Matrix, known_view: Option<Extent>) -> Self {
         let black = Ink::new(Some(Color::BLACK), 1.0);
         State {
             matrix,
@@ -120,7 +113,7 @@ impl State {
             stroke: black,
             blend: Blend::Normal,
             is_partial: false,
-            view,
+            known_view,
             font: Rc::new(Font::UNKNOWN),
             text: TextState {
                 matrix: IDENTITY,
@@ -137,7 +130,8 @@ impl State {
     }
 
     fn keep_in_view(&mut self, area: Option<Extent>) {
-        self.view = self.view.zip(area).map(|(view, area)| view.common(area));
+        let both = self.known_view.zip(area);
+        self.known_view = both.map(|(view, area)| view.common(area));
     }
 }
 
@@ -147,25 +141,22 @@ impl TextState {
         self.matrix = self.line;
     }
 
-    /// Moves the place of the next character by `distance` along the line.
     fn advance(&mut self, distance: f64) {
         let step = [1.0, 0.0, 0.0, 1.0, distance * self.width, 0.0];
         self.matrix = product(step, self.matrix);
     }
 
-    /// Returns the matrix of a character with the width and the height 1.
     fn character(&self, matrix: Matrix) -> Matrix {
         let size = [self.size * self.width, 0.0, 0.0, self.size, 0.0, self.rise];
         product(size, product(self.matrix, matrix))
     }
 }
 
-/// A shape that text can have as its background.
 struct Ground {
     path: Path,
     is_even_odd: bool,
     extent: Extent,
-    view: Option<Extent>,
+    known_view: Option<Extent>,
     ink: Ink,
     blend: Blend,
 }
@@ -226,7 +217,6 @@ pub(super) fn paint(
     Ok(painter.paint)
 }
 
-/// Paints the lines that a reader draws for an annotation with no look.
 pub(super) fn paint_lines(
     source: Source<'_, '_>,
     area: Rect,
@@ -245,7 +235,6 @@ pub(super) fn paint_lines(
     Ok(painter.paint)
 }
 
-/// Returns for each area whether the page has a drawing in it.
 pub(super) fn has_drawings(
     source: Source<'_, '_>,
     page: &Page,
@@ -274,9 +263,7 @@ pub(super) fn has_drawings(
 
 #[derive(Clone, Copy)]
 enum Target<'d> {
-    /// The rectangle of an annotation, whose look can hide the page.
     Look(Rect),
-    /// The areas of a page that something hides.
     Page(&'d [Rect]),
 }
 
@@ -290,12 +277,15 @@ struct Painter<'d, 's> {
     has_drawing: Vec<bool>,
 }
 
-/// The strings before an operator. Each one has the number of the operands
-/// before it.
 #[derive(Default)]
 struct Strings {
-    items: Vec<(usize, Vec<u8>)>,
+    items: Vec<PlacedString>,
     are_in_array: bool,
+}
+
+struct PlacedString {
+    operands_before: usize,
+    bytes: Vec<u8>,
 }
 
 impl<'d, 's> Painter<'d, 's> {
@@ -396,8 +386,10 @@ impl<'d, 's> Painter<'d, 's> {
                     if !strings.are_in_array {
                         strings.items.clear();
                     }
-                    let text = string_bytes(&content[place]);
-                    strings.items.push((operands.len(), text));
+                    strings.items.push(PlacedString {
+                        operands_before: operands.len(),
+                        bytes: string_bytes(&content[place]),
+                    });
                     continue;
                 }
                 Token::ArrayStart => {
@@ -628,7 +620,7 @@ impl<'d, 's> Painter<'d, 's> {
             let mask = mask.as_object().and_then(Object::as_name);
             if mask.is_none_or(|name| name.as_bytes() != b"None") {
                 state.is_partial = true;
-                state.view = None;
+                state.known_view = None;
             }
         }
         if entry.get(b"Font").is_some() {
@@ -641,7 +633,7 @@ impl<'d, 's> Painter<'d, 's> {
         let (Target::Page(areas), Some(extent)) = (self.target, path.extent()) else {
             return Ok(());
         };
-        let is_white = state.blend == Blend::Normal && ink.color.is_some_and(Color::is_white);
+        let is_white = state.blend == Blend::Normal && ink.known_color.is_some_and(Color::is_white);
         for (index, &area) in areas.iter().enumerate() {
             let part = Extent::from(area);
             if self.has_drawing[index] || !extent.touches(part) {
@@ -678,11 +670,13 @@ impl<'d, 's> Painter<'d, 's> {
                 false => [[x, low[1]], [x, high[1]]],
             };
             self.thin(&[side], width.min(height), state.fill, state)?;
-        } else if self.shape(extent, light) {
-            self.paint.covers_all |= path.as_rectangle().is_some_and(|area| area.covers(rect))
+        } else {
+            self.shape(extent, light);
+            self.paint.covers_all |= is_dark(light)
+                && path.as_rectangle().is_some_and(|area| area.covers(rect))
                 && !state.is_partial
                 && !self.has_layers
-                && state.fill.color.is_some()
+                && state.fill.known_color.is_some()
                 && state.fill.opacity >= 1.0;
         }
         self.budget.take(path.len() * VALUES_PER_SIDE)?;
@@ -690,7 +684,7 @@ impl<'d, 's> Painter<'d, 's> {
             path: path.clone(),
             is_even_odd,
             extent,
-            view: state.view,
+            known_view: state.known_view,
             ink: state.fill,
             blend: state.blend,
         });
@@ -718,17 +712,15 @@ impl<'d, 's> Painter<'d, 's> {
         }
     }
 
-    /// Returns whether the shape is opaque.
-    fn shape(&mut self, extent: Extent, light: Light) -> bool {
+    fn shape(&mut self, extent: Extent, light: Light) {
         if light.iter().all(|&part| part >= 1.0) {
-            return false;
+            return;
         }
         if !is_dark(light) && self.paint.veils.len() < MAX_VEILS {
             self.paint.veils.push(Veil { extent, light });
-            return false;
+        } else {
+            self.paint.is_opaque = true;
         }
-        self.paint.is_opaque = true;
-        true
     }
 
     fn thin(&mut self, lines: &[Side], width: f64, ink: Ink, state: &State) -> Result<()> {
@@ -736,10 +728,10 @@ impl<'d, 's> Painter<'d, 's> {
         if strength <= 0.0 {
             return Ok(());
         }
-        // A white line takes away a part of each letter.
-        self.paint.is_opaque |= ink.color.is_none_or(Color::is_white);
+        let erases_letters = ink.known_color.is_none_or(Color::is_white);
+        self.paint.is_opaque |= erases_letters;
         self.budget.take(lines.len() * VALUES_PER_PART)?;
-        let seen = |&line: &Side| match state.view {
+        let seen = |&line: &Side| match state.known_view {
             Some(view) => view.part_of(line),
             None => Some(line),
         };
@@ -759,7 +751,7 @@ impl<'d, 's> Painter<'d, 's> {
                 path: Path::rectangle(rect.coords(), IDENTITY),
                 is_even_odd: false,
                 extent: rect.into(),
-                view: Some(rect.into()),
+                known_view: Some(rect.into()),
                 ink,
                 blend: state.blend,
             });
@@ -790,18 +782,18 @@ impl<'d, 's> Painter<'d, 's> {
                 state.text.move_line(0.0, -state.text.leading);
             }
             return match strings.items.last() {
-                Some((_, bytes)) => self.string(bytes, state),
+                Some(string) => self.string(&string.bytes, state),
                 None => Ok(()),
             };
         }
         let mut read = 0;
-        for (index, bytes) in &strings.items {
-            let gap: f64 = operands[read..*index].iter().sum();
-            read = *index;
-            if gap.abs() >= LEAST_GAP {
+        for string in &strings.items {
+            let gap: f64 = operands[read..string.operands_before].iter().sum();
+            read = string.operands_before;
+            if gap.abs() >= LEAST_TJ_GAP {
                 state.text.advance(-gap / 1000.0 * state.text.size);
             }
-            self.string(bytes, state)?;
+            self.string(&string.bytes, state)?;
         }
         Ok(())
     }
@@ -815,7 +807,7 @@ impl<'d, 's> Painter<'d, 's> {
         if !bytes.is_empty() {
             let [_, y0, _, y1] = rect.coords();
             let is_plain = state.font.is_plain(bytes)
-                && state.fill.color.is_some_and(Color::is_dark)
+                && state.fill.known_color.is_some_and(Color::is_dark)
                 && text.mode == 0.0
                 && scale(character) <= y1 - y0;
             match is_plain {
@@ -826,15 +818,20 @@ impl<'d, 's> Painter<'d, 's> {
         let count = bytes.len() as f64;
         let spaces = bytes.iter().filter(|&&byte| byte == b' ').count() as f64;
         let gaps = text.character_gap * (count - 1.0).max(0.0) + text.word_gap * spaces;
-        self.read(bytes, character, gaps * text.width, state)?;
+        self.add_visible_text(bytes, character, gaps * text.width, state)?;
         state
             .text
-            .advance(gaps + text.character_gap + count * LEAST_WIDTH * text.size);
+            .advance(gaps + text.character_gap + count * LEAST_CHARACTER_WIDTH * text.size);
         Ok(())
     }
 
-    /// Stores the text when a user can see it.
-    fn read(&mut self, bytes: &[u8], character: Matrix, gaps: f64, state: &State) -> Result<()> {
+    fn add_visible_text(
+        &mut self,
+        bytes: &[u8],
+        character: Matrix,
+        gaps: f64,
+        state: &State,
+    ) -> Result<()> {
         self.budget.take(VALUES_PER_PART)?;
         let ink = match state.text.mode {
             0.0 | 2.0 => state.fill,
@@ -846,13 +843,13 @@ impl<'d, 's> Painter<'d, 's> {
             }
         };
         let (Some(text), Some(view), false) =
-            (state.font.decode(bytes), state.view, self.has_layers)
+            (state.font.decode(bytes), state.known_view, self.has_layers)
         else {
             self.paint.text.give_up();
             return Ok(());
         };
-        let start = apply(character, [TYPICAL_WIDTH / 2.0, 0.35]);
-        let Some((ground, is_marked)) = self.ground(start)? else {
+        let start = apply(character, [TYPICAL_CHARACTER_WIDTH / 2.0, 0.35]);
+        let Some((ground, has_background)) = self.ground(start)? else {
             self.paint.text.give_up();
             return Ok(());
         };
@@ -867,7 +864,9 @@ impl<'d, 's> Painter<'d, 's> {
             let width = bytes.len() as f64 * width;
             Extent::of_box([0.0, 0.0, width, 0.5], character)
         };
-        let (Some(area), Some(widest)) = (area(TYPICAL_WIDTH), area(MOST_WIDTH)) else {
+        let (Some(area), Some(widest)) =
+            (area(TYPICAL_CHARACTER_WIDTH), area(MOST_CHARACTER_WIDTH))
+        else {
             return Ok(());
         };
         if !is_legible && !bytes.is_empty() {
@@ -875,7 +874,7 @@ impl<'d, 's> Painter<'d, 's> {
         }
         let gaps = turn(product(state.text.matrix, state.matrix), [gaps, 0.0]);
         let end = [start[0] + gaps[0], start[1] + gaps[1]];
-        let is_in_view = view.holds(start) && view.holds(end) || fills(view, widest, across);
+        let is_in_view = view.holds(start) && view.holds(end) || spans_view(view, widest, across);
         self.paint.text.add(Run {
             text,
             start,
@@ -884,19 +883,17 @@ impl<'d, 's> Painter<'d, 's> {
             area,
             light: [1.0; 3],
             is_in_view,
-            is_marked,
+            has_background,
         });
         Ok(())
     }
 
-    /// Returns the color below a point, and whether a shape that is smaller
-    /// than the look gives this color.
     fn ground(&mut self, point: Point) -> Result<Option<(Color, bool)>> {
         let Target::Look(rect) = self.target else {
             return Ok(None);
         };
         let mut color = Color::WHITE;
-        let mut is_marked = false;
+        let mut has_background = false;
         self.budget.take(self.grounds.len())?;
         for ground in &self.grounds {
             if !ground.extent.holds(point) {
@@ -906,7 +903,7 @@ impl<'d, 's> Painter<'d, 's> {
             if !ground.path.holds(point, ground.is_even_odd) {
                 continue;
             }
-            let Some(view) = ground.view else {
+            let Some(view) = ground.known_view else {
                 return Ok(None);
             };
             if view.holds(point) {
@@ -914,16 +911,14 @@ impl<'d, 's> Painter<'d, 's> {
                     return Ok(None);
                 };
                 color = next;
-                is_marked = !ground.extent.covers(rect);
+                has_background = !ground.extent.covers(rect);
             }
         }
-        Ok(Some((color, is_marked)))
+        Ok(Some((color, has_background)))
     }
 }
 
-/// Returns whether a text goes from one end of the visible area to the
-/// other one. A text that is too long for its field can start before it.
-fn fills(view: Extent, text: Extent, across: Point) -> bool {
+fn spans_view(view: Extent, text: Extent, across: Point) -> bool {
     let axis = usize::from(across[1].abs() > across[0].abs());
     let mut middle = text.center();
     middle[axis] = view.center()[axis];

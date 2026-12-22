@@ -24,8 +24,7 @@ pub(crate) struct SignedData {
     /// A signature of a PDF file has none, because the file is the content.
     pub(crate) content: Option<Vec<u8>>,
     content_type: Vec<u8>,
-    /// The certificates that the path of the signer can use.
-    pub(crate) certificates: Vec<Certificate>,
+    pub(crate) path_certificates: Vec<Certificate>,
     signer: SignerInfo,
 }
 
@@ -132,7 +131,7 @@ impl SignedData {
         Ok(SignedData {
             content,
             content_type,
-            certificates,
+            path_certificates: certificates,
             signer,
         })
     }
@@ -149,7 +148,7 @@ impl SignedData {
         let unsupported = CmsError::Verify(VerifyError::Unsupported);
         let algorithm = self.signer.algorithm.ok_or(unsupported)?;
         let certificate = self
-            .certificates
+            .path_certificates
             .iter()
             .find(|certificate| self.signer.id.names(certificate))
             .ok_or(CmsError::WrongCertificate)?;

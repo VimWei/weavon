@@ -34,7 +34,6 @@ impl<'a> Reader<'a> {
         Reader { rest: bytes }
     }
 
-    /// Reads `bytes` that hold one value and nothing after it.
     pub(crate) fn only(bytes: &'a [u8], tag: u8) -> Result<Tlv<'a>> {
         let mut reader = Reader::new(bytes);
         let value = reader.expect(tag)?;
@@ -42,7 +41,6 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
-    /// Reads the parts of the one value that `bytes` hold.
     pub(crate) fn enter_only(bytes: &'a [u8], tag: u8) -> Result<Self> {
         Reader::only(bytes, tag).map(|value| Reader::new(value.value))
     }
@@ -120,7 +118,6 @@ fn header(bytes: &[u8]) -> Result<(u8, usize, usize)> {
     }
 }
 
-/// Returns the bytes of an INTEGER, when they have the shortest form.
 pub(crate) fn integer(value: &[u8]) -> Result<&[u8]> {
     match value {
         [] => Err(DerError("an integer has no byte")),
@@ -131,8 +128,6 @@ pub(crate) fn integer(value: &[u8]) -> Result<&[u8]> {
     }
 }
 
-/// Returns the digits of an INTEGER that is not negative, with no zero byte
-/// in front.
 pub(crate) fn unsigned(value: &[u8]) -> Result<&[u8]> {
     match integer(value)? {
         [0, rest @ ..] => Ok(rest),
@@ -141,9 +136,7 @@ pub(crate) fn unsigned(value: &[u8]) -> Result<&[u8]> {
     }
 }
 
-/// Returns an INTEGER that is not negative, or the largest `u64` for a larger
-/// one.
-pub(crate) fn number(value: &[u8]) -> Result<u64> {
+pub(crate) fn saturating_number(value: &[u8]) -> Result<u64> {
     let digits = unsigned(value)?;
     Ok(digits.iter().fold(0, |number: u64, &digit| {
         number.saturating_mul(256).saturating_add(u64::from(digit))

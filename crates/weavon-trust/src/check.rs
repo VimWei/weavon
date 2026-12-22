@@ -332,7 +332,7 @@ fn integrity(
         Err(CmsError::WrongCertificate) => Integrity::Broken(BrokenReason::Certificate),
         Err(CmsError::WrongContentType) => Integrity::Unverified(encoding),
     };
-    (integrity, signed.certificates)
+    (integrity, signed.path_certificates)
 }
 
 fn later_changes(

@@ -83,7 +83,6 @@ fn sorted<T: Ord>(items: Vec<T>) -> Vec<T> {
         .collect()
 }
 
-/// A state of the file, and the state that the signer saw.
 #[derive(Clone, Copy)]
 struct Source<'d, 's> {
     doc: &'d CosDoc<'s>,

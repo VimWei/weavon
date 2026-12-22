@@ -286,13 +286,13 @@ impl PreparedSignature {
     ///
     /// # Errors
     ///
-    /// [`TrustError::Refused`] when `policy` does not permit the key, when
-    /// [`BuiltinVerifier`] does not support the key, when the certificate
-    /// does not belong to the key, when an RSA key has less than 2048 bits,
-    /// or when the signature is longer than
-    /// [`SignatureDraft::reserved_len`]. [`TrustError::Der`]
-    /// when the certificate is not valid DER. [`TrustError::Key`] when the
-    /// key cannot sign.
+    /// [`TrustError::Refused`] when the key has no certificate, when `policy`
+    /// does not permit the key, when [`BuiltinVerifier`] does not support the
+    /// key, when the certificate does not belong to the key, when an RSA key
+    /// has less than 2048 bits, or when the signature is longer than
+    /// [`SignatureDraft::reserved_len`]. [`TrustError::Der`] when the
+    /// certificate is not valid DER. [`TrustError::Key`] when the key cannot
+    /// sign.
     pub fn sign(self, key: &dyn KeyBackend, policy: SigningPolicy) -> Result<Vec<u8>> {
         let own = key
             .certificates()

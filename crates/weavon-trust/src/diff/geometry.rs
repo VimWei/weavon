@@ -21,7 +21,6 @@ pub(super) fn apply(matrix: Matrix, point: Point) -> Point {
     [x + matrix[4], y + matrix[5]]
 }
 
-/// Applies `matrix` to a distance, which has no place.
 pub(super) fn turn([a, b, c, d, ..]: Matrix, [x, y]: Point) -> Point {
     [x * a + y * c, x * b + y * d]
 }
@@ -74,7 +73,6 @@ impl Extent {
         }
     }
 
-    /// Returns the common part. It holds no point when there is none.
     pub(super) fn common(self, other: Extent) -> Extent {
         Extent {
             low: [0, 1].map(|axis| self.low[axis].max(other.low[axis])),
@@ -116,7 +114,6 @@ impl Extent {
         Rect::new(self.low[0], self.low[1], self.high[0], self.high[1])
     }
 
-    /// Returns the part of a line that is in the area.
     pub(super) fn part_of(&self, [from, to]: Side) -> Option<Side> {
         let way = [to[0] - from[0], to[1] - from[1]];
         let (mut first, mut last) = (0.0f64, 1.0f64);
