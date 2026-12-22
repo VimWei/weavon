@@ -41,10 +41,10 @@ Each row is one segment. A table leaves out a column that has no content.
 | --- | --- |
 | XLIFF | ID, Group, Source, Target, State, Notes |
 | PO | Context, Source, Translation, State, Notes, References |
-| TMX with a maximum of four languages | ID, one column for each language with the source language first, Notes |
+| TMX with no more languages than `MAX_LANGUAGE_COLUMNS` in `src/tmx.rs` | ID, one column for each language with the source language first, Notes |
 | TMX with more languages | ID, Language, Text, Notes, with one row for each language |
 
-- **XLIFF.** An XLIFF 1.2 unit with `seg-source` gives one row for each segment. The state column also shows `approved` and `do not translate`. The notes column has the name of the unit, its notes, and the comments of its marks.
+- **XLIFF.** A unit of XLIFF 1.2 with `seg-source` gives one row for each segment. The state column also shows `approved` and `do not translate`. The notes column has the name of the unit, its notes, and the comments of its marks.
 - **PO.** The forms of a plural message are lines of the same cell. The state is `fuzzy` or `obsolete`. The notes column has the comments, the source text before a change, and the flags, for example `c-format`.
 - **TMX.** The notes column has the notes and the properties of the unit and its languages.
 
@@ -74,13 +74,13 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel grows in proportion to the number of segments. `--sandbox` sets the restricted limit. The table is for segments with ten words in the two languages together.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel grows in proportion to the number of segments. `--sandbox` sets the restricted limit. The table is for segments with ten words in the source and the target together.
 
 | Format | Fuel for each segment | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |
 | XLIFF | approximately 46,000 | 540 segments | 1,080 segments |
 | PO | approximately 25,000 | 990 messages | 1,980 messages |
-| TMX | approximately 47,000 | 520 units | 1,050 units |
+| TMX | approximately 47,000 | 520 segments | 1,050 segments |
 
 Approximately half of the fuel of an XML file is for the XML parse. The release profile builds this module and the shared crates for speed (`opt-level = 3`).
 

@@ -8,8 +8,8 @@ use crate::page::{Cell, Page, cell, code_cell, join_lines};
 
 const MAX_LANGUAGE_COLUMNS: usize = 4;
 
-/// The language of a `tuv` element. Before version 1.4, the attribute had no
-/// prefix.
+/// The language of a `tuv` element. In TMX files before 1.4, the attribute has
+/// no prefix.
 fn language(variant: &XmlElement) -> &str {
     variant.attr_local("lang").unwrap_or_default()
 }

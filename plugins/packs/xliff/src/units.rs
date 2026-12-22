@@ -1,6 +1,6 @@
 //! XLIFF 1.2 and XLIFF 2.
 //!
-//! In version 1.2, a `trans-unit` has one source and one target, which can
+//! In XLIFF 1.2, a `trans-unit` has one source and one target, which can
 //! have marks for their segments. In version 2, a `unit` has a list of
 //! segments.
 

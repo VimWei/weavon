@@ -9,7 +9,7 @@ info:
 
     ## Limits
 
-    A client can send 100 requests in one minute.
+    A client can send 100 requests each minute.
   contact:
     name: API team
     url: https://shop.example/support
