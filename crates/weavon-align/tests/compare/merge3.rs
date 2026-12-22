@@ -31,10 +31,6 @@ fn only(merged: &Merge) -> &Conflict {
     conflict
 }
 
-/// A sequence as text. `B` is a part with the words `b1` to `b8`. `B1` has
-/// a new second word, `B3` has another new second word, and `B2` has a new
-/// seventh word. `B12` has both. In a result, `!` is a conflict in a part,
-/// and `(X|Y)` is a conflict with `X` in ours and `Y` in theirs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Paragraphs,
@@ -45,6 +41,10 @@ enum Kind {
 
 const KINDS: [Kind; 4] = [Kind::Paragraphs, Kind::Items, Kind::Definitions, Kind::Rows];
 
+/// The words of a part. `B` has the words `b1` to `b8`. `B1` has a new second
+/// word, `B3` has another new second word, and `B2` has a new seventh word.
+/// `B12` has both. In a result, `!` is a conflict in a part, and `(X|Y)` is a
+/// conflict with `X` in ours and `Y` in theirs.
 fn part_words(part: &str) -> Vec<String> {
     let letter = part[..1].to_lowercase();
     let mut words: Vec<String> = (1..=8).map(|n| format!("{letter}{n}")).collect();
@@ -989,6 +989,17 @@ fn metadata_merges_by_key() {
     };
     assert_eq!(map["conflict-ours"], MetaValue::MetaBool(true));
     assert_eq!(map["conflict-theirs"], MetaValue::MetaBool(false));
+
+    let deleted = merged(&ours, &without_meta(&ours, "state"), &theirs);
+    let conflict = only(&deleted);
+    assert_eq!(conflict.kind, ConflictKind::EditDelete);
+    assert_eq!(conflict.address.as_ref().unwrap().to_string(), "meta:state");
+}
+
+fn without_meta(doc: &Pandoc, name: &str) -> Pandoc {
+    let mut doc = doc.clone();
+    doc.meta.0.remove(name);
+    doc
 }
 
 #[test]
@@ -1103,6 +1114,7 @@ fn a_merge_of_random_edits_keeps_the_work_of_both_sides() {
         }
 
         let result = merged(&b, &o, &t);
+        assert_eq!(result, merged(&b, &o, &t), "{context}");
         if kind != Kind::Paragraphs && matches!(result.document.blocks[0], Block::Div(_)) {
             // A side replaced most items, so the whole list is one conflict.
             whole += 1;

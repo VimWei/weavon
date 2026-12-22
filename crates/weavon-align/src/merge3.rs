@@ -32,8 +32,9 @@
 //! * In the metadata, a value that is not text becomes a map with the keys
 //!   `conflict-ours`, `conflict-base` and `conflict-theirs`.
 //!
-//! The attribute `conflict` of a `Div`, a `Span` or a row holds the
-//! [`Conflict::number`].
+//! The attribute `conflict` of a `Div`, a `Span` or a row, and the key
+//! `conflict` of a map, hold the [`Conflict::number`]. A side that has no
+//! value has no key in the map.
 //!
 //! ```
 //! use weavon_align::merge3::{MergeOptions, merge};
@@ -240,7 +241,6 @@ pub fn merge(
     })
 }
 
-/// The base, ours and theirs.
 #[derive(Debug, Clone, Copy)]
 struct Three<T> {
     base: T,
@@ -298,7 +298,6 @@ fn merge_attr(base: &Attr, ours: &Attr, theirs: &Attr) -> Option<Attr> {
     })
 }
 
-/// An item of a sequence that the merge aligns.
 trait Part: Clone + PartialEq {
     /// Only items with equal kinds can pair.
     fn kind(&self) -> u8 {
@@ -481,7 +480,6 @@ struct Merger<'b, 'c> {
 }
 
 impl Merger<'_, '_> {
-    /// Records a conflict and gives its number.
     fn record(&mut self, kind: ConflictKind, texts: Three<String>) -> u32 {
         let number = self.first.saturating_add(self.conflicts.len() as u32);
         self.conflicts.push(Conflict {
@@ -586,7 +584,7 @@ impl Merger<'_, '_> {
                 &movable,
                 budget,
             );
-            links.compare(|i, j| parts.base.at(i as usize) == side.at(j as usize));
+            links.mark_equal(|i, j| parts.base.at(i as usize) == side.at(j as usize));
             links
         };
         let ours = links(parts.ours, &hashes.ours, &bags.ours, budget);
@@ -678,7 +676,6 @@ impl Merger<'_, '_> {
         })
     }
 
-    /// Merges the kind and the text of plain text, a paragraph or a heading.
     fn text_block(&mut self, parts: Three<&Block>) -> Option<Block> {
         #[derive(PartialEq, Clone)]
         enum Shell {
@@ -786,13 +783,10 @@ impl Merger<'_, '_> {
             let three = Three { base, ours, theirs };
             return MetaInlines(vec![inline_marker(number, kind, three)]);
         }
-        let sides = [
-            (places::OURS_KEY, values.ours),
-            ("conflict-base", values.base),
-            ("conflict-theirs", values.theirs),
-        ];
-        let mut map: BTreeMap<Text, MetaValue> = sides
+        let sides = [values.ours, values.base, values.theirs];
+        let mut map: BTreeMap<Text, MetaValue> = places::SIDE_KEYS
             .into_iter()
+            .zip(sides)
             .filter_map(|(name, value)| Some((name.into(), value?.clone())))
             .collect();
         let number = MetaValue::MetaString(number.to_string().into());

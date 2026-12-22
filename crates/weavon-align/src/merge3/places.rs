@@ -12,7 +12,8 @@ use crate::address::{Address, Step, meta_names, node_address};
 pub(super) const CLASS: &str = "conflict";
 /// The attribute with the number of a conflict.
 pub(super) const NUMBER: &str = "conflict";
-pub(super) const OURS_KEY: &str = "conflict-ours";
+/// The keys of the sides in a map that is a marker.
+pub(super) const SIDE_KEYS: [&str; 3] = ["conflict-ours", "conflict-base", "conflict-theirs"];
 
 fn number(attr: &Attr) -> Option<u32> {
     let marked = attr.has_class(CLASS);
@@ -48,7 +49,9 @@ fn markers(node: &TreeNode<'_>) -> Vec<(u32, Option<Step>)> {
                 query(inline, &mut found);
             }
         }
-        NodeRef::Meta(MetaValue::MetaMap(map)) if map.contains_key(OURS_KEY) => {
+        NodeRef::Meta(MetaValue::MetaMap(map))
+            if SIDE_KEYS.iter().any(|key| map.contains_key(*key)) =>
+        {
             if let Some(MetaValue::MetaString(text)) = map.get(NUMBER) {
                 found.0.extend(text.parse::<u32>().ok());
             }
