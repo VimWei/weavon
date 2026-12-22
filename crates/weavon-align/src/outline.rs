@@ -68,7 +68,7 @@ pub(crate) fn outline(doc: &Pandoc) -> Vec<Clause> {
         match block {
             Block::Header(b) => {
                 heading_level = b.0;
-                let (number, title) = split_number(&plain(&b.2));
+                let (number, title) = split_heading(&plain(&b.2));
                 let text = String::new();
                 open(
                     b.0,
@@ -219,6 +219,19 @@ pub(crate) fn split_number(text: &str) -> (Option<String>, String) {
     }
 }
 
+/// Splits a heading, which can have a number with no dot, as in `4 Payment`.
+/// A longer number can be a year.
+fn split_heading(text: &str) -> (Option<String>, String) {
+    let plain = text.split_once(' ').filter(|(number, title)| {
+        let is_number = number.len() <= 2 && number.bytes().all(|b| b.is_ascii_digit());
+        !number.is_empty() && is_number && title.starts_with(char::is_uppercase)
+    });
+    match plain {
+        Some((number, title)) => (Some(number.to_owned()), trim_title(title).to_owned()),
+        None => split_number(text),
+    }
+}
+
 fn number_end(text: &str) -> Option<(&str, &str)> {
     if let Some(rest) = text.strip_prefix(['\u{7B2C}', '\u{C81C}']) {
         let end = rest
@@ -289,6 +302,16 @@ mod tests {
         ];
         for (text, number, title) in cases {
             let (found, rest) = split_number(text);
+            assert_eq!((found.as_deref(), rest.as_str()), (number, title), "{text}");
+        }
+        let cases = [
+            ("4 Payment", Some("4"), "Payment"),
+            ("4.2 Payment", Some("4.2"), "Payment"),
+            ("2024 Results", None, "2024 Results"),
+            ("30 days of notice", None, "30 days of notice"),
+        ];
+        for (text, number, title) in cases {
+            let (found, rest) = split_heading(text);
             assert_eq!((found.as_deref(), rest.as_str()), (number, title), "{text}");
         }
     }

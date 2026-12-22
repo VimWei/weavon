@@ -9,4 +9,5 @@
 
 mod common;
 mod doc_diff;
+mod matrix;
 mod merge3;

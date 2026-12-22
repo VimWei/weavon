@@ -144,6 +144,7 @@ pub mod doc_diff;
 mod draw;
 mod inline;
 mod linker;
+pub mod matrix;
 pub mod merge3;
 mod outline;
 mod pairing;
