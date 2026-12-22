@@ -429,3 +429,43 @@ fn an_entry_with_no_exact_name_is_kept_and_has_no_part() {
         assert_eq!(output.kept_count, 1);
     }
 }
+
+fn package_with_a_zip64_locator_in_a_comment() -> Vec<u8> {
+    use super::super::{CENTRAL_LEN, EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_LOCATOR_SIG, put32, put64};
+    const CENTRAL_COMMENT_LEN: usize = 32;
+    const END_DIRECTORY_SIZE: usize = 12;
+    let mut end_record = Vec::new();
+    put32(&mut end_record, ZIP64_EOCD_SIG);
+    end_record.extend_from_slice(&[0; 20]);
+    for value in [5, 5, 0, 0] {
+        put64(&mut end_record, value);
+    }
+    let mut writer = ArchiveWriter::new();
+    writer.write_stored("a", &end_record).unwrap();
+    let end_record_at = writer.written_len() - (CENTRAL_LEN + 1) - end_record.len();
+    writer.write_stored("separator", b"").unwrap();
+    let mut bytes = writer.finish().unwrap();
+
+    let mut locator = Vec::new();
+    put32(&mut locator, ZIP64_LOCATOR_SIG);
+    put32(&mut locator, 0);
+    put64(&mut locator, end_record_at as u64);
+    put32(&mut locator, 1);
+    let end = bytes.len() - EOCD_LEN;
+    let central = end - (CENTRAL_LEN + "separator".len()) - (CENTRAL_LEN + 1);
+    bytes[central + CENTRAL_COMMENT_LEN] = locator.len() as u8;
+    bytes[end + END_DIRECTORY_SIZE] += locator.len() as u8;
+    let comment = central + CENTRAL_LEN + 1;
+    bytes.splice(comment..comment, locator);
+    bytes
+}
+
+#[test]
+fn a_zip64_locator_in_the_last_comment_does_not_describe_the_copy() {
+    let source = package_with_a_zip64_locator_in_a_comment();
+    let mut package = overlay(&source);
+    package.remove("separator").unwrap();
+    let output = package.write().unwrap();
+    assert_eq!(open(&output.bytes).entry_names(), ["a"]);
+    assert_eq!(records(&output.bytes)[0], records(&source)[0]);
+}
