@@ -839,6 +839,7 @@ dependencies = [
  "cpu-time",
  "exacl",
  "getrandom",
+ "memchr",
  "nix",
  "rustix",
  "serde_json",

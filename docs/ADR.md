@@ -1728,3 +1728,21 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   copied.
 - **Consequences.** `NativeHost::random_bytes` gives random bytes only on
   Unix and Windows.
+
+## ADR 46: Byte scans of a whole input use `memchr` (2026-12-22)
+
+- **Context.** A conversion looks for a tab, a carriage return or a NUL byte
+  in its whole input before it parses the input. The search of the standard
+  library reads two machine words in each step.
+- **Decision.** `has_byte` of `weavon_core::shared` calls `memchr::memchr` of
+  `memchr` 2.8.3, without the default features. The scans of a whole input
+  use `has_byte`. A scan of a short text stays with the standard library.
+- **Why.** `memchr` uses the vector instructions of the processor. It retired
+  0.27 million instructions for each megabyte on Apple silicon, and the
+  search of the standard library retired 0.90 million. `Cargo.lock` already
+  has `memchr` 2.8.3 through `serde_json`, `bstr` and `zip`.
+- **Licence.** Unlicense OR MIT, used under MIT. No code is copied.
+  `cargo-about` puts the licence text in `THIRD_PARTY_LICENSES.html` of
+  each release archive.
+- **Consequences.** `weavon-core` has one more direct dependency. It has no
+  dependencies of its own and builds for each target of Weavon.
