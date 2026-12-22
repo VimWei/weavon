@@ -8,7 +8,7 @@
 mod citations;
 mod notes;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::join_text;
 
 use crate::loader::bibliography::{
@@ -33,7 +33,7 @@ use crate::error::CoreResult;
 use crate::eval::EvalError;
 use crate::lang::{Lang, parse_lang};
 use crate::output::RenderOptions;
-use crate::reference::Reference;
+use crate::reference::{Reference, Val, Variable};
 use crate::types::{ItemType, Locale, Style, TextCase};
 
 /// Converts a CSL YAML bibliography (the text and the file name) to the
@@ -213,6 +213,13 @@ fn process_citations_inner(
         .into_iter()
         .filter(|r| all || cited.contains(r.id.as_str()))
         .collect();
+    if let Some(aliases) = reference_aliases(&references) {
+        for item in citations.iter_mut().flat_map(|c| &mut c.items) {
+            if let Some(id) = aliases.get(&item.id) {
+                item.id.clone_from(id);
+            }
+        }
+    }
     let show_bibliography =
         style.bibliography.is_some() && !meta_flag(doc, "suppress-bibliography").unwrap_or(false);
     let options = RenderOptions {
@@ -295,6 +302,31 @@ fn process_citations_inner(
         }
     }
     Ok(())
+}
+
+/// The words of the variable `other-ids` of each reference, with the
+/// identifier that each one stands for. The first reference with an alias
+/// wins, and an alias wins over an equal identifier (oracle).
+fn reference_aliases(references: &[Reference<Vec<Inline>>]) -> Option<HashMap<String, String>> {
+    let key = Variable::new("other-ids");
+    let mut aliases = HashMap::new();
+    for reference in references {
+        let text = match reference.variables.get(&key) {
+            Some(Val::Text(text)) => text.clone(),
+            Some(Val::Fancy(inlines)) => stringify(inlines).into_string(),
+            Some(Val::Num(number)) => number.to_string(),
+            _ => continue,
+        };
+        for alias in text
+            .split(crate::haskell::is_space)
+            .filter(|word| !word.is_empty())
+        {
+            aliases
+                .entry(alias.to_owned())
+                .or_insert_with(|| reference.id.clone());
+        }
+    }
+    (!aliases.is_empty()).then_some(aliases)
 }
 
 /// Puts the bibliography into the div `refs`, or at the end of the
