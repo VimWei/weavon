@@ -53,42 +53,98 @@ impl<'a> Column<'a> {
     }
 }
 
+/// The columns of a list of entries.
+struct Entries<'a> {
+    lengths: Column<'a>,
+    starts: Column<'a>,
+    tails: Column<'a>,
+    primary: Column<'a>,
+    secondary: Column<'a>,
+    tertiary: Column<'a>,
+    prev_start: u32,
+    prev_primary: u32,
+}
+
+/// A code point sequence and the range of its weights in the element list.
+struct Entry {
+    code_points: [u32; 7],
+    count: usize,
+    value: (u32, u32),
+}
+
+impl Entry {
+    fn sequence(&self) -> &[u32] {
+        self.code_points.get(..self.count).unwrap_or_default()
+    }
+}
+
+impl<'a> Entries<'a> {
+    fn take(data: &mut &'a [u8]) -> Option<Self> {
+        Some(Self {
+            lengths: Column::take_column(data)?,
+            starts: Column::take_column(data)?,
+            tails: Column::take_column(data)?,
+            primary: Column::take_column(data)?,
+            secondary: Column::take_column(data)?,
+            tertiary: Column::take_column(data)?,
+            prev_start: 0,
+            prev_primary: 0,
+        })
+    }
+
+    fn read(&mut self, elements: &mut Vec<Element>) -> Option<Entry> {
+        let length = self.lengths.byte()?;
+        let count = usize::from(length >> 5);
+        let mut code_points = [0; 7];
+        code_points[0] = self.starts.signed_delta(&mut self.prev_start, 0)?;
+        for cp in code_points.get_mut(1..count)? {
+            *cp = self.tails.varint()?;
+        }
+        let start = u32::try_from(elements.len()).ok()?;
+        let weights = u32::from(length & 31);
+        for _ in 0..weights {
+            let l1 = u16::try_from(self.primary.signed_delta(&mut self.prev_primary, 1)?).ok()?;
+            let l2 = u16::try_from(self.secondary.varint()?).ok()?;
+            let l3 = self.tertiary.byte()?;
+            elements.push(Element::from_weights(l1, l2, l3));
+        }
+        Some(Entry {
+            code_points,
+            count,
+            value: (start, weights),
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        [
+            &self.lengths,
+            &self.starts,
+            &self.tails,
+            &self.primary,
+            &self.secondary,
+            &self.tertiary,
+        ]
+        .iter()
+        .all(|column| column.0.is_empty())
+    }
+}
+
 pub(super) fn parse(data: &[u8]) -> Option<Table> {
     let mut data = data.strip_prefix(b"RDUCET3\0")?;
-    let lengths = Column::take_column(&mut data)?;
-    let mut starts = Column::take_column(&mut data)?;
-    let mut tails = Column::take_column(&mut data)?;
-    let mut primary = Column::take_column(&mut data)?;
-    let mut secondary = Column::take_column(&mut data)?;
-    let mut tertiary = Column::take_column(&mut data)?;
+    let mut entries = Entries::take(&mut data)?;
     let mut table = Table {
         nodes: vec![Node::default()],
         ..Table::default()
     };
-
-    let (mut prev_start, mut prev_primary) = (0, 0);
     let mut singles_sorted = false;
     let mut extra_children: Vec<(u64, u32)> = Vec::new();
-    for &length in lengths.0 {
-        let count = length >> 5;
-        let mut code_points = [0; 7];
-        code_points[0] = starts.signed_delta(&mut prev_start, 0)?;
-        for cp in code_points.get_mut(1..usize::from(count))? {
-            *cp = tails.varint()?;
-        }
-        let start = u32::try_from(table.elements.len()).ok()?;
-        let weights = u32::from(length & 31);
-        for _ in 0..weights {
-            let l1 = u16::try_from(primary.signed_delta(&mut prev_primary, 1)?).ok()?;
-            let l2 = u16::try_from(secondary.varint()?).ok()?;
-            let l3 = tertiary.byte()?;
-            table.elements.push(Element::from_weights(l1, l2, l3));
-        }
-        let cps = code_points.get(..usize::from(count))?;
-        let node = if cps.len() == 1 && !singles_sorted {
+    while !entries.lengths.0.is_empty() {
+        let entry = entries.read(&mut table.elements)?;
+        let cps = entry.sequence();
+        let node = if let (&[cp], false) = (cps, singles_sorted) {
             let child = u32::try_from(table.nodes.len()).ok()?;
             table.nodes.push(Node::default());
-            table.children.push((child_key(0, cps[0]), child));
+            table.children.push((child_key(0, cp), child));
             child as usize
         } else {
             if !singles_sorted {
@@ -112,11 +168,44 @@ pub(super) fn parse(data: &[u8]) -> Option<Table> {
             }
             cur as usize
         };
-        table.nodes.get_mut(node)?.value = Some((start, weights));
+        table.nodes.get_mut(node)?.value = Some(entry.value);
     }
     table.children.extend(extra_children);
     table.children.sort_cold_by_key(|&(k, _)| k);
+    (data.is_empty() && entries.is_empty()).then_some(table)
+}
 
-    let columns = [starts, tails, primary, secondary, tertiary];
-    (data.is_empty() && columns.iter().all(|column| column.0.is_empty())).then_some(table)
+/// The packed tailorings of all languages.
+pub(super) struct Tailorings<'a> {
+    /// One line of language tags for each tailoring.
+    pub(super) tags: &'a str,
+    counts: Column<'a>,
+    entries: Entries<'a>,
+}
+
+impl<'a> Tailorings<'a> {
+    pub(super) fn read(mut data: &'a [u8]) -> Option<Self> {
+        Some(Self {
+            tags: std::str::from_utf8(Column::take_column(&mut data)?.0).ok()?,
+            counts: Column::take_column(&mut data)?,
+            entries: Entries::take(&mut data)?,
+        })
+    }
+
+    /// Puts the entries of the tailoring on line `index` into `table`.
+    pub(super) fn apply(mut self, index: usize, table: &mut Table) -> Option<()> {
+        let mut elements = Vec::new();
+        for _ in 0..index {
+            for _ in 0..self.counts.varint()? {
+                self.entries.read(&mut elements)?;
+                elements.clear();
+            }
+        }
+        for _ in 0..self.counts.varint()? {
+            elements.clear();
+            let entry = self.entries.read(&mut elements)?;
+            table.tailor(entry.sequence(), &elements);
+        }
+        Some(())
+    }
 }

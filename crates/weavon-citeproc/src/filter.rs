@@ -29,6 +29,7 @@ use weavon_core::shared::{stringify, stringify_meta};
 use weavon_core::{Context, Error, LogMessage, Result};
 
 use crate::citeproc::{Citation, CitationItem, Input, citeproc_until};
+use crate::collate::Collator;
 use crate::error::CoreResult;
 use crate::eval::EvalError;
 use crate::lang::{Lang, parse_lang};
@@ -230,7 +231,7 @@ fn process_citations_inner(
     let input = Input {
         style: &style,
         locale: &locale,
-        lang: lang.as_ref(),
+        collator: Collator::for_lang(lang.as_ref(), context.compat_mode()),
         abbreviations: abbreviations.as_ref(),
         references,
         citations: &citations,
