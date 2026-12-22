@@ -57,6 +57,7 @@ def write_fake_cargo(folder: Path, with_bytes: int, without_bytes: int) -> None:
         "target = args[args.index('--target') + 1]\n"
         "out = Path(os.environ['CARGO_TARGET_DIR']) / target / 'dist'\n"
         "out.mkdir(parents=True, exist_ok=True)\n"
+        "assert 'CARGO_ENCODED_RUSTFLAGS' not in os.environ\n"
         f"n = {with_bytes} if {OUTLINER!r} in os.environ.get('RUSTFLAGS', '').split() else {without_bytes}\n"
         "(out / 'weavon').write_bytes(b'\\0' * n)\n",
         encoding="utf-8",
@@ -154,7 +155,9 @@ class Published:
         return SIZE_FLAG.findall(self.env["RUSTFLAGS"])
 
 
-def published(run: str, target: str, program: bytes = elf(65536, 65536)) -> Published:
+def published(
+    run: str, target: str, program: bytes = elf(65536, 65536), *, caller: dict[str, str] | None = None, lld: bool = True
+) -> Published:
     bash = shutil.which("bash")
     if bash is None:
         raise AssertionError("bash must be available to run workflow build steps")
@@ -164,7 +167,8 @@ def published(run: str, target: str, program: bytes = elf(65536, 65536)) -> Publ
         bin_dir.mkdir()
         gcc_ld = folder / "sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld"
         gcc_ld.mkdir(parents=True)
-        stub(gcc_ld, "ld.lld", "exit 0\n")
+        if lld:
+            stub(gcc_ld, "ld.lld", "exit 0\n")
         sysroot_posix = to_bash_path(folder / "sysroot")
         call_posix = to_bash_path(folder / "call")
         codesign_posix = to_bash_path(folder / "codesign")
@@ -192,6 +196,7 @@ def published(run: str, target: str, program: bytes = elf(65536, 65536)) -> Publ
             "EXE_EXT": "",
             "CANDIDATE": "base",
             "MSYS_NO_PATHCONV": "1",
+            **(caller or {}),
         }
         if os.name == "nt":
             for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP"):
@@ -299,6 +304,28 @@ class PublishedBuild(unittest.TestCase):
         self.assertNotIn("RUSTFLAGS", build.env)
         self.assertNotIn("RUSTC_BOOTSTRAP", build.env)
 
+    def test_the_flags_of_the_caller_do_not_replace_the_recipe(self) -> None:
+        run, _ = build_step(".github/workflows/release.yml")
+        caller = {"CARGO_ENCODED_RUSTFLAGS": "-Cdebuginfo=2", "RUSTFLAGS": "-Ctarget-cpu=native"}
+        build = published(run, "aarch64-unknown-linux-musl", caller=caller)
+        self.assertEqual(build.code, 0, build.stderr)
+        self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", build.env)
+        flags = shlex.split(build.env["RUSTFLAGS"])
+        for flag in ("-Ctarget-cpu=native", "-Ctarget-feature=+crt-static", "-Zlocation-detail=none"):
+            self.assertIn(flag, flags)
+
+    def test_a_linux_build_without_the_bundled_linker_stops_before_cargo(self) -> None:
+        run, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                build = published(run, target, lld=False)
+                if "-unknown-linux-" in target:
+                    self.assertEqual(build.code, 1)
+                    self.assertRegex(build.stderr, r"^error: .*ld\.lld")
+                    self.assertEqual(build.cargo, [""])
+                else:
+                    self.assertEqual(build.code, 0, build.stderr)
+
 
 class Arm64LinuxPages(unittest.TestCase):
     TARGETS = ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl")
@@ -342,17 +369,18 @@ class StandardLibrary(unittest.TestCase):
 class Probe(unittest.TestCase):
     """`size_ledger.py --probe STEP` builds without and with STEP and reports the saving."""
 
-    def probe(self, with_bytes: int, without_bytes: int, *args: str) -> subprocess.CompletedProcess:
+    def probe(self, with_bytes: int, without_bytes: int, *args: str, **caller: str) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory(prefix="weavon-probe-") as tmp:
             folder = Path(tmp)
             bin_dir = folder / "bin"
             bin_dir.mkdir()
             write_fake_cargo(bin_dir, with_bytes, without_bytes)
-            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CARGO_TARGET_DIR": str(folder / "target")}
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CARGO_TARGET_DIR": str(folder / "target"), **caller}
             return subprocess.run([sys.executable, "-B", str(LEDGER), *args], env=env, capture_output=True, text=True)
 
     def test_the_probe_prints_the_bytes_that_the_step_saves(self) -> None:
-        done = self.probe(900, 1000, "--probe", "x86-64-linux-outliner", "--target", "x86_64-unknown-linux-gnu", "--json")
+        done = self.probe(900, 1000, "--probe", "x86-64-linux-outliner", "--target", "x86_64-unknown-linux-gnu", "--json",
+                          CARGO_ENCODED_RUSTFLAGS="-Cdebuginfo=2")
         self.assertEqual(done.returncode, 0, done.stderr)
         report = json.loads(done.stdout)
         self.assertEqual((report["without_bytes"], report["with_bytes"], report["saved_bytes"]), (1000, 900, 100))

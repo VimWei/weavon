@@ -201,6 +201,13 @@ class ProbeRunTests(unittest.TestCase):
                 start["meets_target"] = not meets
                 self.assertTrue(any("meets_target" in e for e in speed_probe.validate_probe(data)))
 
+    def test_the_start_difference_rounds_the_exact_difference_of_the_medians(self) -> None:
+        method = speed_probe.StartMethod(warmup=1, runs=4, blocks=2)
+        for weavon, empty, difference, meets in ((7.00006, 5.00014, 1.9999, True), (7.00014, 5.00006, 2.0001, False)):
+            with self.subTest(weavon=weavon, empty=empty):
+                start = speed_probe.start_summary({"weavon": [weavon] * 4, "empty": [empty] * 4}, method)
+                self.assertEqual((start["above_empty_ms"]["median"], start["meets_target"]), (difference, meets))
+
     def test_the_verifier_rejects_planted_faults_in_the_probe_section(self) -> None:
         good = self.good_result()
         self.assertEqual(speed_probe.validate_probe(good), [])

@@ -2229,6 +2229,22 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertIn("binary size gate failed", self.assertFails(result))
         self.assertEqual(["-Cbase-recipe" in text.split() for text in flags], [False, True])
 
+    @unittest.skipIf(os.name == "nt", "the fake cargo is a POSIX shell script")
+    def test_the_flags_of_the_caller_do_not_reach_the_build(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-dist-env-") as tmp:
+            bin_dir, seen = Path(tmp) / "bin", Path(tmp) / "seen"
+            bin_dir.mkdir()
+            cargo = bin_dir / "cargo"
+            cargo.write_text(f'#!/bin/sh\nenv > "{seen}"\nexit 1\n', encoding="utf-8")
+            cargo.chmod(0o755)
+            caller = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CARGO_TARGET_DIR": tmp,
+                      "CARGO_ENCODED_RUSTFLAGS": "-Cdebuginfo=2"}
+            with mock.patch.dict(gate.os.environ, caller):
+                self.assertEqual(gate.build_dist(gate.GateContext(), gate.ROOT, "default"), 1)
+            names = [line.split("=", 1)[0] for line in seen.read_text(encoding="utf-8").splitlines()]
+            self.assertIn("RUSTFLAGS", names)
+            self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", names)
+
     def test_the_gate_measures_the_build_that_the_release_publishes(self) -> None:
         _, builds, _, _ = self._size_check(1_000_000, 1_000_100)
         self.assertEqual([argv[argv.index("--target") + 1] for _, argv in builds if "--target" in argv],
