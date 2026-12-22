@@ -10,6 +10,11 @@ pub(crate) fn u8_at(data: &[u8], offset: usize) -> Option<u8> {
     data.get(offset).copied()
 }
 
+/// Reads the signed byte at `offset`.
+pub(crate) fn i8_at(data: &[u8], offset: usize) -> Option<i8> {
+    u8_at(data, offset).map(u8::cast_signed)
+}
+
 /// Reads a big-endian `u16` at `offset`.
 pub(crate) fn u16_at(data: &[u8], offset: usize) -> Option<u16> {
     let b = slice(data, offset, 2)?;
@@ -37,6 +42,11 @@ pub(crate) fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
         *b.get(2)?,
         *b.get(3)?,
     ]))
+}
+
+/// Reads a big-endian 32-bit offset or count at `offset`.
+pub(crate) fn offset32_at(data: &[u8], offset: usize) -> Option<usize> {
+    usize::try_from(u32_at(data, offset)?).ok()
 }
 
 /// Reads a 4-byte tag at `offset`.
@@ -73,4 +83,25 @@ pub(crate) fn binary_search(
         }
     }
     None
+}
+
+/// Finds the record whose range has `value` in a sorted array. Each record
+/// starts with the first and the last value of its range.
+pub(crate) fn find_range(
+    data: &[u8],
+    start: usize,
+    count: usize,
+    size: usize,
+    value: u16,
+) -> Option<usize> {
+    binary_search(data, start, count, size, |at| {
+        let (first, last) = (u16_at(data, at)?, u16_at(data, at + 2)?);
+        Some(if last < value {
+            std::cmp::Ordering::Less
+        } else if first > value {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        })
+    })
 }

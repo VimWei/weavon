@@ -7,6 +7,9 @@
 //!   them.
 //! - [`Collection`] lists the faces of a font collection (`.ttc`, `.otc`)
 //!   and selects a face by [`FaceStyle`].
+//! - [`Face::math`], [`Face::variations`], [`Face::color_glyph`],
+//!   [`Face::glyph_bitmap`] and [`Face::embedding_rights`] read the optional
+//!   tables of a font.
 //! - [`subset`] writes a compact TrueType or CID-keyed CFF subset with the
 //!   PDF `/ToUnicode` CMap and `/W` widths.
 //! - [`reorder_bidi`], [`line_break_opportunities`] and [`shape`] prepare
@@ -18,6 +21,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod bidi;
+mod bitmap;
 mod cff;
 mod collection;
 mod color;
@@ -37,6 +41,7 @@ mod subset;
 mod text;
 mod variations;
 
+pub use bitmap::GlyphBitmap;
 pub use collection::{Collection, FaceStyle};
 pub use color::{
     Affine, Color, ColorGlyph, ColorLine, ColorPalettes, ColorStop, CompositeMode, Extend, Fill,

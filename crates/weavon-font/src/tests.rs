@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::subset::{build_cmap, build_sfnt};
 use crate::*;
 
+mod bitmap;
 mod collection;
 mod color;
 mod embedding;

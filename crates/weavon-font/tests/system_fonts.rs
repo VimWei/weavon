@@ -632,3 +632,61 @@ fn color_glyphs_match_the_other_parser() {
     });
     println!("{checked} faces with color layers");
 }
+
+#[test]
+fn glyph_images_match_the_other_parser() {
+    let checked = for_each_face(|name, ours, theirs| {
+        let tables = theirs.tables();
+        if tables.sbix.is_none() && tables.cbdt.is_none() {
+            return false;
+        }
+        let units = f32::from(ours.units_per_em());
+        let (mut same, mut mirrored) = (0, 0);
+        for g in 0..ours.num_glyphs() {
+            for size in [1, 40, 109, 160, u16::MAX] {
+                let mine = ours.glyph_bitmap(GlyphId(g), size);
+                let other = theirs.glyph_raster_image(ttf_parser::GlyphId(g), size);
+                let Some(mine) = mine else {
+                    assert!(other.is_none(), "{name} glyph {g} size {size}");
+                    continue;
+                };
+                // `ttf-parser` does not know the mirrored copies of Apple.
+                if mine.placement.xx < 0.0 {
+                    assert!(other.is_none(), "{name} glyph {g} size {size}");
+                    mirrored += 1;
+                    continue;
+                }
+                // `ttf-parser` looks in one strike only. Ask it for the strike that we chose.
+                let other = other.or_else(|| {
+                    theirs.glyph_raster_image(ttf_parser::GlyphId(g), mine.pixels_per_em)
+                });
+                let other = other.unwrap_or_else(|| panic!("{name} glyph {g} size {size}"));
+                assert_eq!(mine.pixels_per_em, other.pixels_per_em, "{name} glyph {g}");
+                assert_eq!(mine.png, other.data, "{name} glyph {g} size {size}");
+                assert_eq!(
+                    (mine.width, mine.height),
+                    (u32::from(other.width), u32::from(other.height))
+                );
+                // `ttf-parser` gives the position without the outline corner.
+                let corner = match tables.sbix {
+                    Some(_) => ours.bbox(GlyphId(g)).unwrap_or_default(),
+                    None => weavon_font::Rect::default(),
+                };
+                let scale = units / f32::from(other.pixels_per_em);
+                let x = f32::from(corner.x_min) + f32::from(other.x) * scale;
+                let y = f32::from(corner.y_min) + f32::from(other.y) * scale;
+                assert!(
+                    (mine.placement.dx - x).abs() < 0.01 && (mine.placement.dy - y).abs() < 0.01,
+                    "{name} glyph {g} size {size}: {mine:?} and {x}, {y}",
+                    mine = mine.placement
+                );
+                same += 1;
+            }
+        }
+        println!("{name}: {same} equal images, {mirrored} mirrored images");
+        true
+    });
+    if cfg!(target_os = "macos") {
+        assert!(checked >= 1, "macOS has Apple Color Emoji");
+    }
+}

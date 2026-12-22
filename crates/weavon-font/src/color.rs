@@ -8,7 +8,9 @@
 
 use crate::error::FontError;
 use crate::face::{Face, GlyphId, Rect, tag};
-use crate::reader::{binary_search, i16_at, slice, tail, u8_at, u16_at, u24_at, u32_at};
+use crate::reader::{
+    binary_search, find_range, i16_at, offset32_at, slice, tail, u8_at, u16_at, u24_at, u32_at,
+};
 
 /// The maximum number of paint tables and color stops of one glyph.
 const MAX_PAINT_STEPS: usize = 1 << 16;
@@ -379,7 +381,7 @@ impl<'a> Face<'a> {
         let read = || {
             let palettes = u16_at(table, 4)?;
             let count = usize::from(u16_at(table, 6)?);
-            let colors = slice(table, offset32(table, 8)?, 4 * count)?;
+            let colors = slice(table, offset32_at(table, 8)?, 4 * count)?;
             slice(table, 12, 2 * usize::from(palettes))?;
             Some(ColorPalettes {
                 table,
@@ -446,10 +448,6 @@ impl<'a> Face<'a> {
     }
 }
 
-fn offset32(data: &[u8], at: usize) -> Option<usize> {
-    usize::try_from(u32_at(data, at)?).ok()
-}
-
 fn f2dot14_at(data: &[u8], at: usize) -> Option<f32> {
     i16_at(data, at).map(|v| f32::from(v) / 16384.0)
 }
@@ -484,14 +482,14 @@ impl<'a> ColrTable<'a> {
         let records = |count: usize, offset: usize, size: usize| {
             slice(
                 data,
-                offset32(data, offset)?,
+                offset32_at(data, offset)?,
                 size * usize::from(u16_at(data, count)?),
             )
         };
         let version_1 = u16_at(data, 0)? >= 1;
         let part = |at: usize| {
             if version_1 {
-                offset32(data, at)
+                offset32_at(data, at)
             } else {
                 Some(0)
             }
@@ -515,10 +513,10 @@ impl<'a> ColrTable<'a> {
             return None;
         }
         let list = tail(self.data, self.base_paints)?;
-        let record = binary_search(list, 4, offset32(list, 0)?, 6, |at| {
+        let record = binary_search(list, 4, offset32_at(list, 0)?, 6, |at| {
             Some(u16_at(list, at)?.cmp(&glyph.0))
         })?;
-        self.base_paints.checked_add(offset32(list, record + 2)?)
+        self.base_paints.checked_add(offset32_at(list, record + 2)?)
     }
 
     /// Returns the position of the paint table of the layer at `index`.
@@ -527,11 +525,11 @@ impl<'a> ColrTable<'a> {
             return None;
         }
         let list = tail(self.data, self.layer_paints)?;
-        if index >= offset32(list, 0)? {
+        if index >= offset32_at(list, 0)? {
             return None;
         }
         let at = index.checked_mul(4)?.checked_add(4)?;
-        self.layer_paints.checked_add(offset32(list, at)?)
+        self.layer_paints.checked_add(offset32_at(list, at)?)
     }
 
     /// Returns the version 0 layer records of `glyph` as a range of record
@@ -548,18 +546,7 @@ impl<'a> ColrTable<'a> {
 
     /// Returns the rectangle that limits `glyph`.
     fn clip_box(&self, glyph: GlyphId) -> Option<Rect> {
-        use std::cmp::Ordering;
-        let count = offset32(self.clips, 1)?;
-        let record = binary_search(self.clips, 5, count, 7, |at| {
-            let (start, end) = (u16_at(self.clips, at)?, u16_at(self.clips, at + 2)?);
-            Some(if end < glyph.0 {
-                Ordering::Less
-            } else if start > glyph.0 {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            })
-        })?;
+        let record = find_range(self.clips, 5, offset32_at(self.clips, 1)?, 7, glyph.0)?;
         let clip = tail(self.clips, u24_at(self.clips, record + 4)?)?;
         if !matches!(u8_at(clip, 0)?, 1 | 2) {
             return None;
@@ -665,7 +652,7 @@ impl Painter<'_> {
         match format {
             1 => {
                 let count = usize::from(u8_at(table, 1)?);
-                let first = offset32(table, 2)?;
+                let first = offset32_at(table, 2)?;
                 let mut bounded = true;
                 for index in 0..count {
                     let paint = self.colr.layer_paint(first.checked_add(index)?)?;
