@@ -287,8 +287,9 @@ impl PreparedSignature {
     /// # Errors
     ///
     /// [`TrustError::Refused`] when `policy` does not permit the key, when
-    /// the certificate does not belong to the key, when an RSA key has less
-    /// than 2048 bits, or when the signature is longer than
+    /// [`BuiltinVerifier`] does not support the key, when the certificate
+    /// does not belong to the key, when an RSA key has less than 2048 bits,
+    /// or when the signature is longer than
     /// [`SignatureDraft::reserved_len`]. [`TrustError::Der`]
     /// when the certificate is not valid DER. [`TrustError::Key`] when the
     /// key cannot sign.
@@ -298,6 +299,10 @@ impl PreparedSignature {
             .first()
             .ok_or(TrustError::Refused("the key has no certificate"))?;
         let own = Certificate::from_der(own)?;
+        let unknown_key = TrustError::Refused("the type of the key is not supported");
+        if matches!(own.public_key(), PublicKey::Other(_)) {
+            return Err(unknown_key);
+        }
         let is_p256 = matches!(
             own.public_key(),
             PublicKey::Ecdsa {
@@ -318,7 +323,8 @@ impl PreparedSignature {
         let checked =
             SignedData::from_der(&signature)?.verify(oid::DATA, &message, &BuiltinVerifier);
         match checked {
-            Ok(_) | Err(CmsError::Verify(VerifyError::Unsupported)) => self.embed(&signature),
+            Ok(_) => self.embed(&signature),
+            Err(CmsError::Verify(VerifyError::Unsupported)) => Err(unknown_key),
             Err(CmsError::Verify(VerifyError::WeakKey)) => {
                 Err(TrustError::Refused("the key is too short"))
             }

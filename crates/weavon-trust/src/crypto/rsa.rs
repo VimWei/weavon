@@ -15,6 +15,8 @@ pub(super) struct Key<'a> {
 
 impl<'a> Key<'a> {
     pub(super) fn new(modulus: &[u8], exponent: &'a [u8]) -> Result<Self, VerifyError> {
+        let modulus = without_zeros_in_front(modulus);
+        let exponent = without_zeros_in_front(exponent);
         let bits = modulus.first().map_or(0, |first| {
             modulus.len() * 8 - first.leading_zeros() as usize
         });
@@ -45,7 +47,8 @@ impl<'a> Key<'a> {
 
     /// Compares the opened signature with the whole block that the message
     /// must give (RFC 8017, 8.2.2). A parser of the block could accept
-    /// extra bytes in it, so there is none.
+    /// extra bytes in it, so there is none. The block names the hash with a
+    /// `NULL` parameter (RFC 8017, 9.2).
     pub(super) fn verify_pkcs1(
         &self,
         hash: HashAlgorithm,
@@ -54,12 +57,9 @@ impl<'a> Key<'a> {
     ) -> Result<(), VerifyError> {
         let opened = self.open(signature)?;
         let digest = octets(&hash.digest(message));
-        let with_null = sequence(&[&oid(hash.oid()), &null()]);
-        let without_parameters = sequence(&[&oid(hash.oid())]);
-        let matches = [with_null, without_parameters]
-            .iter()
-            .any(|algorithm| opened == pkcs1_block(&sequence(&[algorithm, &digest]), opened.len()));
-        match matches {
+        let algorithm = sequence(&[&oid(hash.oid()), &null()]);
+        let block = pkcs1_block(&sequence(&[&algorithm, &digest]), opened.len());
+        match opened == block {
             true => Ok(()),
             false => Err(VerifyError::Invalid),
         }
@@ -107,6 +107,11 @@ impl<'a> Key<'a> {
             false => Err(VerifyError::Invalid),
         }
     }
+}
+
+fn without_zeros_in_front(number: &[u8]) -> &[u8] {
+    let zeros = number.iter().take_while(|&&byte| byte == 0).count();
+    &number[zeros..]
 }
 
 fn pkcs1_block(digest_info: &[u8], len: usize) -> Vec<u8> {

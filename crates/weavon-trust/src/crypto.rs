@@ -53,8 +53,7 @@ impl SignatureAlgorithm {
         }
     }
 
-    /// Returns whether a signature of this algorithm can belong to `key`. For
-    /// a key that this crate does not know, the answer is yes.
+    /// Returns whether a signature of this algorithm can belong to `key`.
     pub(crate) fn fits(self, key: &PublicKey) -> bool {
         match key {
             PublicKey::Ed25519(_) => self == SignatureAlgorithm::Ed25519,
@@ -63,7 +62,7 @@ impl SignatureAlgorithm {
                 SignatureAlgorithm::RsaPkcs1(_) | SignatureAlgorithm::RsaPss { .. }
             ),
             PublicKey::Ecdsa { .. } => matches!(self, SignatureAlgorithm::Ecdsa(_)),
-            PublicKey::Other(_) => true,
+            PublicKey::Other(_) => false,
         }
     }
 }
