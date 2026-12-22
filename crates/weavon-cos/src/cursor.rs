@@ -4,6 +4,7 @@ use weavon_core::byte_source::ByteSource;
 
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::revision::{Anomaly, AnomalyKind};
 use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
@@ -32,6 +33,8 @@ pub(crate) struct Cursor<'a> {
     pos: u64,
     start: u64,
     window: Vec<u8>,
+    token_start: u64,
+    notes: Option<Vec<Anomaly>>,
 }
 
 impl<'a> Cursor<'a> {
@@ -43,7 +46,43 @@ impl<'a> Cursor<'a> {
             pos,
             start: 0,
             window: Vec::new(),
+            token_start: pos,
+            notes: None,
         }
+    }
+
+    /// Returns a cursor that adds each anomaly that it reads to `notes`.
+    pub(crate) fn recording(
+        src: &'a dyn ByteSource,
+        pos: u64,
+        limits: &'a CosLimits,
+        notes: Vec<Anomaly>,
+    ) -> Self {
+        Cursor {
+            notes: Some(notes),
+            ..Cursor::new(src, pos, limits)
+        }
+    }
+
+    pub(crate) fn is_recording(&self) -> bool {
+        self.notes.is_some()
+    }
+
+    pub(crate) fn into_notes(self) -> Vec<Anomaly> {
+        self.notes.unwrap_or_default()
+    }
+
+    /// Records the bytes from `start` to the position.
+    pub(crate) fn note(&mut self, kind: AnomalyKind, start: u64) -> Result<()> {
+        let span = start..self.pos;
+        let Some(notes) = &mut self.notes else {
+            return Ok(());
+        };
+        if notes.len() == self.limits.max_entries {
+            return Err(CosError::Limit(Limit::Entries));
+        }
+        notes.push(Anomaly { span, kind });
+        Ok(())
     }
 
     pub(crate) fn limits(&self) -> &'a CosLimits {
@@ -82,12 +121,14 @@ impl<'a> Cursor<'a> {
     pub(crate) fn skip_space(&mut self) -> Result<()> {
         while let Some(byte) = self.peek()? {
             if byte == b'%' {
+                let start = self.pos;
                 while self
                     .peek()?
                     .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
                 {
                     self.advance();
                 }
+                self.note(AnomalyKind::Comment, start)?;
             } else if is_whitespace(byte) {
                 self.advance();
             } else {
@@ -97,9 +138,22 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
 
+    pub(crate) fn skip_white(&mut self) -> Result<()> {
+        while self.peek()?.is_some_and(is_whitespace) {
+            self.advance();
+        }
+        Ok(())
+    }
+
+    /// Returns the place of the first byte of the last token.
+    pub(crate) fn token_start(&self) -> u64 {
+        self.token_start
+    }
+
     /// Returns the next token. A keyword outside of [`KEYWORDS`] is empty.
     pub(crate) fn next_token(&mut self) -> Result<Option<Token<'static>>> {
         self.skip_space()?;
+        self.token_start = self.pos;
         self.lex(|lexer| {
             Ok(lexer.token()?.map(|token| match token {
                 Token::Int(value) => Token::Int(value),

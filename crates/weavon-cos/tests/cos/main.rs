@@ -26,6 +26,7 @@ mod redact_hidden;
 mod redact_limits;
 mod redact_region;
 mod repair;
+mod revision;
 mod stamp;
 mod structure;
 mod syntax;

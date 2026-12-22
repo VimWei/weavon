@@ -66,6 +66,8 @@ mod redact;
 #[cfg(feature = "document")]
 mod repair;
 #[cfg(feature = "document")]
+mod revision;
+#[cfg(feature = "document")]
 mod rewrite;
 #[cfg(feature = "document")]
 mod serialize;
@@ -110,6 +112,7 @@ pub use {
         LeakPlace, RedactOptions, RedactStats, RedactTarget, RedactionLeak, RedactionReport,
         redact_pdf, verify_redaction,
     },
+    revision::{Anomaly, AnomalyKind},
     serialize::write_object,
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,

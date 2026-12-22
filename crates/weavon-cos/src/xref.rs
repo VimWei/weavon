@@ -75,6 +75,18 @@ pub enum XrefKind {
     Repaired,
 }
 
+impl XrefKind {
+    /// Returns the offset that a `startxref` or a `/Prev` names.
+    pub(crate) fn offset(self) -> Option<u64> {
+        match self {
+            XrefKind::Table { offset }
+            | XrefKind::Hybrid { offset, .. }
+            | XrefKind::Stream { offset } => Some(offset),
+            XrefKind::Repaired => None,
+        }
+    }
+}
+
 /// One revision of the file, which is an original body or an incremental
 /// update.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +115,8 @@ pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<V
 
 pub(crate) struct Footer {
     pub(crate) offset: u64,
+    /// The place after the `startxref` value.
+    pub(crate) end: u64,
     pub(crate) ends_with_eof: bool,
 }
 
@@ -138,6 +152,7 @@ pub(crate) fn read_footer(src: &dyn ByteSource, limits: &CosLimits) -> Result<Fo
         .is_some_and(|after| after.iter().all(|&byte| is_whitespace(byte)));
     Ok(Footer {
         offset,
+        end: cur.pos(),
         ends_with_eof,
     })
 }
@@ -196,11 +211,9 @@ pub(crate) fn entries_of(
     revision: &Revision,
     limits: &CosLimits,
 ) -> Result<Vec<(u32, XrefEntry)>> {
-    match revision.xref {
-        XrefKind::Table { offset }
-        | XrefKind::Hybrid { offset, .. }
-        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits, &mut 0)?.1),
-        XrefKind::Repaired => Ok(Vec::new()),
+    match revision.xref.offset() {
+        Some(offset) => Ok(read_section(src, offset, limits, &mut 0)?.1),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -254,7 +267,10 @@ fn read_section(
     ))
 }
 
-fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
+pub(crate) fn read_table(
+    cur: &mut Cursor<'_>,
+    offset: u64,
+) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
     let limits = cur.limits();
     let mut entries = Vec::new();
     let mut subsections = Vec::new();

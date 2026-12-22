@@ -8,7 +8,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{Member, ObjStm, ObjStmCache};
-use crate::parser::{Parsed, parse_indirect};
+use crate::parser::{OTHER_OBJECT, Parsed, parse_indirect};
 use crate::repair;
 use crate::stream::{self, Codec, Step};
 use crate::syntax::ParsePolicy;
@@ -430,10 +430,7 @@ impl<'s> CosDoc<'s> {
         let same_generation =
             found.generation == r.generation || self.limits.policy == ParsePolicy::Repair;
         if found.num != r.num || !same_generation {
-            return Err(CosError::malformed(
-                offset,
-                "the object at the offset of an entry has another number",
-            ));
+            return Err(CosError::malformed(offset, OTHER_OBJECT));
         }
         Ok(object)
     }

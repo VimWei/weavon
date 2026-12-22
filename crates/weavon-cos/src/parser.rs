@@ -1,12 +1,18 @@
 //! Objects from tokens (ISO 32000-1, 7.3).
 
+use std::collections::HashSet;
+use std::ops::Range;
+
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
+use crate::revision::AnomalyKind;
 use crate::syntax::{ParsePolicy, Token};
+
+pub(crate) const OTHER_OBJECT: &str = "the object at the offset of an entry has another number";
 
 pub(crate) enum Parsed {
     Object(Object),
@@ -35,7 +41,8 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     }
 }
 
-pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
+/// Reads `N G obj`.
+fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     let start = cur.pos();
     let header = (cur.next_token()?, cur.next_token()?, cur.next_token()?);
     let (Some(Token::Int(num)), Some(Token::Int(generation)), Some(Token::Keyword(b"obj"))) =
@@ -46,10 +53,14 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
             "an indirect object does not start with N G obj",
         ));
     };
-    let policy = cur.limits().policy;
-    let r = object_ref(num, generation, policy).ok_or_else(|| {
+    object_ref(num, generation, cur.limits().policy).ok_or_else(|| {
         CosError::malformed(start, "an object number or a generation is out of range")
-    })?;
+    })
+}
+
+pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
+    let r = parse_header(cur)?;
+    let policy = cur.limits().policy;
     let object = Parser::new(cur).object(0)?;
     let after = cur.pos();
     if cur.next_token()? != Some(Token::Keyword(b"stream")) {
@@ -185,30 +196,60 @@ impl<'c, 'a> Parser<'c, 'a> {
     }
 
     fn dict(&mut self, depth: usize) -> Result<Dict> {
-        self.enter(depth)?;
         let mut entries: Vec<(Name, Object)> = Vec::new();
+        let mut keys = self.cur.is_recording().then(HashSet::new);
+        self.entries(depth, |cur, entry| {
+            if let Some(keys) = &mut keys
+                && !keys.insert(entry.key.clone())
+            {
+                cur.note(AnomalyKind::DuplicateKey, entry.key_start)?;
+            }
+            entries.push((entry.key, entry.value));
+            Ok(())
+        })?;
+        Ok(entries.into_iter().collect())
+    }
+
+    /// Reads the entries of a dictionary after its `<<`. The cursor that
+    /// `visit` gets is at the end of the value.
+    fn entries(
+        &mut self,
+        depth: usize,
+        mut visit: impl FnMut(&mut Cursor<'a>, Entry) -> Result<()>,
+    ) -> Result<()> {
+        self.enter(depth)?;
         loop {
             let start = self.cur.pos();
-            match self.cur.next_token()? {
-                Some(Token::DictClose) => return Ok(entries.into_iter().collect()),
+            let token = self.cur.next_token()?;
+            let key_start = self.cur.token_start();
+            match token {
+                Some(Token::DictClose) => return Ok(()),
                 // The second `>` is damaged. Only the repair policy gives this token.
                 Some(Token::Keyword(b">")) => {
                     self.cur.advance();
-                    return Ok(entries.into_iter().collect());
+                    return Ok(());
                 }
                 Some(Token::Name(key)) => {
                     self.count_entry()?;
-                    let value_start = self.cur.pos();
-                    let value = match self.cur.next_token()? {
+                    let after_key = self.cur.pos();
+                    let token = self.cur.next_token()?;
+                    let value_start = self.cur.token_start();
+                    let value = match token {
                         Some(Token::DictClose) | None => {
                             return Err(CosError::malformed(
-                                value_start,
+                                after_key,
                                 "a dictionary key has no value",
                             ));
                         }
-                        Some(token) => self.value(token, value_start, depth)?,
+                        Some(token) => self.value(token, after_key, depth)?,
                     };
-                    entries.push((key, value));
+                    let entry = Entry {
+                        key,
+                        value,
+                        key_start,
+                        value_start,
+                    };
+                    visit(self.cur, entry)?;
                 }
                 Some(_) => {
                     return Err(CosError::malformed(start, "a dictionary key is not a name"));
@@ -222,4 +263,31 @@ impl<'c, 'a> Parser<'c, 'a> {
             }
         }
     }
+}
+
+struct Entry {
+    key: Name,
+    value: Object,
+    key_start: u64,
+    value_start: u64,
+}
+
+/// Returns the bytes of the last value of `key` in the dictionary of the
+/// indirect object `num` at the position of `cur`.
+pub(crate) fn entry_span(cur: &mut Cursor<'_>, num: u32, key: &[u8]) -> Result<Option<Range<u64>>> {
+    let start = cur.pos();
+    if parse_header(cur)?.num != num {
+        return Err(CosError::malformed(start, OTHER_OBJECT));
+    }
+    if cur.next_token()? != Some(Token::DictOpen) {
+        return Ok(None);
+    }
+    let mut span = None;
+    Parser::new(cur).entries(1, |cur, entry| {
+        if entry.key.as_bytes() == key {
+            span = Some(entry.value_start..cur.pos());
+        }
+        Ok(())
+    })?;
+    Ok(span)
 }
