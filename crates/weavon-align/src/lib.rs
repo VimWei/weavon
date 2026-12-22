@@ -136,14 +136,24 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod address;
 mod chain;
+mod compare;
+mod digest;
+pub mod doc_diff;
 mod draw;
 mod inline;
 mod linker;
+mod outline;
+mod pairing;
 mod seq;
 mod similar;
 #[cfg(test)]
 mod tests;
+
+pub use address::{Address, Step as AddressStep};
+pub use compare::{CompareError, CompareLimits};
+pub use digest::SemanticDigest;
 
 use weavon_ast::{Block, Pandoc, Text};
 use weavon_scene::tokens::{Markup, RunPos};
