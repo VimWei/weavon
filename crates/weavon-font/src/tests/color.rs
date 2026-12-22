@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// Red and half transparent blue in palette 0, green and white in palette 1.
 fn cpal() -> Vec<u8> {
     let mut out = u16s(&[0, 2, 2, 4]);
     out.extend(16u32.to_be_bytes());
@@ -34,8 +33,6 @@ const GREEN: Color = Color {
     alpha: 1.0,
 };
 
-/// Joins a paint table and its child tables, and writes the 24-bit offset of
-/// each child at the given position of the table.
 fn paint(table: &[u8], children: &[(usize, Vec<u8>)]) -> Vec<u8> {
     let mut out = table.to_vec();
     for (field, child) in children {
@@ -63,7 +60,6 @@ fn glyph(g: u16, child: Vec<u8>) -> Vec<u8> {
     paint(&table, &[(1, child)])
 }
 
-/// A table with the child offset, then `values`.
 fn wrapper(format: u8, values: &[[u8; 2]], child: Vec<u8>) -> Vec<u8> {
     let mut table = vec![format, 0, 0, 0];
     table.extend(values.concat());
@@ -91,8 +87,6 @@ fn color_line(extend: u8, stops: &[(f64, u16, f64)]) -> Vec<u8> {
     out
 }
 
-/// A `COLR` table of version 1 with a paint for each base glyph, a list of
-/// layers, and the clip box 0, 0, 500, 700 for the glyphs in `clipped`.
 fn colr(base: &[(u16, Vec<u8>)], layer_paints: &[Vec<u8>], clipped: Option<(u16, u16)>) -> Vec<u8> {
     let offset_list = |header: Vec<u8>, record: usize, paints: Vec<(Vec<u8>, &Vec<u8>)>| {
         let mut out = header;
@@ -151,7 +145,6 @@ fn read(colr: Vec<u8>, g: u16) -> Result<Option<ColorGlyph>, FontError> {
     face.color_glyph(GlyphId(g), 0, Color::BLACK)
 }
 
-/// The steps of glyph 1 with `paint` as its first paint table.
 fn steps(paint: Vec<u8>) -> Vec<PaintOp> {
     let read = read(colr(&[(1, paint)], &[], None), 1);
     let color_glyph = read.expect("COLR").expect("color glyph");
@@ -180,8 +173,6 @@ fn palettes_give_their_colors() {
     assert_eq!(palettes.color(0, 2), None);
 }
 
-/// A `COLR` table of version 0. Glyph 1 has the layers glyph 2 with entry 0
-/// and glyph 3 with the text color.
 fn colr_version_0() -> Vec<u8> {
     let mut out = u16s(&[0, 1]);
     out.extend(14u32.to_be_bytes());
@@ -236,7 +227,6 @@ fn version_1_layers_and_shared_glyphs() {
             (3, solid(0, 1.0)),
         ],
         &[glyph(1, solid(0, 1.0)), {
-            // The paint of glyph 2.
             let mut out = vec![11];
             out.extend(u16s(&[2]));
             out
@@ -271,9 +261,9 @@ fn version_1_layers_and_shared_glyphs() {
 #[test]
 fn gradients_give_their_geometry_and_sorted_stops() {
     let stop = |offset, color| ColorStop { offset, color };
-    let stops = [(1.0, 1, 1.0), (0.25, 0, 1.0)];
+    let stops = [(1.0, 1, 1.0), (0.25, 0, 1.0), (1.0, 0, 1.0)];
     let line = |extend| ColorLine {
-        stops: vec![stop(0.25, RED), stop(1.0, BLUE)],
+        stops: vec![stop(0.25, RED), stop(1.0, BLUE), stop(1.0, RED)],
         extend,
     };
     let gradient = |format: u8, values: &[i16], extend: u8| {
@@ -289,8 +279,6 @@ fn gradients_give_their_geometry_and_sorted_stops() {
             other => panic!("{other:?}"),
         }
     };
-    // The lines with one color run at 45 degrees, so the end moves to the
-    // normal of these lines.
     assert_eq!(
         gradient(4, &[0, 0, 100, 0, 50, 50], 0),
         Fill::Linear {
@@ -452,7 +440,6 @@ fn a_glyph_without_an_outer_limit_is_an_error() {
     ] {
         let result = read(colr(&[(1, table.clone())], &[], None), 1);
         assert_eq!(result.is_ok(), bounded, "{result:?}");
-        // A clip box is always an outer limit.
         let result = read(colr(&[(1, table)], &[], Some((1, 1))), 1);
         assert!(result.is_ok(), "{result:?}");
     }
@@ -473,8 +460,6 @@ fn a_cycle_ends_and_the_other_layers_stay() {
 
 #[test]
 fn shared_layers_cannot_grow_the_list_without_end() {
-    // Each level paints the next level 200 times, which gives 200 to the
-    // power of 8 glyphs without a limit.
     let mut paints: Vec<Vec<u8>> = Vec::new();
     for level in 0..8u32 {
         for _ in 0..200 {
@@ -496,7 +481,6 @@ fn color_errors_name_the_table() {
         read(good()[..20].to_vec(), 1),
         Err(FontError::Truncated(*b"COLR"))
     );
-    // The only color of the glyph is missing.
     let table = colr(&[(1, glyph(2, solid(7, 1.0)))], &[], None);
     assert!(matches!(
         read(table, 1),
@@ -514,8 +498,6 @@ fn color_errors_name_the_table() {
     assert_eq!(result, Ok(None));
 }
 
-/// Returns true when each step that starts something has a step of the same
-/// kind that ends it.
 fn is_nested(ops: &[PaintOp]) -> bool {
     let mut open = Vec::new();
     for op in ops {

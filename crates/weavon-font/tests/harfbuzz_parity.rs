@@ -8,7 +8,6 @@
 #![allow(
     clippy::expect_used,
     clippy::panic,
-    clippy::unwrap_used,
     reason = "a failed step stops the test with a panic"
 )]
 
@@ -27,9 +26,7 @@ use weavon_font::{
     is_cluster_visible, shape_harfrust,
 };
 
-/// A text with the settings for both shapers.
 struct Sample {
-    /// `shape_harfrust` finds the script, and `hb-shape` gets its tag.
     script: &'static str,
     language: &'static str,
     features: &'static [(&'static str, u32)],
@@ -119,28 +116,23 @@ const SAMPLES: &[Sample] = &[
     sample("Ethi", "am", "አማርኛ"),
 ];
 
-/// One glyph of a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Glyph {
     glyph: i64,
-    /// The first byte of the cluster in the text.
     cluster: i64,
-    /// The offset to the right, the offset up, and the advance.
     distances: [i64; 3],
 }
 
-/// The part of the result that must be equal to the result of `hb-shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
-    /// Each glyph, each cluster and each distance.
     Exact,
-    /// Each glyph and each cluster. The distances of a variable font can
-    /// differ by one unit: `harfrust` rounds a half away from zero, and
-    /// HarfBuzz rounds it up as the specification says.
+    /// `harfrust` rounds a half away from zero, and HarfBuzz rounds it up as
+    /// the specification says. So the distances of a variable font can
+    /// differ by one unit.
     Rounded,
-    /// Each glyph and each cluster. `harfrust` 0.13.3 places the glyphs in
-    /// another way when the font has the Apple table `morx` or `kerx`, and
-    /// when it must place marks on CFF outlines without a `GPOS` table.
+    /// `harfrust` 0.13.3 places the glyphs in another way when the font has
+    /// the Apple table `morx` or `kerx`, and when it must place marks on CFF
+    /// outlines without a `GPOS` table.
     Glyphs,
 }
 
@@ -174,7 +166,6 @@ impl Rule {
     }
 }
 
-/// The totals of each script and rule.
 type Table = BTreeMap<(Rule, &'static str), Totals>;
 
 #[derive(Default)]
@@ -182,11 +173,8 @@ struct Totals {
     faces: usize,
     runs: usize,
     glyphs: usize,
-    /// The runs that the lookups or the settings of the sample change.
     changed: usize,
-    /// The runs with other distances that the rule accepts.
     moved: usize,
-    /// The runs that the rule does not accept.
     different: usize,
 }
 
@@ -208,7 +196,6 @@ fn tag(text: &str) -> [u8; 4] {
     text.as_bytes().try_into().expect("a tag has four bytes")
 }
 
-/// Shapes with `shape_harfrust` and checks the byte ranges of the clusters.
 fn ours(stack: &FontStack, sample: &Sample) -> Vec<Glyph> {
     let features: Vec<FontFeature> = sample
         .features
@@ -265,7 +252,6 @@ fn ours(stack: &FontStack, sample: &Sample) -> Vec<Glyph> {
         .collect()
 }
 
-/// Shapes with `hb-shape`.
 fn theirs(program: &Path, file: &Path, index: u32, sample: &Sample) -> Vec<Glyph> {
     let features = sample.features.iter().map(|(t, v)| format!("{t}={v}"));
     let features: Vec<String> = features.collect();
@@ -324,7 +310,6 @@ fn theirs(program: &Path, file: &Path, index: u32, sample: &Sample) -> Vec<Glyph
         .collect()
 }
 
-/// Maps each character to its glyph, without the lookups of the font.
 fn unshaped(stack: &FontStack, text: &str) -> Vec<Glyph> {
     let face = stack.faces[0].face();
     text.char_indices()

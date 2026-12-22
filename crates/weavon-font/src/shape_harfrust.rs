@@ -1,8 +1,3 @@
-//! Full OpenType shaping with `harfrust`, a Rust port of HarfBuzz.
-//!
-//! No type of `harfrust` is in the public interface, so a new version of
-//! `harfrust` changes only this file and [`FaceData::shaper`].
-
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -17,12 +12,10 @@ use crate::shape::FontStack;
 use crate::text::Direction;
 use crate::variations::VariationSetting;
 
-/// The largest number of subtables in the lookups of `GSUB` or `GPOS`. The
-/// fonts of macOS have up to 2510.
+/// Noto Nastaliq Urdu has 2510 subtables in the lookups of `GSUB`.
 const MAX_LOOKUP_SUBTABLES: usize = 1 << 15;
 
-/// The largest number of subtables in `morx` or `kerx`. The fonts of macOS have
-/// up to 138.
+/// The fonts of macOS have up to 138 subtables in `morx` or `kerx`.
 const MAX_APPLE_SUBTABLES: usize = 1 << 10;
 
 /// The value of one OpenType feature, as in `font-feature-settings` of CSS.
@@ -85,12 +78,9 @@ pub struct PositionedRun {
     pub missing_chars: Vec<char>,
 }
 
-/// A part of a run with one font and one script.
 struct Part {
     range: Range<usize>,
-    /// `None` while the part has only characters without a glyph.
     face: Option<usize>,
-    /// `None` while the part has only characters that all scripts share.
     script: Option<Script>,
 }
 
@@ -111,7 +101,7 @@ struct Part {
 /// # Errors
 ///
 /// Returns [`FontError::BadTable`] when the shaper cannot read a font, or when
-/// a font has too many lookups.
+/// a font has too many subtables.
 pub fn shape_harfrust(
     run: &str,
     stack: &FontStack,
@@ -209,7 +199,6 @@ pub(crate) fn check_subtables(face: &Face<'_>) -> Result<(), FontError> {
     Ok(())
 }
 
-/// Counts the subtables of all lookups in `GSUB` or `GPOS`.
 fn lookup_subtables(table: &[u8]) -> Option<usize> {
     let lookups = tail(table, usize::from(u16_at(table, 8)?))?;
     let count = usize::from(u16_at(lookups, 0)?);
@@ -220,7 +209,6 @@ fn lookup_subtables(table: &[u8]) -> Option<usize> {
     Some(subtables.sum())
 }
 
-/// Counts the subtables of all chains in `morx`.
 fn morx_subtables(morx: &[u8]) -> Option<usize> {
     let mut chain = tail(morx, 8)?;
     let mut total = 0_usize;
@@ -234,11 +222,9 @@ fn morx_subtables(morx: &[u8]) -> Option<usize> {
     Some(total)
 }
 
-/// Ends each cluster where the next cluster starts. `glyphs` starts with the
-/// last glyph of the text, and the end of its cluster is correct.
-fn end_clusters<'a>(glyphs: impl Iterator<Item = &'a mut PositionedGlyph>) {
+fn end_clusters<'a>(glyphs_from_text_end: impl Iterator<Item = &'a mut PositionedGlyph>) {
     let mut last: Option<Range<usize>> = None;
-    for glyph in glyphs {
+    for glyph in glyphs_from_text_end {
         if let Some(last) = last {
             glyph.cluster.end = if glyph.cluster.start == last.start {
                 last.end
@@ -250,7 +236,6 @@ fn end_clusters<'a>(glyphs: impl Iterator<Item = &'a mut PositionedGlyph>) {
     }
 }
 
-/// Returns the characters of `.notdef` glyphs that no font has.
 fn missing_chars(run: &str, stack: &FontStack, glyphs: &[PositionedGlyph]) -> Vec<char> {
     let mut seen = HashSet::new();
     glyphs
@@ -261,7 +246,6 @@ fn missing_chars(run: &str, stack: &FontStack, glyphs: &[PositionedGlyph]) -> Ve
         .collect()
 }
 
-/// Splits a run into the parts that the shaper gets one after another.
 fn split_run(run: &str, stack: &FontStack, options: &ShapeOptions<'_>) -> Vec<Part> {
     let given = options
         .script
@@ -288,8 +272,6 @@ fn split_run(run: &str, stack: &FontStack, options: &ShapeOptions<'_>) -> Vec<Pa
     parts
 }
 
-/// Adds text to the last part, or starts a new part when the font or the
-/// script changes.
 fn add_text(
     parts: &mut Vec<Part>,
     range: Range<usize>,
@@ -316,7 +298,6 @@ fn add_text(
     parts.push(new);
 }
 
-/// Returns the script of the first character that belongs to one script.
 fn script_of(probe: &mut UnicodeBuffer, text: &str) -> Option<Script> {
     probe.clear();
     probe.push_str(text);

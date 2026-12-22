@@ -1,5 +1,3 @@
-//! Color glyphs that are PNG images (`sbix`, or `CBDT` with `CBLC`).
-
 use crate::color::Affine;
 use crate::face::{Face, GlyphId, tag};
 use crate::reader::{
@@ -7,11 +5,8 @@ use crate::reader::{
     u32_at,
 };
 
-/// The maximum number of image sizes of a font that a lookup reads.
 const MAX_STRIKES: usize = 256;
 
-/// The maximum width and height of an image in pixels. The caller decodes the
-/// image, and this limit bounds the memory for the pixels.
 const MAX_IMAGE_SIDE: u32 = 4096;
 
 /// A PNG image that shows a glyph.
@@ -33,10 +28,8 @@ pub struct GlyphBitmap<'a> {
     pub placement: Affine,
 }
 
-/// An image of one size, before its place is known.
 struct SbixImage<'a> {
     png: &'a [u8],
-    /// The position of the bottom left corner in pixels.
     x: i16,
     y: i16,
     mirrored: bool,
@@ -47,7 +40,8 @@ impl<'a> Face<'a> {
     ///
     /// The result is the smallest image that is large enough, or else the
     /// largest image. The result is `None` when the font has no image for the
-    /// glyph, or has only images in other formats or with a damaged header.
+    /// glyph, or has only images that have other formats, are too large or
+    /// have a damaged header.
     pub fn glyph_bitmap(&self, glyph: GlyphId, pixels_per_em: u16) -> Option<GlyphBitmap<'a>> {
         if glyph.0 >= self.num_glyphs() {
             return None;
@@ -72,7 +66,6 @@ impl<'a> Face<'a> {
         })
     }
 
-    /// Reads the image of `glyph` from one `sbix` strike.
     fn sbix_bitmap(&self, strike: &'a [u8], glyph: GlyphId) -> Option<GlyphBitmap<'a>> {
         let pixels_per_em = u16_at(strike, 0).filter(|&v| v > 0)?;
         let image = self.sbix_image(strike, glyph, true)?;
@@ -106,9 +99,8 @@ impl<'a> Face<'a> {
         })
     }
 
-    /// Finds the PNG file of `glyph`. The kind `dupe` names the glyph that has
-    /// the image. The kind `flip` does the same and mirrors the image: Apple
-    /// Color Emoji uses it, and the specification does not have it.
+    /// Apple Color Emoji uses the kind `flip`, which mirrors the image of
+    /// another glyph. The specification does not have this kind.
     fn sbix_image(&self, strike: &'a [u8], glyph: GlyphId, follow: bool) -> Option<SbixImage<'a>> {
         let entry = 4 + 4 * usize::from(glyph.0);
         let data = strike.get(offset32_at(strike, entry)?..offset32_at(strike, entry + 4)?)?;
@@ -131,7 +123,6 @@ impl<'a> Face<'a> {
         }
     }
 
-    /// Reads the image of `glyph` from one `CBLC` strike.
     fn cbdt_bitmap(
         &self,
         index: &'a [u8],
@@ -153,7 +144,7 @@ impl<'a> Face<'a> {
         let (metrics, png) = match u16_at(table, 2)? {
             17 => (data, tail(data, 5)?),
             18 => (data, tail(data, 8)?),
-            19 => (image.metrics?, data),
+            19 => (image.shared_metrics?, data),
             _ => return None,
         };
         let png = slice(png, 4, offset32_at(png, 0)?)?;
@@ -178,17 +169,13 @@ impl<'a> Face<'a> {
     }
 }
 
-/// The place of an image in the image data of a `CBLC` index subtable.
 struct CblcImage<'a> {
     range: std::ops::Range<usize>,
-    /// The metrics that all images of the subtable share.
-    metrics: Option<&'a [u8]>,
+    shared_metrics: Option<&'a [u8]>,
 }
 
-/// Finds the image of `glyph` in an index subtable. `position` is the number
-/// of the glyph in the glyph range of the subtable.
-fn cblc_image(table: &[u8], position: u16, glyph: GlyphId) -> Option<CblcImage<'_>> {
-    let position = usize::from(position);
+fn cblc_image(table: &[u8], index_in_range: u16, glyph: GlyphId) -> Option<CblcImage<'_>> {
+    let index_in_range = usize::from(index_in_range);
     let find_glyph = |start: usize, count: usize, size: usize| {
         binary_search(table, start, count, size, |at| {
             Some(u16_at(table, at)?.cmp(&glyph.0))
@@ -196,27 +183,27 @@ fn cblc_image(table: &[u8], position: u16, glyph: GlyphId) -> Option<CblcImage<'
     };
     let own_size = |start: usize, end: usize| CblcImage {
         range: start..end,
-        metrics: None,
+        shared_metrics: None,
     };
-    let same_size = |position: usize| {
+    let same_size = |index: usize| {
         let size = offset32_at(table, 8)?;
-        let start = position.checked_mul(size)?;
+        let start = index.checked_mul(size)?;
         Some(CblcImage {
             range: start..start.checked_add(size)?,
-            metrics: Some(slice(table, 12, 8)?),
+            shared_metrics: Some(slice(table, 12, 8)?),
         })
     };
     match u16_at(table, 0)? {
         1 => {
-            let entry = 8 + 4 * position;
+            let entry = 8 + 4 * index_in_range;
             Some(own_size(
                 offset32_at(table, entry)?,
                 offset32_at(table, entry + 4)?,
             ))
         }
-        2 => same_size(position),
+        2 => same_size(index_in_range),
         3 => {
-            let entry = 8 + 2 * position;
+            let entry = 8 + 2 * index_in_range;
             Some(own_size(
                 usize::from(u16_at(table, entry)?),
                 usize::from(u16_at(table, entry + 2)?),
@@ -234,7 +221,6 @@ fn cblc_image(table: &[u8], position: u16, glyph: GlyphId) -> Option<CblcImage<'
     }
 }
 
-/// Reads the size of a PNG image from its header.
 fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") || slice(png, 12, 4)? != b"IHDR" {
         return None;

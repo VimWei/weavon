@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// The folders that hold the fonts of macOS, Linux and Windows, and the test
-/// fonts of the repository.
 const FONT_FOLDERS: [&str; 6] = [
     concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -16,8 +14,6 @@ const FONT_FOLDERS: [&str; 6] = [
     "C:\\Windows\\Fonts",
 ];
 
-/// Returns the fonts of the repository and of the system. The variable
-/// `WEAVON_TEST_FONTS` can name one more folder with fonts.
 pub(crate) fn font_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for folder in FONT_FOLDERS {

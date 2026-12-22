@@ -123,8 +123,6 @@ impl FaceData {
         }
     }
 
-    /// Returns the font for `harfrust`, and the data that it reads once for
-    /// all runs.
     #[cfg(feature = "shaper-harfrust")]
     pub(crate) fn shaper(
         &self,

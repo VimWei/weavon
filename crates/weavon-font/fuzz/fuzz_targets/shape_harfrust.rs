@@ -11,7 +11,6 @@ use weavon_font::{
 const TEXT: &str = "office Ae\u{301} שָׁלוֹם السَّلَام لا क्षत्रिय र्कि বাংলা தமிழ் ที่นี่ ខ្ញុំ 日本 👩\u{200D}💻";
 
 fuzz_target!(|data: &[u8]| {
-    // The first bytes select the settings, and the rest is the font.
     let Some((&[weight, small], font)) = data.split_first_chunk() else {
         return;
     };

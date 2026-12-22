@@ -1,11 +1,7 @@
-//! Variable fonts: the axes and the named instances (`fvar`), the normalized
-//! coordinates (`avar`), and the glyphs with variation data (`gvar`).
-
 use crate::error::FontError;
 use crate::face::{Face, GlyphId, tag};
 use crate::reader::{slice, tag_at, u16_at, u32_at};
 
-/// The number 1.0 as a 16.16 fixed-point number.
 const FIXED_ONE: i64 = 1 << 16;
 
 /// One axis of a variable font, for example the weight.
@@ -76,7 +72,6 @@ pub struct Variations<'a> {
     gvar: Option<GlyphOffsets<'a>>,
 }
 
-/// An axis with its range as 16.16 numbers and its `avar` segment map.
 #[derive(Clone, Copy, Debug)]
 struct Axis<'a> {
     public: VariationAxis,
@@ -94,7 +89,6 @@ fn fixed_at(data: &[u8], offset: usize) -> Option<i32> {
     u32_at(data, offset).map(u32::cast_signed)
 }
 
-/// Divides two numbers and rounds to the nearest integer. `den` is positive.
 fn div_round(num: i64, den: i64) -> i64 {
     let half = den / 2;
     if num < 0 {
@@ -104,8 +98,6 @@ fn div_round(num: i64, den: i64) -> i64 {
     }
 }
 
-/// The records of one `avar` segment map. Each record holds a position and
-/// the position that replaces it, both as 2.14 numbers.
 #[derive(Clone, Copy, Debug, Default)]
 struct SegmentMap<'a>(&'a [[u8; 4]]);
 
@@ -118,8 +110,7 @@ impl SegmentMap<'_> {
         })
     }
 
-    /// Maps a 16.16 position. A map without the records for -1, 0 and 1
-    /// changes nothing.
+    /// A map without the records for -1, 0 and 1 changes nothing.
     fn apply(&self, position: i64) -> i64 {
         let complete = [-FIXED_ONE, 0, FIXED_ONE]
             .into_iter()
@@ -142,7 +133,6 @@ impl SegmentMap<'_> {
     }
 }
 
-/// The offsets of the glyph data in the `gvar` table.
 #[derive(Clone, Copy, Debug)]
 struct GlyphOffsets<'a> {
     offsets: &'a [u8],
@@ -171,7 +161,6 @@ fn check_version(data: &[u8], tag: [u8; 4]) -> Result<(), FontError> {
     }
 }
 
-/// Reads one segment map for each of `count` axes from the `avar` table.
 fn segment_maps(avar: &[u8], count: usize) -> Result<Vec<SegmentMap<'_>>, FontError> {
     check_version(avar, tag::AVAR)?;
     if u16_at(avar, 6) != Some(u16::try_from(count).unwrap_or(u16::MAX)) {
@@ -189,7 +178,6 @@ fn segment_maps(avar: &[u8], count: usize) -> Result<Vec<SegmentMap<'_>>, FontEr
     Ok(maps)
 }
 
-/// Finds the glyph offsets of the `gvar` table.
 fn glyph_offsets(gvar: &[u8]) -> Result<GlyphOffsets<'_>, FontError> {
     check_version(gvar, tag::GVAR)?;
     let read = || {
@@ -257,7 +245,6 @@ impl<'a> Face<'a> {
     }
 }
 
-/// Reads an axis record. A default value outside the range extends the range.
 fn read_axis<'a>(record: &[u8], segments: SegmentMap<'a>) -> Option<Axis<'a>> {
     let default = fixed_at(record, 8)?;
     let min = fixed_at(record, 4)?.min(default);
@@ -282,8 +269,6 @@ impl Axis<'_> {
     /// Maps `value` to the position from -1 to 1, with the arithmetic that
     /// the OpenType specification sets.
     fn normalize(&self, value: f64) -> NormalizedCoordinate {
-        // The cast limits a value that is out of range, and `clamp` then
-        // moves it into the range of the axis.
         let value = ((value * 65536.0 + 0.5).floor() as i64).clamp(self.min, self.max);
         let distance = (value - self.default) * FIXED_ONE;
         let position = if distance < 0 {

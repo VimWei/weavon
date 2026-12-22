@@ -10,7 +10,6 @@ pub(crate) fn u8_at(data: &[u8], offset: usize) -> Option<u8> {
     data.get(offset).copied()
 }
 
-/// Reads the signed byte at `offset`.
 pub(crate) fn i8_at(data: &[u8], offset: usize) -> Option<i8> {
     u8_at(data, offset).map(u8::cast_signed)
 }
@@ -26,7 +25,6 @@ pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
 }
 
-/// Reads a big-endian 24-bit offset at `offset`.
 pub(crate) fn u24_at(data: &[u8], offset: usize) -> Option<usize> {
     let high = usize::from(u8_at(data, offset)?);
     let low = usize::from(u16_at(data, offset.checked_add(1)?)?);
@@ -44,7 +42,6 @@ pub(crate) fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
     ]))
 }
 
-/// Reads a big-endian 32-bit offset or count at `offset`.
 pub(crate) fn offset32_at(data: &[u8], offset: usize) -> Option<usize> {
     usize::try_from(u32_at(data, offset)?).ok()
 }
@@ -85,8 +82,6 @@ pub(crate) fn binary_search(
     None
 }
 
-/// Finds the record whose range has `value` in a sorted array. Each record
-/// starts with the first and the last value of its range.
 pub(crate) fn find_range(
     data: &[u8],
     start: usize,

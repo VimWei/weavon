@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// Builds a `GSUB` or `GPOS` table for all scripts. Each feature has the
-/// lookup with the same position in the list.
 fn layout(features: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let count = u16::try_from(features.len()).expect("few features");
     let len = |part: &[u8]| u16::try_from(part.len()).expect("a short part");
@@ -44,8 +42,6 @@ const ACUTE: u16 = 3;
 const A_B: u16 = 4;
 const SMALL: u16 = 5;
 
-/// A font with `a`, `b` and a combining acute accent. The ligature of `a` and
-/// `b` is on. The feature `smcp` replaces `a` and `b`.
 fn latin_font() -> Vec<u8> {
     let cmap = build_cmap(&[
         (u32::from(' '), 6),
@@ -56,8 +52,8 @@ fn latin_font() -> Vec<u8> {
     .expect("cmap");
     let ligature = lookup(4, &[1, 8, 1, 14, 1, 1, A, 1, 4, A_B, 2, B]);
     let small = lookup(1, &[2, 10, 2, SMALL, SMALL, 1, 2, A, B]);
-    let pair = lookup(2, &[1, 12, 4, 0, 1, 18, 1, 1, B, 1, A, 65_496]);
-    // The mark point (100, 600) goes to the base point (250, 700).
+    let kerning = (-40_i16).cast_unsigned();
+    let pair = lookup(2, &[1, 12, 4, 0, 1, 18, 1, 1, B, 1, A, kerning]);
     let mark = lookup(
         4,
         &[
@@ -71,7 +67,6 @@ fn latin_font() -> Vec<u8> {
     font(&vec![square(); 7], cmap, extra)
 }
 
-/// A font without lookups that has only the sorted `characters`, from glyph 1.
 fn plain_font(characters: &[char]) -> Vec<u8> {
     let map: Vec<(u32, u16)> = characters.iter().map(|&c| u32::from(c)).zip(1..).collect();
     let cmap = build_cmap(&map).expect("cmap");
@@ -89,7 +84,6 @@ fn shape_with(text: &str, stack: &FontStack, direction: Direction) -> Positioned
     shape_harfrust(text, stack, direction, &ShapeOptions::default()).expect("shape")
 }
 
-/// The font, the glyph and the source text of each glyph.
 fn glyphs<'a>(run: &PositionedRun, text: &'a str) -> Vec<(usize, u16, &'a str)> {
     let source = |g: &PositionedGlyph| &text[g.cluster.clone()];
     run.glyphs
@@ -137,7 +131,6 @@ fn a_mark_moves_to_its_base_and_a_pair_moves_closer() {
         .iter()
         .map(|g| (g.x_offset, g.y_offset, g.advance))
         .collect();
-    // The width of glyph n is 500 + 10 n. The kerning of `b` and `a` is -40.
     assert_eq!(
         distances,
         [
@@ -151,7 +144,6 @@ fn a_mark_moves_to_its_base_and_a_pair_moves_closer() {
 
 #[test]
 fn each_cluster_uses_the_first_font_that_has_all_of_it() {
-    // Only the last font has the precomposed letter.
     let stack = stack(vec![
         latin_font(),
         plain_font(&['\u{5B8}', 'ל', 'ש']),
@@ -172,7 +164,6 @@ fn each_cluster_uses_the_first_font_that_has_all_of_it() {
     );
     assert!(run.missing_chars.is_empty());
 
-    // The visual order of a right-to-left run starts with the last character.
     let run = shape_with(text, &stack, Direction::Rtl);
     let sources: Vec<&str> = glyphs(&run, text).iter().map(|g| g.2).collect();
     assert_eq!(sources, ["e\u{301}", "ל", "ש", " ", "b", "a"]);
@@ -180,7 +171,6 @@ fn each_cluster_uses_the_first_font_that_has_all_of_it() {
 
 #[test]
 fn an_arabic_letter_joins_a_letter_of_a_different_font() {
-    // Glyph 1 is the letter, 2 its initial form and 3 its final form.
     let arabic_font = |letter: char| {
         let form = |glyph| lookup(1, &[2, 8, 1, glyph, 1, 1, 1]);
         let gsub = layout(&[(b"init", form(2)), (b"fina", form(3))]);
@@ -192,8 +182,6 @@ fn an_arabic_letter_joins_a_letter_of_a_different_font() {
     assert_eq!(glyphs(&run, "با"), [(1, 3, "ا"), (0, 2, "ب")]);
 }
 
-/// A font with `x` as glyph 1 and the axis `wght` from 0 (default) to 100. The
-/// glyph is wider at the end of the axis.
 fn variable_font() -> Vec<u8> {
     let fvar = [
         u16s(&[1, 0, 16, 2, 1, 20, 0, 8]),
@@ -227,8 +215,6 @@ fn the_axis_values_change_the_advances() {
     assert_eq!([0.0, 50.0, 100.0].map(advance), [510, 535, 560]);
 }
 
-/// A `GSUB` table that replaces glyph 1 with glyph 2. The feature `liga` has
-/// `lookups` lookups, and all of them share one list of `subtables` subtables.
 fn shared_lookup(lookups: u16, subtables: u16) -> Vec<u8> {
     let repeat = |value: u16, count: u16| u16s(&vec![value; usize::from(count)]);
     [
@@ -263,7 +249,6 @@ fn a_font_with_too_many_subtables_is_an_error() {
     assert_eq!(shape_x(*b"GSUB", shared_lookup(3, 16_384)), Err(*b"GSUB"));
     assert_eq!(shape_x(*b"GPOS", shared_lookup(3, 16_384)), Err(*b"GPOS"));
 
-    // Each chain of `morx` has a header and no data for its subtables.
     let chain = |subtables| u16s(&[0, 1, 0, 16, 0, 0, 0, subtables]);
     let morx = |chains: &[Vec<u8>]| {
         let count = u16::try_from(chains.len()).expect("few chains");

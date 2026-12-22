@@ -14,8 +14,6 @@ use weavon_font::{
     MathTable, PaintOp, VariationSetting,
 };
 
-/// Calls `check` for each face that both parsers accept. Returns the number
-/// of faces for which `check` returned true.
 fn for_each_face(check: impl Fn(&str, &Face<'_>, &ttf_parser::Face<'_>) -> bool) -> usize {
     let mut checked = 0;
     for path in common::font_files() {
@@ -55,7 +53,6 @@ fn embedding_rights_match_the_other_parser() {
     assert!(checked >= 4, "only {checked} faces");
 }
 
-/// Compares all constants, in the order of the table.
 fn check_math_constants(name: &str, ours: &MathTable<'_>, theirs: &ttf_parser::math::Table<'_>) {
     let (Some(o), Some(t)) = (ours.constants(), theirs.constants) else {
         assert!(ours.constants().is_none() && theirs.constants.is_none());
@@ -329,12 +326,10 @@ fn variations_match_the_other_parser() {
     assert!(checked >= 1, "the repository has a variable font");
 }
 
-/// The text color of the comparison. No palette color has these values.
 const FOREGROUND: [u8; 4] = [1, 2, 3, 255];
 
-/// The steps that draw a glyph, each as text with its complete
-/// transformation. The two parsers split a transformation around a center in
-/// different ways, and the products are the same.
+/// The two parsers split a transformation around a center in different ways,
+/// and the products are the same.
 struct Steps {
     list: Vec<(String, [f32; 6])>,
     transforms: Vec<[f32; 6]>,
@@ -374,8 +369,6 @@ impl Steps {
     }
 }
 
-/// Writes the painting calls of `ttf-parser` in the form of [`our_steps`].
-///
 /// For version 0, `ttf-parser` gives an outline and its color without a clip.
 struct StepRecorder {
     steps: Steps,
@@ -411,8 +404,6 @@ impl<'a> ttf_parser::colr::Painter<'a> for StepRecorder {
         self.steps.push(match paint {
             Paint::Solid(color) => format!("solid {}", color_text(bytes(color))),
             Paint::LinearGradient(g) => {
-                // The end point is the projection of the second point on the
-                // normal of the line to the third point.
                 let (nx, ny) = (g.y0 - g.y2, g.x2 - g.x0);
                 let along = (g.x1 - g.x0) * nx + (g.y1 - g.y0) * ny;
                 if along == 0.0 {
@@ -613,7 +604,7 @@ fn glyph_images_match_the_other_parser() {
                     mirrored += 1;
                     continue;
                 }
-                // `ttf-parser` looks in one strike only. Ask it for the strike that we chose.
+                // `ttf-parser` looks in one strike only.
                 let other = other.or_else(|| {
                     theirs.glyph_raster_image(ttf_parser::GlyphId(g), mine.pixels_per_em)
                 });

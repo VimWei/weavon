@@ -32,7 +32,6 @@ const LIMITS: FontLimits = FontLimits {
 
 const TEXT: &str = "Aé Ω∑ אב سلام لا ﬁ 日本";
 
-/// Reads the whole `MATH`, `fvar`, `avar` and `CPAL` tables.
 fn read_optional_tables(face: &Face<'_>) {
     let _ = face.embedding_rights();
     if let Ok(Some(math)) = face.math() {

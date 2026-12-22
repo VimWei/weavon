@@ -1,5 +1,3 @@
-//! The embedding permissions of a font (`fsType` in the `OS/2` table).
-
 use crate::face::Face;
 use crate::reader::u16_at;
 
@@ -49,8 +47,6 @@ impl EmbeddingRights {
     const NO_SUBSETTING: u16 = 0x0100;
     const BITMAP_ONLY: u16 = 0x0200;
 
-    /// Reads the `fsType` value of an `OS/2` table with version `version`.
-    ///
     /// When a font sets more than one permission bit, the least restrictive
     /// permission applies. Versions 0 and 1 define only the permission bits.
     fn from_fs_type(fs_type: u16, version: u16) -> Self {

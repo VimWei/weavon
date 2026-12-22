@@ -1,9 +1,3 @@
-//! The OpenType `MATH` table: layout constants, italics corrections, accent
-//! positions, corner kerning, and the taller or wider forms of a glyph.
-//!
-//! All values are in font units. The device tables, which adjust a value
-//! for one screen resolution, are not applied.
-
 use crate::error::FontError;
 use crate::face::{Face, GlyphId, tag};
 use crate::otl::coverage_index;
@@ -12,7 +6,6 @@ use crate::reader::{i16_at, slice, tail, u16_at};
 /// The size of a `MathValueRecord`: a value and the offset of a device table.
 const VALUE_RECORD: usize = 4;
 
-/// Reads the fields of `MathConstants` in the order of the table.
 struct ConstantReader<'a> {
     data: &'a [u8],
     pos: usize,
@@ -38,8 +31,6 @@ impl ConstantReader<'_> {
     }
 }
 
-/// Declares [`MathConstants`] and its reader from one list, so the fields
-/// stay in the order of the table.
 macro_rules! math_constants {
     ($($(#[$doc:meta])* $field:ident: $ty:ty = $read:ident,)*) => {
         /// The layout constants of a math font (`MathConstants`).
@@ -200,7 +191,8 @@ pub enum MathStretch {
     Horizontal,
 }
 
-/// The `MATH` table of a font.
+/// The `MATH` table of a font. The values do not include the device tables,
+/// which adjust a value for one screen resolution.
 #[derive(Clone, Copy, Debug)]
 pub struct MathTable<'a> {
     constants: Option<MathConstants>,
@@ -208,8 +200,6 @@ pub struct MathTable<'a> {
     variants: &'a [u8],
 }
 
-/// Returns the subtable whose 16-bit offset is at `field`, or `None` for the
-/// null offset.
 fn subtable(data: &[u8], field: usize) -> Option<&[u8]> {
     match u16_at(data, field)? {
         0 => None,
@@ -217,8 +207,6 @@ fn subtable(data: &[u8], field: usize) -> Option<&[u8]> {
     }
 }
 
-/// Reads the value of `glyph` from a table with a coverage offset, a count
-/// and one `MathValueRecord` for each covered glyph.
 fn covered_value(table: &[u8], glyph: GlyphId) -> Option<i16> {
     let index = coverage_index(subtable(table, 0)?, glyph.0)?;
     if index >= usize::from(u16_at(table, 2)?) {

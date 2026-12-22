@@ -489,8 +489,6 @@ impl<'a> Face<'a> {
         span.map_or(&[], |s| self.table(s))
     }
 
-    /// Searches the table directory for a table that [`FaceIndex`] does not
-    /// hold, because only a few callers need it.
     pub(crate) fn find_table(&self, tag: [u8; 4]) -> Option<&'a [u8]> {
         let dir = self.idx.dir;
         let count = usize::from(u16_at(self.data, dir + 4)?);

@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// A font with an `OS/2` table that holds `version` and `fs_type`.
 fn font_with_fs_type(version: u16, fs_type: u16) -> Vec<u8> {
     let mut os2 = vec![0u8; 78];
     os2[0..2].copy_from_slice(&version.to_be_bytes());

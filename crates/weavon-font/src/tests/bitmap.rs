@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// The start of a PNG file with its size. The reader does not decode the
-/// image, so the file has no image data. The last byte marks the file.
 fn png(width: u32, height: u32, mark: u8) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     out.extend(width.to_be_bytes());
@@ -16,7 +14,6 @@ fn sbix_image(x: i16, y: i16, kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     [&i16b(x)[..], &i16b(y), kind, data].concat()
 }
 
-/// A strike with the image data of each glyph.
 fn sbix_strike(pixels_per_em: u16, images: &[Vec<u8>]) -> Vec<u8> {
     let mut out = u16s(&[pixels_per_em, 72]);
     let mut pos = 4 + 4 * (images.len() + 1);
@@ -41,8 +38,6 @@ fn sbix(strikes: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// A font with an outline from (200, 100) for the glyphs 1 and
-/// 4, and no outline for the other glyphs.
 fn sbix_font(table: Vec<u8>) -> Vec<u8> {
     let outline = simple(&[
         (200, 100, true),
@@ -54,8 +49,6 @@ fn sbix_font(table: Vec<u8>) -> Vec<u8> {
     font(&glyphs, Vec::new(), vec![(*b"sbix", table)])
 }
 
-/// The images of [`sbix_font`]: glyph 3 is a copy of glyph 1, glyph 4 is a
-/// mirrored copy, and glyph 5 is a copy of a copy.
 fn sbix_images() -> [Vec<u8>; 6] {
     [
         Vec::new(),
@@ -71,8 +64,6 @@ fn parse(bytes: &[u8]) -> Face<'_> {
     Face::parse(bytes, &FontLimits::default()).expect("parse")
 }
 
-/// The left, bottom, right and top edges of an image. The left edge is
-/// greater than the right edge for a mirrored image.
 fn edges(bitmap: &GlyphBitmap<'_>) -> [f32; 4] {
     let p = bitmap.placement;
     assert_eq!((p.yx, p.xy), (0.0, 0.0));
@@ -128,7 +119,6 @@ fn a_lookup_selects_the_nearest_large_size() {
     assert_eq!(selected(1, 16), (16, Some(16)));
     assert_eq!(selected(1, 17), (32, Some(32)));
     assert_eq!(selected(1, 200), (64, Some(64)));
-    // The strike of 64 pixels has no image for glyph 2.
     assert_eq!(selected(2, 64), (32, Some(33)));
 }
 
@@ -152,11 +142,8 @@ fn an_image_that_is_not_a_usable_png_is_left_out() {
     }
 }
 
-/// The metrics 40 rows, 50 columns, 5 pixels to the left edge and 30 pixels
-/// to the top edge, as small or big metrics.
 const METRICS: [u8; 8] = [40, 50, 5, 30, 60, 0, 0, 60];
 
-/// Writes the image data of one glyph in the format 17, 18 or 19.
 fn cbdt_image(format: u16, mark: u8) -> Vec<u8> {
     let file = png(50, 40, mark);
     let metrics = match format {
@@ -168,8 +155,6 @@ fn cbdt_image(format: u16, mark: u8) -> Vec<u8> {
     [metrics, &len, &file].concat()
 }
 
-/// A font with `CBLC` and `CBDT` images for the glyphs 2 and 3 of five
-/// glyphs. The strike has 100 pixels per em in x and 50 in y.
 fn cbdt_font(index_format: u16, image_format: u16) -> Vec<u8> {
     let images = [cbdt_image(image_format, 2), cbdt_image(image_format, 3)];
     let size = u32::try_from(images[0].len()).expect("size");
@@ -232,7 +217,6 @@ fn each_cblc_index_format_finds_the_images() {
             let mark = u8::try_from(g).expect("glyph");
             assert_eq!(bitmap.png, png(50, 40, mark), "{name}");
             assert_eq!(bitmap.pixels_per_em, 50);
-            // In font units, one pixel has the width 10 and the height 20.
             assert_eq!(edges(&bitmap), [50.0, -200.0, 550.0, 600.0], "{name}");
         }
         for g in [0, 1, 4] {

@@ -6,8 +6,6 @@ fn fixed(v: f64) -> [u8; 4] {
     ((v * 65536.0) as i32).to_be_bytes()
 }
 
-/// An `fvar` table with the axes `wght` 100 to 900 (default 400) and the
-/// hidden axis `ZZZZ` -10 to 10, and with two named instances.
 fn fvar() -> Vec<u8> {
     let mut out = u16s(&[1, 0, 16, 2, 2, 20, 2, 14]);
     for (tag, min, default, max, flags, name) in [
@@ -26,8 +24,6 @@ fn fvar() -> Vec<u8> {
     out
 }
 
-/// An `avar` table with the segment map of the specification example for
-/// `wght`, and an empty map for the second axis.
 fn avar(records: &[(f64, f64)]) -> Vec<u8> {
     let mut out = u16s(&[1, 0, 0, 2]);
     out.extend(u16s(&[u16::try_from(records.len()).expect("count")]));
@@ -40,7 +36,6 @@ fn avar(records: &[(f64, f64)]) -> Vec<u8> {
     out
 }
 
-/// A `gvar` table with data for glyph 1 of three glyphs.
 fn gvar() -> Vec<u8> {
     let mut out = u16s(&[1, 0, 2, 0]);
     out.extend(28u32.to_be_bytes());
@@ -148,9 +143,7 @@ fn avar_changes_the_positions_between_the_limits() {
     assert_eq!(coordinates(&map, 400.0), 0.0);
     assert_eq!(coordinates(&map, 650.0), 0.25);
     assert_eq!(coordinates(&map, 775.0), 0.625);
-    // The map gives 0.25 and one and a half steps of 1/65536. The half rounds up.
     assert_eq!(coordinates(&map, 650.0 + 500.0 / 65536.0), 4097.0 / 16384.0);
-    // The map has no record for 1, so it changes nothing.
     assert_eq!(coordinates(&map[..4], 650.0), 0.5);
 }
 

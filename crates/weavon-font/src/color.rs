@@ -1,21 +1,11 @@
-//! Color glyphs that are made of layers (`COLR` versions 0 and 1) with the
-//! colors of a palette (`CPAL`).
-//!
-//! [`Face::color_glyph`] reads the layers of a glyph into one flat list of
-//! [`PaintOp`] values. A renderer runs the list from start to end. The size
-//! of the list has a limit, so a damaged font cannot make it grow without
-//! end. The values of a variable font are the values of its default style.
-
 use crate::error::FontError;
 use crate::face::{Face, GlyphId, Rect, tag};
 use crate::reader::{
     binary_search, find_range, i16_at, offset32_at, slice, tail, u8_at, u16_at, u24_at, u32_at,
 };
 
-/// The maximum number of paint tables and color stops of one glyph.
 const MAX_PAINT_STEPS: usize = 1 << 16;
 
-/// The maximum number of nested paint tables.
 const MAX_PAINT_DEPTH: usize = 64;
 
 /// The palette entry that stands for the text color.
@@ -119,7 +109,6 @@ impl Affine {
         }
     }
 
-    /// Makes `center` the fixed point of a linear transformation.
     fn around(self, center: Point) -> Self {
         Self {
             dx: center.x - self.xx * center.x - self.xy * center.y,
@@ -308,8 +297,7 @@ impl CompositeMode {
         Self::Luminosity,
     ];
 
-    /// Reads a mode. `COLR` sets [`CompositeMode::Clear`] for an unknown
-    /// number.
+    /// `COLR` sets [`CompositeMode::Clear`] for an unknown number.
     fn from_number(number: u8) -> Self {
         Self::ALL
             .get(usize::from(number))
@@ -317,15 +305,13 @@ impl CompositeMode {
             .unwrap_or(Self::Clear)
     }
 
-    /// Returns true when the mixed layer has an outer limit, for a source and
-    /// a backdrop with or without a limit.
-    fn is_bounded(self, source: bool, backdrop: bool) -> bool {
+    fn is_bounded(self, source_is_bounded: bool, backdrop_is_bounded: bool) -> bool {
         match self {
             Self::Clear => true,
-            Self::Source | Self::SourceOut => source,
-            Self::Destination | Self::DestinationOut => backdrop,
-            Self::SourceIn | Self::DestinationIn => source || backdrop,
-            _ => source && backdrop,
+            Self::Source | Self::SourceOut => source_is_bounded,
+            Self::Destination | Self::DestinationOut => backdrop_is_bounded,
+            Self::SourceIn | Self::DestinationIn => source_is_bounded || backdrop_is_bounded,
+            _ => source_is_bounded && backdrop_is_bounded,
         }
     }
 }
@@ -359,8 +345,8 @@ pub enum PaintOp {
 pub struct ColorGlyph {
     /// The steps.
     pub ops: Vec<PaintOp>,
-    /// False when the font has a damaged part, or a part of an unknown kind,
-    /// that the steps leave out.
+    /// False when the steps leave out a part, because the font has a damaged
+    /// part or a part of an unknown kind, or the glyph has too many parts.
     pub complete: bool,
 }
 
@@ -394,7 +380,8 @@ impl<'a> Face<'a> {
     }
 
     /// Returns the steps that draw `glyph` in color, or `None` when `COLR`
-    /// has no layers for the glyph.
+    /// has no layers for the glyph. The values of a variable font are the
+    /// values of its default style.
     ///
     /// `foreground` is the text color. When the font does not have
     /// `palette`, palette 0 applies.
@@ -429,8 +416,8 @@ impl<'a> Face<'a> {
             colr,
             num_glyphs: self.num_glyphs(),
             ops: Vec::new(),
-            steps: MAX_PAINT_STEPS,
-            path: Vec::new(),
+            steps_left: MAX_PAINT_STEPS,
+            open_paints: Vec::new(),
             complete: true,
         };
         if let Some(root) = root {
@@ -453,7 +440,6 @@ fn f2dot14_at(data: &[u8], at: usize) -> Option<f32> {
 }
 
 fn fixed_at(data: &[u8], at: usize) -> Option<f32> {
-    // The value has 32 bits, and a coordinate needs less precision.
     u32_at(data, at).map(|v| (f64::from(v.cast_signed()) / 65536.0) as f32)
 }
 
@@ -464,16 +450,13 @@ fn point_at(data: &[u8], at: usize) -> Option<Point> {
     })
 }
 
-/// The parts of the `COLR` table. A part that the font leaves out is empty.
 #[derive(Clone, Copy)]
 struct ColrTable<'a> {
     data: &'a [u8],
     base_records: &'a [u8],
     layer_records: &'a [u8],
-    /// The position of `BaseGlyphList` in the table.
-    base_paints: usize,
-    /// The position of `LayerList` in the table.
-    layer_paints: usize,
+    base_glyph_list: Option<usize>,
+    layer_list: Option<usize>,
     clips: &'a [u8],
 }
 
@@ -489,51 +472,43 @@ impl<'a> ColrTable<'a> {
         let version_1 = u16_at(data, 0)? >= 1;
         let part = |at: usize| {
             if version_1 {
-                offset32_at(data, at)
+                offset32_at(data, at).map(|offset| (offset > 0).then_some(offset))
             } else {
-                Some(0)
+                Some(None)
             }
         };
         Some(Self {
             data,
             base_records: records(2, 4, 6)?,
             layer_records: records(12, 8, 4)?,
-            base_paints: part(14)?,
-            layer_paints: part(18)?,
+            base_glyph_list: part(14)?,
+            layer_list: part(18)?,
             clips: match part(22)? {
-                0 => &[],
-                offset => tail(data, offset)?,
+                Some(offset) => tail(data, offset)?,
+                None => &[],
             },
         })
     }
 
-    /// Returns the position of the first paint table of `glyph`.
     fn paint_of(&self, glyph: GlyphId) -> Option<usize> {
-        if self.base_paints == 0 {
-            return None;
-        }
-        let list = tail(self.data, self.base_paints)?;
+        let start = self.base_glyph_list?;
+        let list = tail(self.data, start)?;
         let record = binary_search(list, 4, offset32_at(list, 0)?, 6, |at| {
             Some(u16_at(list, at)?.cmp(&glyph.0))
         })?;
-        self.base_paints.checked_add(offset32_at(list, record + 2)?)
+        start.checked_add(offset32_at(list, record + 2)?)
     }
 
-    /// Returns the position of the paint table of the layer at `index`.
     fn layer_paint(&self, index: usize) -> Option<usize> {
-        if self.layer_paints == 0 {
-            return None;
-        }
-        let list = tail(self.data, self.layer_paints)?;
+        let start = self.layer_list?;
+        let list = tail(self.data, start)?;
         if index >= offset32_at(list, 0)? {
             return None;
         }
         let at = index.checked_mul(4)?.checked_add(4)?;
-        self.layer_paints.checked_add(offset32_at(list, at)?)
+        start.checked_add(offset32_at(list, at)?)
     }
 
-    /// Returns the version 0 layer records of `glyph` as a range of record
-    /// numbers.
     fn layer_records(&self, glyph: GlyphId) -> Option<std::ops::Range<usize>> {
         let count = self.base_records.len() / 6;
         let record = binary_search(self.base_records, 0, count, 6, |at| {
@@ -544,7 +519,6 @@ impl<'a> ColrTable<'a> {
         Some(first..first + count)
     }
 
-    /// Returns the rectangle that limits `glyph`.
     fn clip_box(&self, glyph: GlyphId) -> Option<Rect> {
         let record = find_range(self.clips, 5, offset32_at(self.clips, 1)?, 7, glyph.0)?;
         let clip = tail(self.clips, u24_at(self.clips, record + 4)?)?;
@@ -560,7 +534,6 @@ impl<'a> ColrTable<'a> {
     }
 }
 
-/// Reads the paint tables of one glyph into a list of steps.
 struct Painter<'a> {
     colr: ColrTable<'a>,
     palettes: Option<ColorPalettes<'a>>,
@@ -568,12 +541,8 @@ struct Painter<'a> {
     foreground: Color,
     num_glyphs: u16,
     ops: Vec<PaintOp>,
-    /// The number of paint tables and color stops that the glyph can still
-    /// use.
-    steps: usize,
-    /// The positions of the paint tables from the first table to the current
-    /// table. A table that is already in the list makes a cycle.
-    path: Vec<usize>,
+    steps_left: usize,
+    open_paints: Vec<usize>,
     complete: bool,
 }
 
@@ -586,7 +555,6 @@ impl Painter<'_> {
         }
     }
 
-    /// Adds the version 0 layers: one glyph and one color for each layer.
     fn layer_records(&mut self, records: std::ops::Range<usize>) {
         for index in records {
             let layer = || {
@@ -598,11 +566,11 @@ impl Painter<'_> {
                 self.complete = false;
                 continue;
             };
-            if self.steps == 0 {
+            if self.steps_left == 0 {
                 self.complete = false;
                 break;
             }
-            self.steps -= 1;
+            self.steps_left -= 1;
             self.ops.extend([
                 PaintOp::PushClipGlyph(glyph),
                 PaintOp::Fill(Fill::Solid(color)),
@@ -611,8 +579,6 @@ impl Painter<'_> {
         }
     }
 
-    /// Adds the version 1 paint of `glyph` with its clip box. Returns true
-    /// when the painted area has an outer limit.
     fn base_glyph(&mut self, glyph: GlyphId, root: usize) -> bool {
         let Some(clip) = self.colr.clip_box(glyph) else {
             return self.paint(root);
@@ -623,28 +589,24 @@ impl Painter<'_> {
         true
     }
 
-    /// Adds the paint table at `at` and the tables below it. Leaves out a
-    /// table that cannot be read. Returns true when the painted area has an
-    /// outer limit.
     fn paint(&mut self, at: usize) -> bool {
-        let allowed =
-            self.steps > 0 && self.path.len() < MAX_PAINT_DEPTH && !self.path.contains(&at);
+        let allowed = self.steps_left > 0
+            && self.open_paints.len() < MAX_PAINT_DEPTH
+            && !self.open_paints.contains(&at);
         if !allowed {
             self.complete = false;
             return true;
         }
-        self.steps -= 1;
-        self.path.push(at);
+        self.steps_left -= 1;
+        self.open_paints.push(at);
         let bounded = self.paint_table(at);
-        self.path.pop();
+        self.open_paints.pop();
         bounded.unwrap_or_else(|| {
             self.complete = false;
             true
         })
     }
 
-    /// Adds one paint table. Each branch reads all its values before it adds
-    /// the first step, so the steps stay in pairs when a value is missing.
     fn paint_table(&mut self, at: usize) -> Option<bool> {
         let table = tail(self.colr.data, at)?;
         let format = u8_at(table, 0)?;
@@ -709,7 +671,6 @@ impl Painter<'_> {
         }
     }
 
-    /// Reads the color line of a gradient.
     fn color_line(&mut self, table: &[u8], variable: bool) -> Option<ColorLine> {
         let line = tail(table, u24_at(table, 1)?)?;
         let extend = match u8_at(line, 0)? {
@@ -718,7 +679,7 @@ impl Painter<'_> {
             _ => Extend::Pad,
         };
         let count = usize::from(u16_at(line, 1)?);
-        self.steps = self.steps.checked_sub(count)?;
+        self.steps_left = self.steps_left.checked_sub(count)?;
         let size = if variable { 10 } else { 6 };
         let mut stops = slice(line, 3, size * count)?
             .chunks_exact(size)
@@ -731,13 +692,11 @@ impl Painter<'_> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        // Stops with the same offset keep the order of the font.
         stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
         Some(ColorLine { stops, extend })
     }
 }
 
-/// Reads the geometry of a gradient table with format 4 to 9.
 fn gradient(table: &[u8], format: u8, line: ColorLine) -> Option<Fill> {
     let start = point_at(table, 4)?;
     Some(match format {
@@ -762,8 +721,6 @@ fn gradient(table: &[u8], format: u8, line: ColorLine) -> Option<Fill> {
     })
 }
 
-/// Returns the end of a linear gradient that starts at `p0`.
-///
 /// `COLR` gives the end `p1` and the direction from `p0` to `p2` of the lines
 /// with one color. The result is the point on the normal of these lines with
 /// the color of `p1`. For three points on one line the result is `p0`.
@@ -783,7 +740,6 @@ fn gradient_end(p0: Point, p1: Point, p2: Point) -> Point {
     }
 }
 
-/// Reads the transformation of a paint table with format 12 to 31.
 fn transform(table: &[u8], format: u8) -> Option<Affine> {
     let number = |at: usize| f2dot14_at(table, at);
     let angle = |at: usize| number(at).map(|v| v * std::f32::consts::PI);

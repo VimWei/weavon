@@ -2,14 +2,12 @@
 
 use super::*;
 
-/// Writes a `MathValueRecord` without a device table.
 fn value(v: i16) -> Vec<u8> {
     let mut out = v.to_be_bytes().to_vec();
     out.extend([0, 0]);
     out
 }
 
-/// A `MathConstants` table whose field number `i` holds `100 + i`.
 fn constants() -> Vec<u8> {
     let mut out = u16s(&[100, 101, 102, 103]);
     for i in 4..55 {
@@ -19,9 +17,6 @@ fn constants() -> Vec<u8> {
     out
 }
 
-/// Joins subtables behind a header of `header` offsets, and writes the
-/// offset of each subtable into the header. An empty subtable gives the null
-/// offset.
 fn with_offsets(fixed: &[u8], subtables: &[Vec<u8>], tail: &[u8]) -> Vec<u8> {
     let mut pos = fixed.len() + 2 * subtables.len() + tail.len();
     let mut out = fixed.to_vec();
@@ -35,8 +30,6 @@ fn with_offsets(fixed: &[u8], subtables: &[Vec<u8>], tail: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Italics corrections, accent positions, extended shapes and corner kerning
-/// of glyph 1.
 fn glyph_info() -> Vec<u8> {
     let coverage = u16s(&[1, 1, 1]);
     let per_glyph = |v: i16| {
@@ -44,14 +37,12 @@ fn glyph_info() -> Vec<u8> {
         tail.extend(value(v));
         with_offsets(&[], std::slice::from_ref(&coverage), &tail)
     };
-    // Heights 100 and 300 give three kerning values.
     let mut kern = u16s(&[2]);
     for v in [100, 300, -10, -20, -30] {
         kern.extend(value(v));
     }
     let info = {
         let mut out = u16s(&[12, 1]);
-        // Only the top right corner has a kerning table.
         out.extend(u16s(&[18, 0, 0, 0]));
         out.extend(&coverage);
         out.extend(&kern);
@@ -64,8 +55,6 @@ fn glyph_info() -> Vec<u8> {
     )
 }
 
-/// Glyph 1 grows to the glyphs 2 and 3, or to three parts. Glyph 2 grows only
-/// sideways, to glyph 3.
 fn variants() -> Vec<u8> {
     let vertical = {
         let mut out = u16s(&[12, 2, 2, 1200, 3, 1800]);
@@ -229,7 +218,6 @@ fn math_table_errors_name_the_table() {
     assert!(face.math().expect("no table is not an error").is_none());
 }
 
-/// Calls each lookup for each glyph of the font.
 fn read_all(bytes: &[u8]) {
     let Ok(face) = Face::parse(bytes, &FontLimits::default()) else {
         return;
