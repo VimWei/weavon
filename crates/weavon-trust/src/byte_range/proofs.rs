@@ -1,7 +1,3 @@
-//! Proof harnesses for the Kani model checker. `cargo kani -p weavon-trust`
-//! runs them. Each number is any value of its type, so the proofs hold for
-//! each file and not only for small ones.
-
 use super::{ByteRangeError, ContentsSpan, ValidByteRange, spec};
 
 fn any_contents() -> ContentsSpan {

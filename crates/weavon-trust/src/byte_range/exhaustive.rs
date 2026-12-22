@@ -1,6 +1,3 @@
-//! Checks each `/ByteRange` over each small file against a map of the bytes
-//! that it signs.
-
 use std::ops::Range;
 
 use super::{ByteRangeError, ContentsSpan, ValidByteRange, spec};
@@ -16,9 +13,6 @@ struct Counterexample {
     numbers: [i64; 4],
 }
 
-/// Paints the bytes of the file that the numbers sign. Returns `None` when
-/// a number is negative, a range is empty, or a byte is signed two times or
-/// is not in the file.
 fn painted(numbers: [i64; 4], file_len: u64) -> Option<Vec<bool>> {
     let mut bytes = vec![false; file_len as usize];
     let mut last = None;

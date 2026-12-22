@@ -1,5 +1,3 @@
-//! The `/ByteRange` of a signature (ISO 32000-2, 12.8.1).
-
 use std::fmt;
 use std::ops::Range;
 
