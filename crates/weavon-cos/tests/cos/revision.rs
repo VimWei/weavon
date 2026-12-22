@@ -14,9 +14,6 @@ fn repair() -> CosLimits {
     }
 }
 
-/// Writes a file with one cross-reference section for each item of `prev`.
-/// The item names the section of its `/Prev`. Returns the file and the
-/// offsets of the sections.
 fn chain_file(prev: &[Option<usize>], start: usize, streams: bool) -> (Vec<u8>, Vec<u64>) {
     let mut offsets = vec![0; prev.len()];
     loop {
@@ -54,8 +51,6 @@ fn chain_file(prev: &[Option<usize>], start: usize, streams: bool) -> (Vec<u8>, 
     }
 }
 
-/// Returns the sections on the chain from `start`, and whether the chain
-/// comes back to one of them.
 fn walk(prev: &[Option<usize>], start: usize) -> (Vec<usize>, bool) {
     let mut path = vec![start];
     while let Some(next) = prev[path[path.len() - 1]] {
@@ -75,9 +70,6 @@ fn sections(doc: &CosDoc<'_>) -> Vec<u64> {
     doc.revisions().iter().map(|rev| offset(rev.xref)).collect()
 }
 
-/// Each graph of at most 4 sections, from each start. With one `/Prev` for
-/// a section, a chain can end, come back to its start, or come back to a
-/// later section.
 #[test]
 fn each_revision_chain_ends_and_each_cycle_is_found() {
     let mut cycles = 0;
@@ -259,7 +251,7 @@ fn each_kind_of_anomaly_is_found_at_its_bytes() {
     pdf.xref_table("/Root 1 0 R");
     assert_eq!(anomalies(&pdf.bytes), []);
 
-    pdf.object(4, "[1 % note\n2 0 R]")
+    pdf.object(4, "[1 % note\n2 0 R 5 % five\n6 7]")
         .object(5, "<</K 1 /L [<</K 2>>] /#4B (x)>>")
         .object(6, "[1 (open")
         .object(7, "[1 2 <</K 3>>");
@@ -285,7 +277,7 @@ fn each_kind_of_anomaly_is_found_at_its_bytes() {
     for (kind, text) in expected {
         assert!(of(kind).contains(&text), "{kind:?} {text} in {found:?}");
     }
-    assert_eq!(of(AnomalyKind::Comment).len(), 1);
+    assert_eq!(of(AnomalyKind::Comment), ["% note", "% five"]);
     assert_eq!(of(AnomalyKind::DuplicateKey).len(), 2);
     assert_eq!(of(AnomalyKind::Update), [String::from_utf8_lossy(&update)]);
     let broken = of(AnomalyKind::Broken);

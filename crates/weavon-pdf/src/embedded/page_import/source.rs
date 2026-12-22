@@ -4,16 +4,12 @@ use super::*;
 /// through the `/Prev` chain.
 const MAX_XREF_SECTIONS: usize = 64;
 
-/// The objects of a file, found through its cross-reference data.
-///
 /// The importer never scans the bytes for object headers, which a stream can
 /// contain. So damaged cross-reference data is an error.
 pub(super) struct Source<'a> {
     data: &'a [u8],
     doc: CosDoc<'a>,
-    /// The bytes of `doc` that `budget` paid.
     charged: u64,
-    /// The `/Root` entry of the newest trailer that has it.
     pub(super) root: Obj,
     /// The decoded and copied bytes that the importer can still make.
     pub(super) budget: usize,
@@ -74,15 +70,12 @@ impl<'a> Source<'a> {
         Ok(())
     }
 
-    /// Takes the cross-reference and object streams that the document
-    /// decoded since the last call from the budget.
     fn charge_document(&mut self) -> IResult<()> {
         let decoded = self.doc.decoded_len();
         let new = decoded - std::mem::replace(&mut self.charged, decoded);
         self.charge(usize::try_from(new).unwrap_or(usize::MAX))
     }
 
-    /// Tells whether object `number` is in use.
     pub(super) fn contains(&self, number: u32) -> bool {
         matches!(
             self.doc.xref_entry(number),
@@ -94,8 +87,6 @@ impl<'a> Source<'a> {
         self.read(number, 0)
     }
 
-    /// Parses object `number` and, for a stream, returns its raw data
-    /// without a copy.
     fn read(&mut self, number: u32, length_depth: usize) -> IResult<(Obj, Option<&'a [u8]>)> {
         if let Some(bytes) = self.doc.compressed_bytes(number)? {
             self.charge_document()?;
@@ -108,7 +99,7 @@ impl<'a> Source<'a> {
         let mut lexer = lexer(data, usize::try_from(offset).unwrap_or(usize::MAX));
         let numbers = (next_token(&mut lexer)?, next_token(&mut lexer)?);
         if !matches!(numbers, (Some(Token::Int(found)), Some(Token::Int(_))) if found == i64::from(number))
-            || !eat(&mut lexer, b"obj")
+            || !eat_prefix(&mut lexer, b"obj")
         {
             return Err(weavon_ast::join_text!(
                 "the cross-reference offset ",
@@ -118,7 +109,7 @@ impl<'a> Source<'a> {
             .into());
         }
         let value = parse_object(&mut lexer, 0)?;
-        if !eat(&mut lexer, b"stream") {
+        if !eat_prefix(&mut lexer, b"stream") {
             return Ok((value, None));
         }
         let mut start = lexer.pos;

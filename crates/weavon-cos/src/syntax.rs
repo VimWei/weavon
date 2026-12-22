@@ -1,5 +1,4 @@
-//! The lexer of the PDF syntax (ISO 32000-1, 7.2 and 7.3) on bytes in
-//! memory. Each other reader of PDF objects takes its tokens from here.
+//! The lexer of the PDF syntax (ISO 32000-1, 7.2 and 7.3).
 
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
@@ -21,8 +20,6 @@ pub enum ParsePolicy {
 }
 
 impl ParsePolicy {
-    /// Returns the generation number `value`. The repair policy does not
-    /// compare generations, so it takes each number.
     pub(crate) fn generation(self, value: impl TryInto<u16>) -> Option<u16> {
         match (value.try_into(), self) {
             (Ok(value), _) => Some(value),
@@ -128,7 +125,6 @@ impl<'a> Lexer<'a> {
         byte
     }
 
-    /// Skips `byte` when it comes next.
     fn eat(&mut self, byte: u8) -> bool {
         let found = self.peek() == Some(byte);
         self.pos += usize::from(found);
@@ -164,7 +160,6 @@ impl<'a> Lexer<'a> {
         self.token()
     }
 
-    /// Returns the token at the position, which is not white space.
     pub(crate) fn token(&mut self) -> Result<Option<Token<'a>>> {
         let start = self.pos;
         let Some(byte) = self.bump() else {
@@ -239,8 +234,6 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Reads a sign, digits and one point, and stops at the first other
-    /// byte.
     fn number_prefix(&mut self, start: usize) -> Token<'a> {
         self.pos = start;
         if matches!(self.peek(), Some(b'+' | b'-')) {
@@ -332,8 +325,7 @@ impl<'a> Lexer<'a> {
         ))
     }
 
-    /// Reads the bytes after a backslash. A backslash at the end of a line
-    /// gives no byte.
+    /// A backslash at the end of a line gives no byte.
     fn escape(&mut self) -> Option<u8> {
         Some(match self.bump()? {
             b'n' => b'\n',

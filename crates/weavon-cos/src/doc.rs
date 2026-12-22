@@ -68,8 +68,8 @@ impl<'s> CosDoc<'s> {
     /// When the cross-reference data is damaged, or the trailer names no
     /// catalog that the index finds, a repair scan reads the whole file
     /// for `N G obj` and `trailer` keywords. [`CosLimits::max_repair_len`]
-    /// limits it. With [`ParsePolicy::Repair`], a document whose catalog is
-    /// damaged also opens.
+    /// limits it. With [`ParsePolicy::Repair`], a file that is longer than
+    /// this limit opens also when its catalog is damaged.
     ///
     /// # Errors
     ///

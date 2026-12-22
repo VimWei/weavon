@@ -1,11 +1,3 @@
-//! The filter chain of a stream, with the filters of `weavon-cos`.
-//!
-//! Each filter stops when its output passes `limit` bytes, so a small
-//! compressed stream cannot expand without bound. Each filter
-//! output takes bytes from the decode budget of the document. This is
-//! also true for the output of a filter in the middle of a chain and for
-//! the partial output of a filter that fails.
-
 use std::rc::Rc;
 
 use weavon_cos::{CosError, CosLimits, Filter, FilterParms, ParsePolicy};
@@ -98,8 +90,6 @@ pub(crate) fn decode(
         };
         let mut output = Vec::new();
         let result = filter.decode(input, &parms, &limits, &mut output);
-        // The predictor output is never larger than its input, which the
-        // budget already counts.
         *budget = budget.saturating_sub(output.len());
         result?;
         let output = filter.undo_predictor(output, &parms, &limits);

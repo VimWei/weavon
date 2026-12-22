@@ -42,7 +42,7 @@ pub enum AnomalyKind {
 
 impl CosDoc<'_> {
     /// Returns the offset after the `%%EOF` of `revision`, or `None` when no
-    /// `startxref` names its section. The first section of a linearized file
+    /// `startxref` names its section. The older section of a linearized file
     /// has no such `startxref`. An end-of-line marker can follow the offset.
     ///
     /// When more than one `startxref` names the section, the first one ends
@@ -63,8 +63,6 @@ impl CosDoc<'_> {
         Ok(found)
     }
 
-    /// Calls `stop` with the section and the end of each `startxref`, offset
-    /// and `%%EOF` from `from`, until it returns `true`.
     fn each_end(&self, from: u64, mut stop: impl FnMut(u64, u64) -> bool) -> Result<()> {
         find_forward(self.source(), from, b"startxref", self.limits(), |at| {
             let mut cur = Cursor::new(self.source(), at + 9, self.limits());
@@ -98,7 +96,6 @@ impl CosDoc<'_> {
     /// The errors of [`CosDoc::open`] for the section.
     pub fn revision_entries(&self, revision: &Revision) -> Result<BTreeMap<u32, XrefEntry>> {
         let entries = xref::entries_of(self.source(), revision, self.limits())?;
-        // The first entry of an object number counts.
         Ok(entries.into_iter().rev().collect())
     }
 
@@ -167,8 +164,6 @@ impl CosDoc<'_> {
             found = finish(cur, offset, read)?;
         }
         found.sort_by_key(|anomaly| (anomaly.span.start, anomaly.span.end, anomaly.kind));
-        // A look at the tokens after a number reads a comment two times.
-        found.dedup();
         Ok(found)
     }
 
@@ -221,7 +216,6 @@ fn in_use(entry: &XrefEntry) -> Option<u64> {
     }
 }
 
-/// Takes the anomalies of `cur`. Damage in `read` is one more anomaly.
 fn finish<T>(mut cur: Cursor<'_>, start: u64, read: Result<T>) -> Result<Vec<Anomaly>> {
     if skip_damage(read)?.is_none() {
         cur.note(AnomalyKind::Broken, start)?;

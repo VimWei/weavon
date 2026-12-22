@@ -70,7 +70,7 @@ impl Filter {
         })
     }
 
-    /// Adds the decoded `data` to `out`, which is empty. The output of a
+    /// Adds the decoded `data` to `out`, which must be empty. The output of a
     /// predictor stays as it is, for [`Filter::undo_predictor`]. After an
     /// error, `out` has the bytes that the filter gave before it.
     ///
@@ -78,9 +78,10 @@ impl Filter {
     ///
     /// [`CosError::Limit`] when the output passes
     /// [`CosLimits::max_decoded_len`], and [`CosError::Malformed`] for data
-    /// that the filter cannot decode. With [`ParsePolicy::Repair`], data
-    /// that ends early gives its output, and Flate data can start without
-    /// its zlib header.
+    /// that the filter cannot decode. Flate data that ends early after some
+    /// output is not an error. With [`ParsePolicy::Repair`], damaged Flate
+    /// data gives the output before the damage, Flate data can start without
+    /// its zlib header, and `RunLengthDecode` data can end inside a run.
     pub fn decode(
         self,
         data: &[u8],
@@ -167,7 +168,6 @@ pub(crate) fn read_capped(input: &mut dyn Read, limits: &CosLimits) -> Result<Ve
     Ok(out)
 }
 
-/// Adds `input` to `out`, at most one byte more than the limit.
 fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Result<()> {
     let cap = limits.max_decoded_len;
     let result = input.take(cap.saturating_add(1)).read_to_end(out);
@@ -178,8 +178,7 @@ fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Resu
 }
 
 /// Data that ends early after some output gives that output, because some
-/// PDF writers leave out the Adler-32 checksum. The repair policy also takes
-/// the output before damaged data.
+/// PDF writers leave out the Adler-32 checksum.
 fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Result<()> {
     let Err(error) = pump(input, limits, out) else {
         return Ok(());

@@ -16,8 +16,7 @@ use crate::stream;
 use crate::syntax::{ParsePolicy, Token, is_whitespace};
 
 const STARTXREF_SEARCH_LEN: usize = 1024;
-/// The version of ISO 32000-1, for a header without a readable version.
-const LATEST_VERSION: Version = Version { major: 1, minor: 7 };
+const FALLBACK_VERSION: Version = Version { major: 1, minor: 7 };
 const OBJECT_NUMBERS: u64 = 1 << 32;
 
 /// One entry of the cross-reference index.
@@ -76,7 +75,6 @@ pub enum XrefKind {
 }
 
 impl XrefKind {
-    /// Returns the offset that a `startxref` or a `/Prev` names.
     pub(crate) fn offset(self) -> Option<u64> {
         match self {
             XrefKind::Table { offset }
@@ -100,7 +98,6 @@ pub struct Revision {
 
 pub(crate) struct Chain {
     pub(crate) revisions: Vec<Revision>,
-    /// The bytes that the filters of the cross-reference streams gave.
     pub(crate) decoded: u64,
     pub(crate) index: HashMap<u32, XrefEntry>,
 }
@@ -109,13 +106,12 @@ pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<V
     let head = read_range(src, 0, HEADER_SEARCH_LEN)?;
     let marked = || head.windows(5).any(|window| window == b"%PDF-");
     Version::from_header(&head)
-        .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(LATEST_VERSION))
+        .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(FALLBACK_VERSION))
         .ok_or_else(|| CosError::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
 }
 
 pub(crate) struct Footer {
     pub(crate) offset: u64,
-    /// The place after the `startxref` value.
     pub(crate) end: u64,
     pub(crate) ends_with_eof: bool,
 }
@@ -219,8 +215,7 @@ pub(crate) fn entries_of(
 
 /// Reads the section at `offset`. In a hybrid section, an entry of the
 /// table comes first, then the stream fills the numbers that the table
-/// leaves free (ISO 32000-1, 7.5.8.4). `decoded` counts the bytes that the
-/// filters gave.
+/// leaves free (ISO 32000-1, 7.5.8.4).
 fn read_section(
     src: &dyn ByteSource,
     offset: u64,
@@ -351,7 +346,6 @@ impl Subsection {
     }
 }
 
-/// With the repair policy, the first entry of an object number counts.
 fn check_disjoint(subsections: Vec<Subsection>, policy: ParsePolicy, offset: u64) -> Result<()> {
     if policy == ParsePolicy::Strict
         && sorted_by(subsections, |a, b| a.first.cmp(&b.first))
@@ -426,7 +420,6 @@ struct RowLayout {
 }
 
 impl RowLayout {
-    /// With the repair policy, a subsection can pass `/Size`.
     fn read(dict: &Dict, policy: ParsePolicy, offset: u64) -> Result<Self> {
         let malformed = || {
             CosError::malformed(

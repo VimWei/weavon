@@ -110,7 +110,6 @@ impl ObjStm {
     }
 }
 
-/// The bytes of one object in a decoded object stream.
 pub(crate) struct Member {
     pub(crate) objstm: Arc<ObjStm>,
     pub(crate) range: Range<usize>,

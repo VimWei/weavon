@@ -104,14 +104,11 @@ pub(super) fn write_obj(out: &mut String, obj: &Obj, ids: &[u32], page_ids: &[u3
     }
 }
 
-/// Returns a lexer that gives the tokens which common viewers show for damaged
-/// bytes.
 pub(super) fn lexer(data: &[u8], pos: usize) -> Lexer<'_> {
     Lexer::new(data, pos, ParsePolicy::Repair)
 }
 
-/// Skips white space and then `keyword`, also when other bytes touch its end.
-pub(super) fn eat(lexer: &mut Lexer<'_>, keyword: &[u8]) -> bool {
+pub(super) fn eat_prefix(lexer: &mut Lexer<'_>, keyword: &[u8]) -> bool {
     lexer.skip_space();
     let rest = lexer.data.get(lexer.pos..).unwrap_or_default();
     let found = rest.starts_with(keyword);
@@ -121,8 +118,6 @@ pub(super) fn eat(lexer: &mut Lexer<'_>, keyword: &[u8]) -> bool {
     found
 }
 
-/// Moves `lexer` to the end of the word at its position. A number token
-/// stops at the first byte that is not part of a number.
 pub(super) fn skip_word(lexer: &mut Lexer<'_>) {
     let rest = lexer.data.get(lexer.pos..).unwrap_or_default();
     lexer.pos += rest
@@ -131,9 +126,6 @@ pub(super) fn skip_word(lexer: &mut Lexer<'_>) {
         .unwrap_or(rest.len());
 }
 
-/// Parses the object at the position of `lexer`. A number keeps its source
-/// text and a dictionary keeps each entry, because the import writes both
-/// again.
 pub(super) fn parse_object(lexer: &mut Lexer<'_>, depth: usize) -> IResult<Obj> {
     lexer.skip_space();
     let start = lexer.pos;
@@ -166,7 +158,6 @@ fn parse_value(
             loop {
                 match next_token(lexer)? {
                     Some(Token::DictClose) => break Obj::Dict(entries),
-                    // The second `>` is damaged.
                     Some(Token::Keyword(b">")) => {
                         lexer.pos += 1;
                         break Obj::Dict(entries);
@@ -197,7 +188,6 @@ fn parse_value(
             if text.parse::<f64>().is_err() {
                 return Err(weavon_ast::join_text!("a bad number at byte ", start).into());
             }
-            // An integer pair before `R` is a reference.
             if let Ok(number) = text.parse::<u32>() {
                 let mut ahead = lexer.clone();
                 if let Ok(Some(Token::Int(0..))) = ahead.next_token()

@@ -64,7 +64,6 @@ impl CosError {
         CosError::Malformed { offset, reason }
     }
 
-    /// Moves the offset of an error in bytes that start at `base`.
     pub(crate) fn after(self, base: u64) -> Self {
         match self {
             CosError::Malformed { offset, reason } => CosError::malformed(base + offset, reason),

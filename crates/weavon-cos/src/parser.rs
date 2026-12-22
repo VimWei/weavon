@@ -41,7 +41,6 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     }
 }
 
-/// Reads `N G obj`.
 fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     let start = cur.pos();
     let header = (cur.next_token()?, cur.next_token()?, cur.next_token()?);
@@ -144,14 +143,14 @@ impl<'c, 'a> Parser<'c, 'a> {
     }
 
     fn int_or_ref(&mut self, num: i64) -> Result<Object> {
-        let after = self.cur.pos();
+        let after = self.cur.mark();
         if let Some(Token::Int(generation)) = self.lookahead()?
             && let Some(Token::Keyword(b"R")) = self.lookahead()?
             && let Some(r) = object_ref(num, generation, self.limits.policy)
         {
             return Ok(Object::Ref(r));
         }
-        self.cur.seek(after);
+        self.cur.reset(after);
         Ok(Object::Int(num))
     }
 
@@ -210,8 +209,6 @@ impl<'c, 'a> Parser<'c, 'a> {
         Ok(entries.into_iter().collect())
     }
 
-    /// Reads the entries of a dictionary after its `<<`. The cursor that
-    /// `visit` gets is at the end of the value.
     fn entries(
         &mut self,
         depth: usize,
@@ -224,7 +221,6 @@ impl<'c, 'a> Parser<'c, 'a> {
             let key_start = self.cur.token_start();
             match token {
                 Some(Token::DictClose) => return Ok(()),
-                // The second `>` is damaged. Only the repair policy gives this token.
                 Some(Token::Keyword(b">")) => {
                     self.cur.advance();
                     return Ok(());
@@ -247,7 +243,7 @@ impl<'c, 'a> Parser<'c, 'a> {
                         key,
                         value,
                         key_start,
-                        value_start,
+                        span: value_start..self.cur.pos(),
                     };
                     visit(self.cur, entry)?;
                 }
@@ -269,11 +265,9 @@ struct Entry {
     key: Name,
     value: Object,
     key_start: u64,
-    value_start: u64,
+    span: Range<u64>,
 }
 
-/// Returns the bytes of the last value of `key` in the dictionary of the
-/// indirect object `num` at the position of `cur`.
 pub(crate) fn entry_span(cur: &mut Cursor<'_>, num: u32, key: &[u8]) -> Result<Option<Range<u64>>> {
     let start = cur.pos();
     if parse_header(cur)?.num != num {
@@ -283,9 +277,9 @@ pub(crate) fn entry_span(cur: &mut Cursor<'_>, num: u32, key: &[u8]) -> Result<O
         return Ok(None);
     }
     let mut span = None;
-    Parser::new(cur).entries(1, |cur, entry| {
+    Parser::new(cur).entries(1, |_, entry| {
         if entry.key.as_bytes() == key {
-            span = Some(entry.value_start..cur.pos());
+            span = Some(entry.span);
         }
         Ok(())
     })?;

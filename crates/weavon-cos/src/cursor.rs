@@ -9,7 +9,6 @@ use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
-/// The keywords that the reader of a document looks for.
 const KEYWORDS: [&[u8]; 13] = [
     b"true",
     b"false",
@@ -37,6 +36,11 @@ pub(crate) struct Cursor<'a> {
     notes: Option<Vec<Anomaly>>,
 }
 
+pub(crate) struct Mark {
+    pos: u64,
+    notes: usize,
+}
+
 impl<'a> Cursor<'a> {
     pub(crate) fn new(src: &'a dyn ByteSource, pos: u64, limits: &'a CosLimits) -> Self {
         Cursor {
@@ -51,7 +55,6 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    /// Returns a cursor that adds each anomaly that it reads to `notes`.
     pub(crate) fn recording(
         src: &'a dyn ByteSource,
         pos: u64,
@@ -72,7 +75,6 @@ impl<'a> Cursor<'a> {
         self.notes.unwrap_or_default()
     }
 
-    /// Records the bytes from `start` to the position.
     pub(crate) fn note(&mut self, kind: AnomalyKind, start: u64) -> Result<()> {
         let span = start..self.pos;
         let Some(notes) = &mut self.notes else {
@@ -97,6 +99,21 @@ impl<'a> Cursor<'a> {
         self.pos = pos;
     }
 
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            pos: self.pos,
+            notes: self.notes.as_ref().map_or(0, Vec::len),
+        }
+    }
+
+    /// Goes back to `mark` and drops the anomalies after it.
+    pub(crate) fn reset(&mut self, mark: Mark) {
+        self.pos = mark.pos;
+        if let Some(notes) = &mut self.notes {
+            notes.truncate(mark.notes);
+        }
+    }
+
     pub(crate) fn peek(&mut self) -> Result<Option<u8>> {
         if let Some(byte) = self.buffered() {
             return Ok(Some(byte));
@@ -108,7 +125,6 @@ impl<'a> Cursor<'a> {
         Ok(self.buffered())
     }
 
-    /// Reads a window of at most `len` bytes at the position.
     fn fill(&mut self, len: usize) -> Result<()> {
         self.limits.check()?;
         let want = usize::try_from(self.len - self.pos).map_or(len, |rest| rest.min(len));
@@ -145,12 +161,10 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
 
-    /// Returns the place of the first byte of the last token.
     pub(crate) fn token_start(&self) -> u64 {
         self.token_start
     }
 
-    /// Returns the next token. A keyword outside of [`KEYWORDS`] is empty.
     pub(crate) fn next_token(&mut self) -> Result<Option<Token<'static>>> {
         self.skip_space()?;
         self.token_start = self.pos;
@@ -176,9 +190,6 @@ impl<'a> Cursor<'a> {
         self.lex(|lexer| lexer.operator().map(<[u8]>::to_vec))
     }
 
-    /// Runs `read` on the bytes from the position. A token that touches the
-    /// end of the window can go on after it, so `read` runs again on a
-    /// larger window.
     fn lex<T>(&mut self, read: impl Fn(&mut Lexer<'_>) -> Result<T>) -> Result<T> {
         let limits = self.limits;
         let max_window = limits.max_string_len.saturating_mul(4).max(WINDOW);

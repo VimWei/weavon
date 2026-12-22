@@ -287,8 +287,6 @@ pub(super) fn content_stream_uses_device_cmyk(data: &[u8]) -> bool {
     false
 }
 
-/// Returns the position after the `EI` that ends the inline image data at
-/// `from`. White space comes before that `EI`, and no regular byte after it.
 fn inline_image_end(data: &[u8], from: usize) -> Option<usize> {
     let mut at = from;
     loop {

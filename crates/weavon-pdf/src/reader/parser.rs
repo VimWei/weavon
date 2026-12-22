@@ -222,7 +222,6 @@ fn parse_error_str(message: &str) -> BoxError {
     )))
 }
 
-/// Returns the parse error for a string that does not end.
 fn kernel_error(error: &CosError) -> BoxError {
     match error {
         CosError::Malformed {

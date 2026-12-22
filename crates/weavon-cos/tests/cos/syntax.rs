@@ -247,7 +247,6 @@ fn a_written_object_reads_back_equal() {
     assert_eq!(written(&read), bytes);
 }
 
-/// Returns the tokens of `text`, then `Err` when a token is damaged.
 fn tokens(text: &[u8], policy: ParsePolicy) -> Vec<Result<Token<'_>, ()>> {
     let mut lexer = Lexer::new(text, 0, policy);
     let mut out = Vec::new();

@@ -208,7 +208,6 @@ mod tests {
         assert!(!budget.take_text(MAX_TEXT, usize::MAX));
     }
 
-    /// The values next to 0, to `limit` and to the largest number.
     fn edges(limit: usize) -> Vec<usize> {
         let near = |value: usize| [value.saturating_sub(1), value, value.saturating_add(1)];
         [near(0), near(limit), near(usize::MAX)].concat()
