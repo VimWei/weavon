@@ -819,7 +819,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Decision.** Embed the
   [Weavon Author-Date style and locale tables](../crates/weavon-data/data/csl/)
   in `weavon-data`. The tables cover 60 tags, with full citation data
-  for seven locales and page labels for all 60. Use the CSL 1.0.2
+  for seven locales and page labels for all 60. The Cargo feature
+  `full-csl-locales` adds the citation data of the other 53 locales, which
+  needs 59 kB of compressed data. Use the CSL 1.0.2
   specification for term names and syntax. Use linguistic knowledge and
   bibliographic conventions for locale data. Record observed values and
   style behaviour from synthetic Pandoc runs in the
@@ -830,7 +832,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   and locale files.
 - **Licence.** `MIT OR Apache-2.0` for the embedded data. Unicode Common
   Locale Data Repository (CLDR) data is an eligible reference under
-  Unicode-3.0. The current tables record linguistic and observed sources.
+  Unicode-3.0. The tables record linguistic, observed and CLDR sources.
   Keep upstream CC BY-SA styles and locales outside the repository.
 - **Consequences.** Keep the source field on each locale table row and
   record the probes for observed values. Maintain the precedence and

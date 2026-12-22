@@ -77,10 +77,14 @@ mod tests {
             .chain(private);
         let mut count = 0;
         for (path, slot) in files {
+            count += 1;
+            // This feature merges two tables. The tests in `csl.rs` read the result.
+            if cfg!(feature = "full-csl-locales") && slot == CSL_LOCALES {
+                continue;
+            }
             let source = std::fs::read_to_string(data.join(path)).unwrap_or_default();
             assert!(!source.is_empty(), "{path}");
             assert_eq!(text(slot), source, "{path}");
-            count += 1;
         }
         // The other texts are the label table (see `terms.rs`).
         assert_eq!(count + TERM_TAGS.len(), COUNT);

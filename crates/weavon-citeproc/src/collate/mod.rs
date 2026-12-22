@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(order(&collator, &["b", "B"]), ["B", "b"]);
     }
 
-    /// Each line of the fixture is an order that Pandoc 3.14 gave.
+    /// Each line of the fixture is an order that Pandoc gave.
     #[test]
     fn collation_all_languages_sort_as_the_oracle() {
         let fixture = include_str!("../../tests/fixtures/collation-orders.tsv");

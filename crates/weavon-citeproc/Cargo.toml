@@ -15,6 +15,8 @@ default = []
 # The Chinese character orders big5han, gb2312, pinyin, stroke and zhuyin
 # (`lang: zh-u-co-pinyin`). They add about 140 kB.
 cjk-collations = []
+# All terms of the CSL locales for 53 more languages.
+full-csl-locales = ["weavon-data/full-csl-locales"]
 
 [dependencies]
 weavon-ast = { workspace = true }

@@ -638,7 +638,11 @@ fn pack_texts(
         } else {
             private_slots.push((path.clone(), slot));
         }
-        let text = fs::read_to_string(data.join(path))?.replace("\r\n", "\n");
+        let text = if path == "csl/locales.tsv" {
+            csl_table(data, "locales")?
+        } else {
+            fs::read_to_string(data.join(path))?.replace("\r\n", "\n")
+        };
         texts.push((text, false));
     }
     public_slots.sort_by(|a, b| a.0.cmp(&b.0));
@@ -686,11 +690,34 @@ fn main() -> io::Result<()> {
     fs::write(out.join("data-index.rs"), index)
 }
 
+/// Reads a CSL table. With the feature `full-csl-locales`, the rows of a tag
+/// in the extended table replace the rows of that tag in the base table.
+fn csl_table(data: &std::path::Path, name: &str) -> io::Result<String> {
+    let read = |file: String| -> io::Result<String> {
+        println!("cargo:rerun-if-changed=data/csl/{file}");
+        Ok(fs::read_to_string(data.join("csl").join(file))?.replace("\r\n", "\n"))
+    };
+    let base = read(format!("{name}.tsv"))?;
+    if env::var_os("CARGO_FEATURE_FULL_CSL_LOCALES").is_none() {
+        return Ok(base);
+    }
+    let extended = read(format!("{name}-extended.tsv"))?;
+    let tag = |row: &str| row.split('\t').next().unwrap_or_default().to_string();
+    let replaced: std::collections::BTreeSet<String> = extended.lines().skip(1).map(tag).collect();
+    let mut rows: Vec<&str> = base
+        .lines()
+        .skip(1)
+        .filter(|row| !replaced.contains(&tag(row)))
+        .chain(extended.lines().skip(1))
+        .collect();
+    rows.sort_by_key(|row| tag(row));
+    let header = base.lines().next().unwrap_or_default();
+    Ok(format!("{header}\n{}\n", rows.join("\n")))
+}
+
 fn pack_csl_terms(data: &std::path::Path, out: &std::path::Path) -> io::Result<()> {
     use std::collections::BTreeMap;
-    let path = data.join("csl/terms.tsv");
-    println!("cargo:rerun-if-changed=data/csl/terms.tsv");
-    let raw = fs::read_to_string(&path)?.replace("\r\n", "\n");
+    let raw = csl_table(data, "terms")?;
     let mut by_tag: BTreeMap<String, Vec<[String; 7]>> = BTreeMap::new();
     let mut name_set = std::collections::BTreeSet::new();
     for line in raw.lines().skip(1) {
@@ -698,7 +725,7 @@ fn pack_csl_terms(data: &std::path::Path, out: &std::path::Path) -> io::Result<(
         if cols.len() != 9 {
             return Err(io::Error::other(format!("csl/terms.tsv: bad row {line:?}")));
         }
-        if !matches!(cols[8], "linguistic" | "style-manual" | "observed") {
+        if !matches!(cols[8], "linguistic" | "style-manual" | "observed" | "cldr") {
             return Err(io::Error::other(format!(
                 "csl/terms.tsv: bad source {}",
                 cols[8]

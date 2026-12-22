@@ -2,7 +2,7 @@
 #
 # The rules come from common/collation of CLDR 38.1 (Unicode License v3, see
 # NOTICE.md), without the script order, the settings and the upper case forms.
-# They differ from CLDR where Pandoc 3.14 sorts in a different order. Those
+# They differ from CLDR where Pandoc sorts in a different order. Those
 # rules come from sorts of synthetic bibliographies with the pandoc program.
 # `tools/collation_tailorings.py` describes the syntax and compiles this file.
 ar	&ت<<ة<<<ﺔ<<<ﺓ &ي<<ى<<<ﯨ<<<ﯩ<<<ﻰ<<<ﻯ<<<ﲐ<<<ﱝ
