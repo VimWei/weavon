@@ -834,7 +834,7 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertEqual(sorted(gnu), ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"])
         self.assertEqual(self.package_step["if"], "endsWith(matrix.target, '-unknown-linux-gnu')")
         build = next(step["run"] for step in self.build_steps if step.get("name") == "Build the stripped binary")
-        self.assertIn('--profile dist --target "$TARGET" -p weavon-cli --bin weavon', build)
+        self.assertIn('dist_build.py build --target "$TARGET"', build)
         names = [step.get("name") for step in self.build_steps]
         self.assertLess(names.index("Generate dependency notices"), self.package_index)
         upload = self.build_steps[self.package_index + 1]

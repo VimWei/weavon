@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import platform
@@ -29,6 +30,7 @@ import tomllib
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import ModuleType
 from typing import Callable, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1620,10 +1622,24 @@ def cargo_features(features: str, package: str = "") -> list[str]:
     return [] if features == "default" else ["--features", f"{package}{features}"]
 
 
+def dist_recipe(source: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location("source_dist_build", source / "tools/measure/dist_build.py")
+    recipe = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = recipe
+    spec.loader.exec_module(recipe)
+    return recipe
+
+
 def build_dist(ctx: GateContext, source: Path, features: str) -> int:
-    env = dist_build.build_env(source, dist_build.host_triple() or "", os.environ)
+    """Build `source` with its own recipe.
+
+    So the growth over --base counts a change of the recipe as well as a change
+    of the code, and it is the difference between the two release programs.
+    """
+    recipe = dist_recipe(source)
+    env = recipe.build_env(source, dist_build.host_triple() or "", os.environ)
     env["CARGO_TARGET_DIR"] = str(repo_paths.cargo_target_dir(root=ctx.root))
-    argv = [*dist_build.cargo_command(None), *cargo_features(features)]
+    argv = [*recipe.cargo_command(None), *cargo_features(features)]
     code, _ = run_cmd(argv, ctx, cwd=source, env=env)
     return code
 

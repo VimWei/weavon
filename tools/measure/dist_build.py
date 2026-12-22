@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The build of the stripped `dist` weavon program for one target.
 
-`scripts/gate.py` builds the program that CI measures with `build_env`, and
-`size_ledger.py --probe STEP` builds it without and with one size step. The
-release and benchmark workflows add the flags that `dist_build.py rustflags
-TARGET` prints, so the published program and the measured program get the
-same code generation.
+    dist_build.py build --target TARGET [--features next]
+
+The release, benchmark, size and speed workflows run this command.
+`scripts/gate.py` and `size_ledger.py` use `build_env` and `cargo_command` of
+this file. So the published program and each measured program have one recipe.
 """
 
 from __future__ import annotations
@@ -13,12 +13,17 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import paths  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,12 @@ APPLE_ARCHS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
 
 
+WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
+# Linux on arm64 can have pages of 4, 16 or 64 KiB. The kernel starts a program
+# only when its LOAD segments align to the page size.
+ARM64_LINUX_PAGE = 65536
+
+
 def steps_for(target: str) -> list[SizeStep]:
     return [step for step in SIZE_STEPS if target.startswith(step.prefix)]
 
@@ -118,12 +129,35 @@ def host_triple() -> str | None:
     return None
 
 
+def musl_env(target: str, environ: Mapping[str, str]) -> dict[str, str]:
+    """`musl-gcc` compiles the C code of Lua and links the program, unless `environ` names other tools."""
+    name = target.replace("-", "_")
+    tools = (f"CC_{name}", f"CARGO_TARGET_{name.upper()}_LINKER")
+    return {tool: environ.get(tool, "musl-gcc") for tool in tools}
+
+
+def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
+    flags = []
+    if target.endswith("-linux-musl"):
+        flags.append("-Ctarget-feature=+crt-static")
+    if target == "aarch64-unknown-linux-musl":
+        # `musl-gcc` asks for a dynamic loader also in a static program.
+        flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
+    if target.endswith("-windows-msvc"):
+        flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
+        if environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
+            flags.append("-Clink-arg=/DEBUG:NONE")
+    return flags
+
+
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
-    """The variables of the dist build of `target` on this host, as release.yml sets them."""
+    """The variables of the dist build of `target` on this host."""
     env = {"WEAVON_ZOPFLI": "1"}
     if target in DEPLOYMENT_TARGETS:
         env["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGETS[target]
-    flags = [environ.get("RUSTFLAGS", "")]
+    if target.endswith("-linux-musl"):
+        env |= musl_env(target, environ)
+    flags = [environ.get("RUSTFLAGS", ""), *link_flags(target, environ)]
     host = host_triple()
     if host and "-unknown-linux-" in target:
         env["WEAVON_DIST_LINK"] = "1"
@@ -141,7 +175,9 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     """The dist build of the weavon program; without `target`, for the host into target/dist.
 
     `cargo rustc` gives the linker map flag to the link of the weavon program
-    only, so cargo does not rebuild the other crates.
+    only, so cargo does not rebuild the other crates. `sign_arm64.sh` signs with
+    the 16 KiB pages of Apple silicon, so the signature has a quarter of the
+    hashes that the linker writes.
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
@@ -157,14 +193,37 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     return command
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    flags = commands.add_parser("rustflags", help="Print the size step flags of TARGET")
-    flags.add_argument("target")
-    args = parser.parse_args()
-    print(" ".join(rustflags(args.target)))
+def load_alignments(program: bytes) -> list[int]:
+    """The alignment of each LOAD segment of a 64-bit little-endian ELF program."""
+    if program[:6] != b"\x7fELF\x02\x01":
+        raise ValueError("not a 64-bit little-endian ELF program")
+    table, = struct.unpack_from("<Q", program, 32)
+    size, count = struct.unpack_from("<HH", program, 54)
+    headers = [program[table + i * size:][:size] for i in range(count)]
+    return [struct.unpack_from("<Q", header, 48)[0] for header in headers if struct.unpack_from("<I", header)[0] == 1]
+
+
+def build(target: str, features: str) -> int:
+    env = {**os.environ, **build_env(ROOT, target, os.environ)}
+    code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
+    if code != 0 or not target.startswith("aarch64-unknown-linux-"):
+        return code
+    program = paths.cargo_target_dir(root=ROOT) / target / "dist" / "weavon"
+    alignments = load_alignments(program.read_bytes())
+    if min(alignments, default=0) < ARM64_LINUX_PAGE:
+        print(f"error: the LOAD segments of {program} align to {alignments}, not to {ARM64_LINUX_PAGE}", file=sys.stderr)
+        return 1
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("build", help="Build and sign the program into TARGET/dist of the build folder")
+    command.add_argument("--target", required=True, help="Target triple of the build")
+    command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
+    args = parser.parse_args()
+    return build(args.target, args.features)
 
 
 if __name__ == "__main__":

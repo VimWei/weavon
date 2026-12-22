@@ -2147,11 +2147,13 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             self.assertIn("binary not found", reason)
 
     def _size_repo(self, root: Path, size: int, next_feature: bool, default: tuple[str, ...] = ("lua", "server"),
-                   exception: dict | None = None) -> None:
+                   exception: dict | None = None, recipe: str = "") -> None:
         for rel in ("tools/measure/size_ledger.py", "tools/measure/size_breakdown.py", "tools/measure/dist_build.py",
                     "tools/paths.py", "spec/size-budgets.json"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(gate.ROOT / rel, root / rel)
+        with (root / "tools/measure/dist_build.py").open("a", encoding="utf-8") as script:
+            script.write(recipe)
         raw = json.loads((root / "spec/size-budgets.json").read_text(encoding="utf-8"))
         raw.pop("growth_exception", None)
         if exception is not None:
@@ -2167,7 +2169,7 @@ class MockedCommandPlantedFaultTests(GateTestCase):
 
     def _size_check(self, base_size: int, head_size: int, *, features: str = "default", base_next: bool = True,
                     base_default: tuple[str, ...] = ("lua", "server"), head_default: tuple[str, ...] = ("lua", "server"),
-                    exception: dict | None = None):
+                    exception: dict | None = None, base_recipe: str = "", flags: list[str] | None = None):
         real_run = gate.run_cmd
         builds: list[tuple[Path, list[str]]] = []
 
@@ -2177,6 +2179,8 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             if argv[:2] != ["cargo", "build"]:
                 return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
             builds.append((Path(cwd), argv))
+            if flags is not None:
+                flags.append(env["RUSTFLAGS"])
             out = Path(env["CARGO_TARGET_DIR"]) / "dist" / "weavon"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"\0" * int((Path(cwd) / "size.txt").read_text()))
@@ -2188,7 +2192,7 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             root.mkdir()
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run([*git, "init", "-q"], cwd=root, check=True)
-            self._size_repo(root, base_size, base_next, base_default, exception)
+            self._size_repo(root, base_size, base_next, base_default, exception, base_recipe)
             subprocess.run([*git, "add", "-A"], cwd=root, check=True)
             subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
             self._size_repo(root, head_size, True, head_default, exception)
@@ -2216,6 +2220,13 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         result, _, head_bytes, _ = self._size_check(1_000_000, 1_016_000)
         self.assertPasses(result)
         self.assertEqual(head_bytes, 1_016_000)
+
+    def test_the_base_builds_with_its_own_recipe_so_a_recipe_change_counts_as_growth(self) -> None:
+        flags: list[str] = []
+        base_recipe = '\nrustflags = lambda target, without=None: ["-Cbase-recipe"]\n'
+        result, _, _, _ = self._size_check(1_000_000, 1_017_000, base_recipe=base_recipe, flags=flags)
+        self.assertIn("binary size gate failed", self.assertFails(result))
+        self.assertEqual(["-Cbase-recipe" in text.split() for text in flags], [False, True])
 
     def test_the_growth_exception_passes_only_its_change_of_the_default_features(self) -> None:
         full = ("index", "lua", "office-edit", "pdf-edit", "server")
