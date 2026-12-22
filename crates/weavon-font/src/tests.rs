@@ -6,6 +6,7 @@ use crate::subset::{build_cmap, build_sfnt};
 use crate::*;
 
 mod collection;
+mod embedding;
 mod fallback;
 
 fn u16s(values: &[u16]) -> Vec<u8> {

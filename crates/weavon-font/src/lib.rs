@@ -20,6 +20,7 @@
 mod bidi;
 mod cff;
 mod collection;
+mod embedding;
 mod error;
 mod face;
 mod facedata;
@@ -34,6 +35,7 @@ mod subset;
 mod text;
 
 pub use collection::{Collection, FaceStyle};
+pub use embedding::{EmbeddingMethod, EmbeddingPermission, EmbeddingRights};
 pub use error::{FontError, FontLimits};
 pub use face::{
     CidSystemInfo, CoverageSummary, Face, GlyphId, OutlineFormat, PathSink, Rect, VMetrics,
