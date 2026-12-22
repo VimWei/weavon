@@ -93,6 +93,7 @@ pub use {
     },
     encoding::{BaseEncoding, glyph_text},
     error::CosError,
+    filters::{Filter, FilterParms},
     font::StandardFont,
     forms::{
         FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, fill_form,
