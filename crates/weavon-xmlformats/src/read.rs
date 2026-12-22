@@ -5,7 +5,7 @@ mod inlines;
 mod metadata;
 
 use blocks::code_block;
-use inlines::{is_inline_element, jats_nested_block};
+use inlines::{is_inline_element, is_math, jats_nested_block};
 
 use weavon_ast::SortCold as _;
 
