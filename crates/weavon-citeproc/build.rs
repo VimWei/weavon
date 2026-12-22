@@ -63,14 +63,16 @@ fn remove_computed_entries(source: &mut legacy::Legacy) {
 
 fn root_entries(mut source: legacy::Legacy) -> Vec<legacy::Entry> {
     remove_computed_entries(&mut source);
-    // This order puts equal lengths, levels and rising primary weights
-    // together, so the columns compress better.
+    // Equal levels and rising primary weights compress better together.
     source.entries.sort_by_cached_key(|entry| {
-        let first = entry.weights.first().map(|&(l1, _, l3)| (l1 == 0, l3));
+        let single = match entry.weights[..] {
+            [(l1, _, l3)] => Some((l1 == 0, l3)),
+            _ => None,
+        };
         (
             entry.code_points.len(),
-            entry.weights.len(),
-            first,
+            single.is_none(),
+            single,
             entry.code_points.clone(),
         )
     });
