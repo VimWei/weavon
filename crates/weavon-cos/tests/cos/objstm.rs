@@ -109,3 +109,23 @@ fn the_decoded_length_counts_each_decoded_stream_one_time() {
     let object_stream = "3 0 4 8 (three) 44 ".len() as u64;
     assert_eq!(doc.decoded_len(), rows + object_stream);
 }
+
+#[test]
+fn only_the_repair_policy_counts_a_stream_without_a_filter() {
+    let data = "3 0 4 7 (three) 44";
+    let source = SliceSource(object_stream_file(8, data, &[3, 4]));
+    let read = |policy| {
+        let limits = CosLimits {
+            policy,
+            ..no_repair()
+        };
+        let doc = CosDoc::open(&source, limits).unwrap();
+        let before = doc.decoded_len();
+        for num in [3, 4] {
+            doc.get_object(ObjRef::new(num, 0)).unwrap();
+        }
+        doc.decoded_len() - before
+    };
+    assert_eq!(read(ParsePolicy::Strict), 0);
+    assert_eq!(read(ParsePolicy::Repair), data.len() as u64);
+}

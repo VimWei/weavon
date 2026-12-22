@@ -215,7 +215,8 @@ pub(crate) fn entries_of(
 
 /// Reads the section at `offset`. In a hybrid section, an entry of the
 /// table comes first, then the stream fills the numbers that the table
-/// leaves free (ISO 32000-1, 7.5.8.4).
+/// leaves free (ISO 32000-1, 7.5.8.4). With the repair policy, each entry of
+/// the stream comes first.
 fn read_section(
     src: &dyn ByteSource,
     offset: u64,
@@ -246,10 +247,15 @@ fn read_section(
     let stream_offset = u64::try_from(stream_offset)
         .map_err(|_| CosError::malformed(offset, "the /XRefStm value is not an offset"))?;
     let (_, from_stream) = read_stream_section(src, stream_offset, limits, decoded)?;
-    let (free, used): (Vec<_>, Vec<_>) = table
-        .into_iter()
-        .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
-    let entries = used.into_iter().chain(from_stream).chain(free).collect();
+    let entries = match limits.policy {
+        ParsePolicy::Strict => {
+            let (free, used): (Vec<_>, Vec<_>) = table
+                .into_iter()
+                .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
+            used.into_iter().chain(from_stream).chain(free).collect()
+        }
+        ParsePolicy::Repair => from_stream.into_iter().chain(table).collect(),
+    };
     Ok((
         Revision {
             xref: XrefKind::Hybrid {

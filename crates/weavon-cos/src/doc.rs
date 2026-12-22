@@ -324,7 +324,7 @@ impl<'s> CosDoc<'s> {
             steps,
             &self.limits,
         )?;
-        if steps.is_empty() {
+        if steps.is_empty() && self.limits.policy == ParsePolicy::Strict {
             return Ok(data);
         }
         let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
@@ -335,7 +335,8 @@ impl<'s> CosDoc<'s> {
     }
 
     /// Returns the bytes that the filters of the cross-reference streams and
-    /// of the read streams gave. Each stream counts one time.
+    /// of the read streams gave. Each stream counts one time. With
+    /// [`ParsePolicy::Repair`], a stream without a filter also counts.
     pub fn decoded_len(&self) -> u64 {
         let decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
         self.decoded_xref + decoded.total

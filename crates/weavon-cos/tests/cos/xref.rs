@@ -503,3 +503,45 @@ fn only_the_repair_policy_reads_damaged_cross_reference_data() {
         );
     }
 }
+
+#[test]
+fn the_policy_chooses_between_the_two_entries_of_a_hybrid_section() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "(table)");
+    let stream = pdf.len();
+    let mut rows = row(1, stream as u32, 0);
+    rows.extend(row(2, 8, 0));
+    pdf.object_bytes(
+        9,
+        0,
+        &[
+            b"<</Type /XRef /Size 10 /W [1 4 2] /Index [9 1 3 1] /Length 14>>\nstream\n",
+            rows.as_slice(),
+            b"\nendstream",
+        ]
+        .concat(),
+    );
+    pdf.xref_table(&format!("/Root 1 0 R /XRefStm {stream}"));
+    let source = SliceSource(pdf.bytes);
+    let entry = |policy| {
+        let limits = CosLimits {
+            policy,
+            ..no_repair()
+        };
+        CosDoc::open(&source, limits)
+            .unwrap()
+            .xref_entry(3)
+            .unwrap()
+    };
+    assert!(matches!(
+        entry(ParsePolicy::Strict),
+        XrefEntry::InUse { .. }
+    ));
+    assert_eq!(
+        entry(ParsePolicy::Repair),
+        XrefEntry::Compressed {
+            stream: 8,
+            index: 0
+        }
+    );
+}
