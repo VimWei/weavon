@@ -24,6 +24,26 @@ impl Size {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Edges(Vec<i32>);
+
+impl Edges {
+    pub(crate) fn new(mut positions: Vec<i32>, tolerance: i32) -> Self {
+        positions.sort_unstable();
+        positions.dedup_by(|next, edge| next.saturating_sub(*edge) <= tolerance);
+        Edges(positions)
+    }
+
+    pub(crate) fn tracks(&self) -> usize {
+        self.0.len().saturating_sub(1)
+    }
+
+    pub(crate) fn index(&self, position: i32) -> usize {
+        let after = self.0.partition_point(|&edge| edge <= position);
+        after.saturating_sub(1)
+    }
+}
+
 pub(crate) fn table(
     size: Size,
     header_rows: usize,

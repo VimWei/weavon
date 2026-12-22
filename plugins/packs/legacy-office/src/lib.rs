@@ -4,6 +4,7 @@
 //!
 //! | Format | Recognised by the stream | Output |
 //! | --- | --- | --- |
+//! | Word `.doc` (MS-DOC) | `WordDocument` | the headings, paragraphs, lists, tables, links, notes, and text boxes |
 //! | Excel `.xls` (MS-XLS, BIFF8) | `Workbook` or `Book` | a level 2 heading and a table for each worksheet |
 //!
 //! Each reader follows the Microsoft Open Specifications. It checks each
@@ -15,8 +16,12 @@
 mod bytes;
 mod charset;
 mod container;
+mod doc;
+mod flow;
 mod grid;
+mod inline;
 mod summary;
+mod symbol;
 mod xls;
 
 use weavon_plugin_sdk::{Failure, Input, Output};
@@ -56,6 +61,8 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         .find(|name| container.has(name))
     {
         xls::write(&container, name, output)
+    } else if container.has(doc::STREAM) {
+        doc::write(&container, output)
     } else {
         Err(Failure::UnknownFormat)
     }
