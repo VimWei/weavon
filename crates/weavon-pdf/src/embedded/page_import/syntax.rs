@@ -157,11 +157,7 @@ fn parse_value(
             let mut entries = Vec::new();
             loop {
                 match next_token(lexer)? {
-                    Some(Token::DictClose) => break Obj::Dict(entries),
-                    Some(Token::Keyword(b">")) => {
-                        lexer.pos += 1;
-                        break Obj::Dict(entries);
-                    }
+                    Some(Token::DictClose | Token::Keyword(b">")) => break Obj::Dict(entries),
                     Some(Token::Name(key)) => {
                         entries.push((key.into_bytes(), parse_object(lexer, depth + 1)?));
                     }

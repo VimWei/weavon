@@ -175,7 +175,10 @@ impl<'a> Lexer<'a> {
             b']' => Token::ArrayClose,
             _ if is_number_start(byte) => match self.policy {
                 ParsePolicy::Strict => self.strict_number(start)?,
-                ParsePolicy::Repair => self.number_prefix(start),
+                ParsePolicy::Repair => match self.number_prefix(start) {
+                    Token::Real(value) if !value.is_finite() => Token::Real(0.0),
+                    number => number,
+                },
             },
             _ if is_regular(byte) => {
                 let max = match self.policy {

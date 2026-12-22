@@ -39,7 +39,7 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     }
 }
 
-fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
+pub(crate) fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     let start = cur.pos();
     let header = (cur.next_token()?, cur.next_token()?, cur.next_token()?);
     let (Some(Token::Int(num)), Some(Token::Int(generation)), Some(Token::Keyword(b"obj"))) =
@@ -238,7 +238,6 @@ impl<'c, 'a> Parser<'c, 'a> {
             match token {
                 Some(Token::DictClose) => return Ok(()),
                 Some(Token::Keyword(b">")) => {
-                    self.cur.advance();
                     return self.cur.note(AnomalyKind::Broken, key_start);
                 }
                 Some(Token::Name(key)) => {
