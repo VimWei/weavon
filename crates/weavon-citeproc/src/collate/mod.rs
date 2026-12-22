@@ -268,6 +268,10 @@ fn root_table() -> &'static Table {
     TABLE.get_or_init(|| tables().and_then(Tables::root).unwrap_or_default())
 }
 
+/// The tertiary weights of a usual and of a full width character.
+const COMMON: u16 = 2;
+const WIDE: u16 = 3;
+
 /// Removes what the `ja` order of Pandoc skips from decomposed text: the kana
 /// except U+31F0 to U+31FF, and one length mark after a kana. The voice marks
 /// stay, and so does a length mark after `ん` or an iteration mark. The two
@@ -327,7 +331,8 @@ pub struct Collator {
     pub normalize: bool,
     /// The order of the language, if it differs from the root order.
     pub tailoring: Option<Tailoring>,
-    /// Kana have no weight, as in the `ja` order of Pandoc.
+    /// The `ja` order of Pandoc: kana have no weight, and a full width
+    /// character is equal to the usual one.
     pub ignores_kana: bool,
 }
 
@@ -384,6 +389,11 @@ impl Collator {
             remove_kana(&mut cps);
         }
         let mut elements = table.collation_elements(cps);
+        if self.ignores_kana {
+            for element in elements.iter_mut().filter(|e| e.l3 == WIDE) {
+                element.l3 = COMMON;
+            }
+        }
         let shifted = self.variable == VariableWeighting::Shifted;
         if shifted {
             shift_variables(&mut elements);
@@ -658,7 +668,7 @@ mod tests {
         assert_eq!(collator("nb").compare("o\u{338}", "ø"), Ordering::Equal);
     }
 
-    /// The `ja` order of Pandoc ignores most kana.
+    /// The `ja` order of Pandoc ignores most kana and the full width.
     #[test]
     fn native_japanese_sorts_kana() {
         let lang = crate::lang::parse_lang("ja").unwrap();
@@ -668,6 +678,8 @@ mod tests {
             ["あき", "カワ", "さくら"]
         );
         assert_eq!(collator("ja").compare("さくら", "あき"), Ordering::Equal);
+        assert_eq!(collator("ja").compare("ｋ1", "k１"), Ordering::Equal);
+        assert_eq!(collator("ko").compare("ｋ", "k"), Ordering::Greater);
     }
 
     #[test]
