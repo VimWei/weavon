@@ -36,6 +36,8 @@ pub struct Archive<'a> {
     pub(super) layout: Layout,
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
+    /// The position of the end record.
+    eocd: usize,
     used: u64,
 }
 
@@ -77,7 +79,7 @@ impl<'a> Archive<'a> {
                 .min(size.saturating_mul(ratio).max(RATIO_CHECK_MIN_BYTES));
         }
         if !mode.is_native() {
-            let entries = sequential::entries(bytes, &limits)?;
+            let (entries, eocd) = sequential::entries(bytes, &limits)?;
             let mut index = HashMap::with_capacity(entries.len());
             for (idx, entry) in entries.iter().enumerate() {
                 if let Some(name) = entry.name {
@@ -90,12 +92,14 @@ impl<'a> Archive<'a> {
                 layout: Layout::Sequential,
                 entries,
                 index,
+                eocd,
                 used: 0,
             });
         }
         let (mut cursor, first) = eocd_start(bytes);
         let mut directory = None;
         let mut saw_eocd = false;
+        let mut too_many = None;
         for _ in 0..MAX_EOCD_ATTEMPTS {
             let Some(eocd) = next_eocd(bytes, &mut cursor, first) else {
                 break;
@@ -107,21 +111,31 @@ impl<'a> Archive<'a> {
                 break;
             };
             if record.declared > limits.max_entries as u64 {
-                return Err(ArchiveError::TooManyEntries {
+                let error = ArchiveError::TooManyEntries {
                     count: usize::try_from(record.declared).unwrap_or(usize::MAX),
                     limit: limits.max_entries,
+                };
+                if record.has_room(bytes) {
+                    return Err(error.into());
                 }
-                .into());
+                too_many.get_or_insert(error);
+                continue;
+            }
+            // Only the archive that has the refused record in its comment
+            // can replace it.
+            if too_many.is_some() && !ends_file(bytes, eocd) {
+                continue;
             }
             if let Some(dir) =
                 parse_directory(bytes, &record).filter(|dir| !orphans_data(bytes, dir))
             {
-                directory = Some(dir);
+                directory = Some((dir, eocd));
                 break;
             }
         }
-        let Directory { mut entries, start } =
-            directory.ok_or_else(|| missing_directory(bytes, saw_eocd))?;
+        let (Directory { mut entries, start }, eocd) = directory.ok_or_else(|| {
+            too_many.map_or_else(|| missing_directory(bytes, saw_eocd), Into::into)
+        })?;
         let mut seen = HashSet::with_capacity(entries.len());
         if !entries.iter().all(|entry| seen.insert(entry.raw)) {
             return Err(ArchiveError::DuplicateNames.into());
@@ -151,6 +165,7 @@ impl<'a> Archive<'a> {
             layout: Layout::Directory,
             entries,
             index,
+            eocd,
             used: 0,
         })
     }
@@ -158,16 +173,10 @@ impl<'a> Archive<'a> {
     /// Returns the final ZIP comment if it is present and nonempty.
     #[doc(hidden)]
     pub fn comment(&self) -> Option<&'a [u8]> {
-        let (mut cursor, first) = eocd_start(self.bytes);
-        while let Some(pos) = next_eocd(self.bytes, &mut cursor, first) {
-            if ends_file(self.bytes, pos) {
-                return self
-                    .bytes
-                    .get(pos + super::EOCD_LEN..)
-                    .filter(|text| !text.is_empty());
-            }
-        }
-        None
+        ends_file(self.bytes, self.eocd)
+            .then(|| self.bytes.get(self.eocd + super::EOCD_LEN..))
+            .flatten()
+            .filter(|text| !text.is_empty())
     }
 
     /// Returns the total number of entries in the archive.

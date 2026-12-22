@@ -111,6 +111,22 @@ impl EndRecord {
             end: record,
         })
     }
+
+    /// Returns the directory bytes, the directory start, and the number of
+    /// bytes in front of the archive. Such bytes, for example a self-extractor
+    /// stub, move every offset by the same amount.
+    fn directory<'a>(&self, bytes: &'a [u8]) -> Option<(&'a [u8], u64, u64)> {
+        let start = (self.end as u64).checked_sub(self.size)?;
+        let prefix = start.checked_sub(self.offset)?;
+        let directory = bytes.get(usize::try_from(start).ok()?..self.end)?;
+        Some((directory, start, prefix))
+    }
+
+    /// Returns `true` when the directory has room for the declared entries.
+    pub(super) fn has_room(&self, bytes: &[u8]) -> bool {
+        self.directory(bytes)
+            .is_some_and(|(directory, ..)| self.declared <= (directory.len() / CENTRAL_LEN) as u64)
+    }
 }
 
 /// Returns the positions of the ZIP64 record and of its locator before
@@ -158,11 +174,7 @@ pub(super) struct Directory<'a> {
 
 /// Parses the central directory that `record` describes.
 pub(super) fn parse_directory<'a>(bytes: &'a [u8], record: &EndRecord) -> Option<Directory<'a>> {
-    // Bytes in front of the archive (for example a self-extractor stub) move
-    // every offset by the same amount.
-    let start = (record.end as u64).checked_sub(record.size)?;
-    let prefix = start.checked_sub(record.offset)?;
-    let directory = bytes.get(usize::try_from(start).ok()?..record.end)?;
+    let (directory, start, prefix) = record.directory(bytes)?;
     let count = usize::try_from(record.count).ok()?;
     if count > directory.len() / CENTRAL_LEN {
         return None;
