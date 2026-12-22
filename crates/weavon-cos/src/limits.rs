@@ -4,6 +4,7 @@ use std::time::Instant;
 use weavon_core::{CancelToken, Context};
 
 use crate::error::{CosError, Result};
+use crate::syntax::ParsePolicy;
 
 /// The limits that a read of untrusted PDF bytes keeps.
 ///
@@ -11,6 +12,8 @@ use crate::error::{CosError, Result};
 /// The defaults read each file that a usual PDF writer makes.
 #[derive(Debug, Clone)]
 pub struct CosLimits {
+    /// How a read treats bytes that break the PDF syntax.
+    pub policy: ParsePolicy,
     /// The most nested arrays and dictionaries in one object.
     pub max_depth: usize,
     /// The most array and dictionary entries in one object, at all levels.
@@ -55,6 +58,7 @@ pub struct CosLimits {
 impl Default for CosLimits {
     fn default() -> Self {
         CosLimits {
+            policy: ParsePolicy::Strict,
             max_depth: 256,
             max_entries: 1 << 20,
             max_string_len: 32 << 20,

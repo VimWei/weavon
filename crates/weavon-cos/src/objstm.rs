@@ -8,10 +8,10 @@ use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result};
-use crate::lexer::{Token, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::parse_object;
+use crate::syntax::Token;
 
 const CACHE_BYTES: usize = 8 << 20;
 
@@ -50,7 +50,7 @@ impl ObjStm {
         let mut cur = Cursor::new(&src, 0, limits);
         let mut header = Vec::new();
         for _ in 0..count {
-            let pair = (next_token(&mut cur)?, next_token(&mut cur)?);
+            let pair = (cur.next_token()?, cur.next_token()?);
             let (Some(Token::Int(num)), Some(Token::Int(at))) = pair else {
                 return Err(malformed(
                     "the header of an object stream is not pairs of integers",

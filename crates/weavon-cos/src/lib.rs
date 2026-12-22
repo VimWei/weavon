@@ -40,8 +40,6 @@ mod incremental;
 #[cfg(feature = "document")]
 mod layers;
 #[cfg(feature = "document")]
-mod lexer;
-#[cfg(feature = "document")]
 mod limits;
 #[cfg(feature = "document")]
 mod object;
@@ -80,6 +78,8 @@ mod stamp_font;
 #[cfg(feature = "document")]
 mod stream;
 #[cfg(feature = "document")]
+mod syntax;
+#[cfg(feature = "document")]
 mod text;
 #[cfg(feature = "document")]
 mod xref;
@@ -113,5 +113,6 @@ pub use {
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },
     stamp_font::{EmbeddedFont, FontFormat, StampFont},
+    syntax::{Lexer, ParsePolicy, Token, is_delimiter, is_whitespace},
     xref::{Revision, XrefEntry, XrefKind},
 };

@@ -3,9 +3,9 @@ use weavon_core::byte_source::ByteSource;
 use crate::cursor::{RangeReader, find_forward, read_range};
 use crate::error::{CosError, Result};
 use crate::filters::{Checked, Filter, decode, read_capped};
-use crate::lexer::is_whitespace;
 use crate::limits::CosLimits;
 use crate::object::{Dict, Name, Object};
+use crate::syntax::is_whitespace;
 
 const ENDSTREAM: &[u8] = b"endstream";
 const KEYWORD_SEARCH_LEN: usize = 64;

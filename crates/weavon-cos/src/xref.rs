@@ -8,12 +8,12 @@ use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
 use crate::error::{CosError, Result};
-use crate::lexer::{Keyword, Token, is_whitespace, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
 use crate::stream;
+use crate::syntax::{Token, is_whitespace};
 
 const STARTXREF_SEARCH_LEN: usize = 1024;
 const OBJECT_NUMBERS: u64 = 1 << 32;
@@ -110,7 +110,7 @@ pub(crate) fn read_footer(src: &dyn ByteSource, limits: &CosLimits) -> Result<Fo
         ));
     };
     let mut cur = Cursor::new(src, start + at as u64 + 9, limits);
-    let offset = match next_token(&mut cur)? {
+    let offset = match cur.next_token()? {
         Some(Token::Int(offset)) if (0..src.len() as i64).contains(&offset) => offset as u64,
         _ => {
             return Err(CosError::malformed(
@@ -200,7 +200,7 @@ fn read_section(
     limits: &CosLimits,
 ) -> Result<(Revision, Vec<(u32, XrefEntry)>)> {
     let mut cur = Cursor::new(src, offset, limits);
-    if next_token(&mut cur)? != Some(Token::Keyword(Keyword::Xref)) {
+    if cur.next_token()? != Some(Token::Keyword(b"xref")) {
         let (trailer, entries) = read_stream_section(src, offset, limits)?;
         return Ok((
             Revision {
@@ -251,12 +251,12 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
                 "a cross-reference table has a line that is not a subsection",
             )
         };
-        let first = match next_token(cur)? {
-            Some(Token::Keyword(Keyword::Trailer)) => break,
+        let first = match cur.next_token()? {
+            Some(Token::Keyword(b"trailer")) => break,
             Some(Token::Int(first)) => first,
             _ => return Err(not_subsection()),
         };
-        let Some(Token::Int(count)) = next_token(cur)? else {
+        let Some(Token::Int(count)) = cur.next_token()? else {
             return Err(not_subsection());
         };
         let subsection = Subsection::new(first, count).ok_or_else(|| {
@@ -270,7 +270,7 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
         }
         for num in subsection.nums() {
             let at = cur.pos();
-            let entry = match (next_token(cur)?, next_token(cur)?, next_token(cur)?) {
+            let entry = match (cur.next_token()?, cur.next_token()?, cur.next_token()?) {
                 (
                     Some(Token::Int(field)),
                     Some(Token::Int(generation)),
@@ -333,14 +333,14 @@ fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
     Ok(())
 }
 
-fn table_entry(field: i64, generation: i64, kind: Keyword) -> Option<XrefEntry> {
+fn table_entry(field: i64, generation: i64, kind: &[u8]) -> Option<XrefEntry> {
     let generation = u16::try_from(generation).ok()?;
     match kind {
-        Keyword::InUse => Some(XrefEntry::InUse {
+        b"n" => Some(XrefEntry::InUse {
             offset: u64::try_from(field).ok()?,
             generation,
         }),
-        Keyword::Free => Some(XrefEntry::Free {
+        b"f" => Some(XrefEntry::Free {
             next: u32::try_from(field).ok()?,
             generation,
         }),

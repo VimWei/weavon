@@ -1,6 +1,5 @@
 use super::*;
-use crate::PdfResult;
-use crate::reader::parser::Lexer;
+use weavon_cos::{Lexer, ParsePolicy, Token};
 
 impl ImportedPage {
     /// Writes an object as PDF syntax. `ids` has the object number of each
@@ -172,7 +171,7 @@ impl<'a> Parser<'a> {
                 let raw = self.word();
                 Ok(Obj::Name(unescape_name(raw)))
             }
-            b'(' => self.string(Lexer::literal_string),
+            b'(' => self.string(),
             b'<' if self.data.get(self.pos + 1) == Some(&b'<') => {
                 self.pos += 2;
                 let mut entries = Vec::new();
@@ -193,7 +192,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            b'<' => self.string(Lexer::hex_string),
+            b'<' => self.string(),
             b'[' => {
                 self.pos += 1;
                 let mut items = Vec::new();
@@ -245,11 +244,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn string(&mut self, read: fn(&mut Lexer<'a>) -> PdfResult<Vec<u8>>) -> IResult<Obj> {
-        let mut lexer = Lexer::new(self.data, self.pos);
-        let bytes = read(&mut lexer).map_err(|_| "the file ends in a string")?;
+    fn string(&mut self) -> IResult<Obj> {
+        let mut lexer = Lexer::new(self.data, self.pos, ParsePolicy::Repair);
+        let Ok(Some(Token::String(string))) = lexer.next_token() else {
+            return Err("the file ends in a string".into());
+        };
         self.pos = lexer.pos;
-        Ok(Obj::Str(bytes))
+        Ok(Obj::Str(string.bytes))
     }
 }
 

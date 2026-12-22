@@ -2,11 +2,27 @@ use std::io;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::error::Result;
-use crate::limits::CosLimits;
+use crate::error::{CosError, Result};
+use crate::limits::{CosLimits, Limit};
+use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
+/// The keywords that the reader of a document looks for.
+const KEYWORDS: [&[u8]; 12] = [
+    b"true",
+    b"false",
+    b"null",
+    b"R",
+    b"obj",
+    b"stream",
+    b"endstream",
+    b"xref",
+    b"trailer",
+    b"startxref",
+    b"n",
+    b"f",
+];
 
 pub(crate) struct Cursor<'a> {
     src: &'a dyn ByteSource,
@@ -48,12 +64,87 @@ impl<'a> Cursor<'a> {
         if self.pos >= self.len {
             return Ok(None);
         }
+        self.fill(WINDOW)?;
+        Ok(self.buffered())
+    }
+
+    /// Reads a window of at most `len` bytes at the position.
+    fn fill(&mut self, len: usize) -> Result<()> {
         self.limits.check()?;
-        let want = usize::try_from(self.len - self.pos).map_or(WINDOW, |rest| rest.min(WINDOW));
+        let want = usize::try_from(self.len - self.pos).map_or(len, |rest| rest.min(len));
         self.window.resize(want, 0);
         self.src.read_exact_at(self.pos, &mut self.window)?;
         self.start = self.pos;
-        Ok(self.buffered())
+        Ok(())
+    }
+
+    pub(crate) fn skip_space(&mut self) -> Result<()> {
+        while let Some(byte) = self.peek()? {
+            if byte == b'%' {
+                while self
+                    .peek()?
+                    .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
+                {
+                    self.advance();
+                }
+            } else if is_whitespace(byte) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the next token. A keyword outside of [`KEYWORDS`] is empty.
+    pub(crate) fn next_token(&mut self) -> Result<Option<Token<'static>>> {
+        self.skip_space()?;
+        self.lex(|lexer| {
+            Ok(lexer.token()?.map(|token| match token {
+                Token::Int(value) => Token::Int(value),
+                Token::Real(value) => Token::Real(value),
+                Token::Name(name) => Token::Name(name),
+                Token::String(string) => Token::String(string),
+                Token::ArrayOpen => Token::ArrayOpen,
+                Token::ArrayClose => Token::ArrayClose,
+                Token::DictOpen => Token::DictOpen,
+                Token::DictClose => Token::DictClose,
+                Token::Keyword(word) => {
+                    let known = KEYWORDS.iter().find(|&&known| known == word);
+                    Token::Keyword(known.copied().unwrap_or_default())
+                }
+            }))
+        })
+    }
+
+    pub(crate) fn operator(&mut self) -> Result<Vec<u8>> {
+        self.lex(|lexer| lexer.operator().map(<[u8]>::to_vec))
+    }
+
+    /// Runs `read` on the bytes from the position. A token that touches the
+    /// end of the window can go on after it, so `read` runs again on a
+    /// larger window.
+    fn lex<T>(&mut self, read: impl Fn(&mut Lexer<'_>) -> Result<T>) -> Result<T> {
+        let limits = self.limits;
+        let max_window = limits.max_string_len.saturating_mul(4).max(WINDOW);
+        self.peek()?;
+        loop {
+            let from = usize::try_from(self.pos.saturating_sub(self.start)).unwrap_or(usize::MAX);
+            let data = self.window.get(from..).unwrap_or_default();
+            let mut lexer = Lexer::new(data, 0, limits.policy)
+                .with_max_lens(limits.max_name_len, limits.max_string_len);
+            let result = read(&mut lexer);
+            let (used, len) = (lexer.pos, data.len());
+            if used < len || self.pos + len as u64 >= self.len {
+                let at = self.pos;
+                self.pos += used as u64;
+                return result.map_err(|error| error.after(at));
+            }
+            if len >= max_window {
+                return Err(CosError::Limit(Limit::StringLen));
+            }
+            self.fill(if from == 0 { len * 4 } else { WINDOW })?;
+        }
     }
 
     pub(crate) fn next(&mut self) -> Result<Option<u8>> {

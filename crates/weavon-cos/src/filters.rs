@@ -7,9 +7,9 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
 use crate::error::{CosError, Result};
-use crate::lexer::{hex_digit, is_whitespace};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name};
+use crate::syntax::{hex_digit, is_whitespace};
 
 const CHUNK: usize = 64 * 1024;
 const READ_CHUNK: usize = 8 * 1024;

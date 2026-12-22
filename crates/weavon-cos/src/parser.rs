@@ -4,9 +4,9 @@ use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
-use crate::lexer::{Keyword, Token, next_token};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
+use crate::syntax::Token;
 
 pub(crate) enum Parsed {
     Object(Object),
@@ -25,7 +25,7 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     let mut cur = Cursor::new(&src, 0, limits);
     let object = Parser::new(&mut cur).object(0)?;
     let end = cur.pos();
-    match next_token(&mut cur)? {
+    match cur.next_token()? {
         None => Ok(object),
         Some(_) => Err(CosError::malformed(end, "more bytes follow the object")),
     }
@@ -33,8 +33,8 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
 
 pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     let start = cur.pos();
-    let header = (next_token(cur)?, next_token(cur)?, next_token(cur)?);
-    let (Some(Token::Int(num)), Some(Token::Int(generation)), Some(Token::Keyword(Keyword::Obj))) =
+    let header = (cur.next_token()?, cur.next_token()?, cur.next_token()?);
+    let (Some(Token::Int(num)), Some(Token::Int(generation)), Some(Token::Keyword(b"obj"))) =
         header
     else {
         return Err(CosError::malformed(
@@ -47,7 +47,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     })?;
     let object = Parser::new(cur).object(0)?;
     let after = cur.pos();
-    if next_token(cur)? != Some(Token::Keyword(Keyword::Stream)) {
+    if cur.next_token()? != Some(Token::Keyword(b"stream")) {
         cur.seek(after);
         return Ok((r, Parsed::Object(object)));
     }
@@ -101,7 +101,7 @@ impl<'c, 'a> Parser<'c, 'a> {
 
     pub(crate) fn object(&mut self, depth: usize) -> Result<Object> {
         let start = self.cur.pos();
-        match next_token(self.cur)? {
+        match self.cur.next_token()? {
             Some(token) => self.value(token, start, depth),
             None => Err(CosError::malformed(
                 start,
@@ -110,7 +110,7 @@ impl<'c, 'a> Parser<'c, 'a> {
         }
     }
 
-    fn value(&mut self, token: Token, start: u64, depth: usize) -> Result<Object> {
+    fn value(&mut self, token: Token<'_>, start: u64, depth: usize) -> Result<Object> {
         Ok(match token {
             Token::Int(value) => self.int_or_ref(value)?,
             Token::Real(value) => Object::Real(value),
@@ -118,9 +118,9 @@ impl<'c, 'a> Parser<'c, 'a> {
             Token::String(string) => Object::String(string),
             Token::ArrayOpen => self.array(depth + 1)?,
             Token::DictOpen => Object::Dict(self.dict(depth + 1)?),
-            Token::Keyword(Keyword::True) => Object::Bool(true),
-            Token::Keyword(Keyword::False) => Object::Bool(false),
-            Token::Keyword(Keyword::Null) => Object::Null,
+            Token::Keyword(b"true") => Object::Bool(true),
+            Token::Keyword(b"false") => Object::Bool(false),
+            Token::Keyword(b"null") => Object::Null,
             _ => return Err(CosError::malformed(start, "a token that starts no object")),
         })
     }
@@ -128,7 +128,7 @@ impl<'c, 'a> Parser<'c, 'a> {
     fn int_or_ref(&mut self, num: i64) -> Result<Object> {
         let after = self.cur.pos();
         if let Some(Token::Int(generation)) = self.lookahead()?
-            && let Some(Token::Keyword(Keyword::R)) = self.lookahead()?
+            && let Some(Token::Keyword(b"R")) = self.lookahead()?
             && let Some(r) = object_ref(num, generation)
         {
             return Ok(Object::Ref(r));
@@ -137,8 +137,8 @@ impl<'c, 'a> Parser<'c, 'a> {
         Ok(Object::Int(num))
     }
 
-    fn lookahead(&mut self) -> Result<Option<Token>> {
-        skip_damage(next_token(self.cur)).map(Option::flatten)
+    fn lookahead(&mut self) -> Result<Option<Token<'static>>> {
+        skip_damage(self.cur.next_token()).map(Option::flatten)
     }
 
     fn enter(&mut self, depth: usize) -> Result<()> {
@@ -161,7 +161,7 @@ impl<'c, 'a> Parser<'c, 'a> {
         let mut items = Vec::new();
         loop {
             let start = self.cur.pos();
-            match next_token(self.cur)? {
+            match self.cur.next_token()? {
                 Some(Token::ArrayClose) => return Ok(Object::Array(items)),
                 Some(token) => {
                     self.count_entry()?;
@@ -182,12 +182,12 @@ impl<'c, 'a> Parser<'c, 'a> {
         let mut entries: Vec<(Name, Object)> = Vec::new();
         loop {
             let start = self.cur.pos();
-            match next_token(self.cur)? {
+            match self.cur.next_token()? {
                 Some(Token::DictClose) => return Ok(entries.into_iter().collect()),
                 Some(Token::Name(key)) => {
                     self.count_entry()?;
                     let value_start = self.cur.pos();
-                    let value = match next_token(self.cur)? {
+                    let value = match self.cur.next_token()? {
                         Some(Token::DictClose) | None => {
                             return Err(CosError::malformed(
                                 value_start,
