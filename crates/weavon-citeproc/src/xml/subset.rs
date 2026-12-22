@@ -8,19 +8,18 @@ thread_local! {
     pub(super) static SUBSET_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts bytes that the reader of the internal subset looks at (test builds only).
+/// Counts bytes that the reader of the internal subset looks at.
 fn step(_bytes: usize) {
     #[cfg(test)]
     SUBSET_STEPS.with(|steps| steps.set(steps.get() + _bytes));
 }
 
-/// The contexts of an error in a document type declaration.
+/// The place and the contexts of an error in a document type declaration.
 pub(super) type SubsetError = (usize, &'static [&'static str]);
 
 /// Reads the internal subset of a document type declaration from byte `at`
-/// of `body` (the text between `<!DOCTYPE` and the final `>`). Each byte is
-/// read once or twice, so time is linear. The grammar comes from oracle
-/// matrices (`tests/replay/parse-errors.txt`, cases `dtd-*`):
+/// of `body` (the text between `<!DOCTYPE` and the final `>`). The
+/// grammar comes from oracle matrices (`tests/replay/parse-errors.txt`, cases `dtd-*`):
 ///
 /// - `<!ENTITY NAME "VALUE">` defines an entity. After the name, another
 ///   form is skipped as markup and defines nothing. A missing name is an
@@ -32,7 +31,7 @@ pub(super) type SubsetError = (usize, &'static [&'static str]);
 ///
 /// The upstream parser is recursive, so each error shows the position of
 /// the first markup item of the subset, or the place of the error when text
-/// comes before any markup.
+/// comes before any markup. Text after the closing `]` shows its own position.
 pub(super) fn parse_subset(body: &str, start: usize) -> Result<Vec<(String, String)>, SubsetError> {
     const DOCTYPE: &[&str] = &["DOCTYPE"];
     let mut first_markup: Option<usize> = None;

@@ -22,7 +22,7 @@ default = []
 fonts-cjk = []
 fonts-arabic = []
 fonts-math = []
-# All terms of the CSL locales for 53 more languages (off in default `dist`
+# The extended terms of 53 CSL locales (off in default `dist`
 # builds; the example `csl_locales` writes the same data as locale files).
 full-csl-locales = []
 

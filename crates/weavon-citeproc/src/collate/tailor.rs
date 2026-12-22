@@ -13,8 +13,7 @@ use weavon_ast::slicing::SliceExt as _;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tailoring(usize);
 
-/// The most tailorings that the cache of tables holds.
-const CACHED: usize = 128;
+const COUNT: usize = include!(concat!(env!("OUT_DIR"), "/tailoring-count.rs"));
 
 fn data() -> Option<Tailorings<'static>> {
     static DATA: OnceLock<Vec<u8>> = OnceLock::new();
@@ -49,7 +48,7 @@ impl Tailoring {
     }
 
     pub(super) fn table(self) -> &'static Table {
-        static TABLES: [OnceLock<Table>; CACHED] = [const { OnceLock::new() }; CACHED];
+        static TABLES: [OnceLock<Table>; COUNT] = [const { OnceLock::new() }; COUNT];
         let Some(cached) = TABLES.get(self.0) else {
             return root_table();
         };
@@ -121,9 +120,9 @@ mod han {
 
     use super::super::{Element, Node, Table, child_key};
 
-    /// The first primary weight of the listed characters. The implicit
-    /// weights of the other ideographs start at 0xFB40.
+    /// The first primary weight of the listed characters.
     const FIRST: u16 = 0xFB20;
+    const _: () = assert!((FIRST as u32) + 1 < super::super::implicit::FIRST_IDEOGRAPH);
 
     /// The characters of the order that a line of tags names.
     pub(super) fn order(tags: &str) -> Option<String> {

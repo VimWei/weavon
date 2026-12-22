@@ -715,8 +715,8 @@ replaced `quick-xml` (matching ADR 10).
   in the tool). `crates/weavon-citeproc/tools/collation_tailorings.py` writes
   the tailorings of 70 languages from `common/collation` of CLDR 38.1 and from
   the differences in `crates/weavon-citeproc/tools/collation_rules.txt`, which
-  black-box probes gave. The Chinese orders are large, so they need the Cargo feature `cjk-collations`. See I-CITE-17 in
-  `docs/ISSUES.md`.
+  black-box probes gave. The Chinese orders are large, so they need the Cargo
+  feature `cjk-collations`. See I-CITE-17 in `docs/ISSUES.md`.
   The program takes the decompositions and the combining classes from the NFC
   tables of `weavon-core`, without the characters that Unicode added after
   13.0.0. A test compares each code point with `ducet.bin`.

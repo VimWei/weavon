@@ -1,9 +1,10 @@
 # The collation tailorings of weavon-citeproc: language tags, a tab, rules.
 #
 # The rules come from common/collation of CLDR 38.1 (Unicode License v3, see
-# NOTICE.md), without the script order, the settings and the upper case forms.
-# They differ from CLDR where Pandoc sorts in a different order. Those
-# rules come from sorts of synthetic bibliographies with the pandoc program.
+# NOTICE.md), without the script order, the upper case forms and the
+# settings other than `[backwards 2]`. They differ from CLDR where Pandoc sorts
+# in a different order. Those rules come from sorts of synthetic bibliographies
+# with the pandoc program.
 # `tools/collation_tailorings.py` describes the syntax and compiles this file.
 ar	&ت<<ة<<<ﺔ<<<ﺓ &ي<<ى<<<ﯨ<<<ﯩ<<<ﻰ<<<ﻯ<<<ﲐ<<<ﱝ
 as	&ঔ<ং<ঁ<ঃ &ণ<ৎ=ত্‍ &হ<ক্ষ

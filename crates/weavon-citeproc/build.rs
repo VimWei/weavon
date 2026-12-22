@@ -179,11 +179,16 @@ fn main() -> io::Result<()> {
         .and_then(pack_root)
         .ok_or_else(|| io::Error::other("Cannot pack the DUCET table"))?;
     fs::write(out.join("ducet.zlib"), weavon_buildutil::zlib(&root)?)?;
-    let tailorings = pack_tailorings(&fs::read_to_string(source.join("tailorings.tsv"))?)
+    let rules = fs::read_to_string(source.join("tailorings.tsv"))?;
+    let tailorings = pack_tailorings(&rules)
         .ok_or_else(|| io::Error::other("Cannot pack the collation tailorings"))?;
     fs::write(
         out.join("tailorings.lzma"),
         weavon_buildutil::lzma_compress(&tailorings)?,
+    )?;
+    fs::write(
+        out.join("tailoring-count.rs"),
+        rules.lines().count().to_string(),
     )?;
     if env::var_os("CARGO_FEATURE_CJK_COLLATIONS").is_some() {
         for order in ["big5han", "gb2312", "pinyin", "stroke", "zhuyin"] {

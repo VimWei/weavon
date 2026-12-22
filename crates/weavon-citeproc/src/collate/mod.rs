@@ -268,7 +268,8 @@ fn root_table() -> &'static Table {
 }
 
 /// Removes what the `ja` order of Pandoc skips from decomposed text: the kana
-/// but not their voice marks, and the first length mark after a kana. The two
+/// except U+31F0 to U+31FF, and one length mark after a kana. The voice marks
+/// stay, and so does a length mark after `ん` or an iteration mark. The two
 /// widths of the length mark sort as equal.
 fn remove_kana(cps: &mut Vec<u32>) {
     let mut lengthened = None;
@@ -592,7 +593,6 @@ mod tests {
         assert_eq!(order(&collator, &["b", "B"]), ["B", "b"]);
     }
 
-    /// Each line of the fixture is an order that Pandoc gave. The tool
     /// `tools/collation_orders.py` writes the fixture.
     #[test]
     fn collation_all_languages_sort_as_the_oracle() {
@@ -608,7 +608,6 @@ mod tests {
                 })
                 .collect();
             for tag in tags.split(' ') {
-                // Without the feature the five Chinese orders sort as `zh`.
                 let han = ["big5han", "gb2312", "pinyin", "stroke", "zhuyin"];
                 if !cfg!(feature = "cjk-collations") && han.iter().any(|name| tag.ends_with(name)) {
                     continue;
@@ -658,7 +657,7 @@ mod tests {
         assert_eq!(collator("nb").compare("o\u{338}", "ø"), Ordering::Equal);
     }
 
-    /// Pandoc gives kana no weight, thus it does not sort Japanese titles.
+    /// The `ja` order of Pandoc ignores most kana.
     #[test]
     fn native_japanese_sorts_kana() {
         let lang = crate::lang::parse_lang("ja").unwrap();

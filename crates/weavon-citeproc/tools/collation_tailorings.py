@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 CRATE = Path(__file__).resolve().parent.parent
-# The first weight of a new element. Of the root elements, only U+FFFD has a higher one.
+# The first weight of a new element. Only U+FFFD and U+2F979 have a higher root weight.
 FIRST_NEW = (0xFFC0, 0xFF00, 0x40)
 VARIABLE = 0x80
 OVERLAYS = (0x335, 0x336, 0x337, 0x338)

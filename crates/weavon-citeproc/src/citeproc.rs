@@ -73,7 +73,7 @@ pub struct Input<'a> {
     pub style: &'a Style,
     /// The merged locale of the style.
     pub locale: &'a Locale,
-    /// The sort order of the bibliography.
+    /// The sort order of the bibliography and of the items in a citation.
     pub collator: Collator,
     /// The abbreviations for short forms.
     pub abbreviations: Option<&'a Abbreviations>,

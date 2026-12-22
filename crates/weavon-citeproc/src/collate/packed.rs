@@ -53,7 +53,6 @@ impl<'a> Column<'a> {
     }
 }
 
-/// The columns of a list of entries.
 struct Entries<'a> {
     lengths: Column<'a>,
     starts: Column<'a>,
@@ -175,7 +174,6 @@ pub(super) fn parse(data: &[u8]) -> Option<Table> {
     (data.is_empty() && entries.is_empty()).then_some(table)
 }
 
-/// The packed tailorings of all languages.
 pub(super) struct Tailorings<'a> {
     /// One line of language tags for each tailoring.
     pub(super) tags: &'a str,

@@ -133,8 +133,7 @@ struct Parser<'a> {
     seen_doctype: bool,
     /// The entities that are expanding now.
     expanding: Vec<String>,
-    /// The entities with no replacement text. The oracle reports all of them
-    /// after the other errors.
+    /// The oracle reports all unresolved entities after the other errors.
     unresolved: BTreeSet<String>,
 }
 
@@ -701,7 +700,6 @@ impl<'a> Parser<'a> {
         self.expected_error(&["open tag", "'>'"], at)
     }
 
-    /// The error of a missing name at `at`.
     fn name_error(&self, context: &str, at: usize) -> XmlError {
         let message = if at >= self.input.len() {
             "not enough input"
