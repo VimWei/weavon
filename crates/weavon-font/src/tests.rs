@@ -6,6 +6,7 @@ use crate::subset::{build_cmap, build_sfnt};
 use crate::*;
 
 mod collection;
+mod color;
 mod embedding;
 mod fallback;
 mod math;

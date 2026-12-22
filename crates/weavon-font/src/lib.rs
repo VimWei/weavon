@@ -20,6 +20,7 @@
 mod bidi;
 mod cff;
 mod collection;
+mod color;
 mod embedding;
 mod error;
 mod face;
@@ -37,6 +38,10 @@ mod text;
 mod variations;
 
 pub use collection::{Collection, FaceStyle};
+pub use color::{
+    Affine, Color, ColorGlyph, ColorLine, ColorPalettes, ColorStop, CompositeMode, Extend, Fill,
+    PaintOp, Point,
+};
 pub use embedding::{EmbeddingMethod, EmbeddingPermission, EmbeddingRights};
 pub use error::{FontError, FontLimits};
 pub use face::{

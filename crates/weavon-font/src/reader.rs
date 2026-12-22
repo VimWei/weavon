@@ -21,6 +21,13 @@ pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
 }
 
+/// Reads a big-endian 24-bit offset at `offset`.
+pub(crate) fn u24_at(data: &[u8], offset: usize) -> Option<usize> {
+    let high = usize::from(u8_at(data, offset)?);
+    let low = usize::from(u16_at(data, offset.checked_add(1)?)?);
+    Some(high << 16 | low)
+}
+
 /// Reads a big-endian `u32` at `offset`.
 pub(crate) fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
     let b = slice(data, offset, 4)?;

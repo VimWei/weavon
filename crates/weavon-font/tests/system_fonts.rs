@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use weavon_font::{
-    EmbeddingPermission, Face, FontLimits, GlyphId, MathCorner, MathStretch, MathTable,
-    VariationSetting,
+    Color, EmbeddingPermission, Face, Fill, FontLimits, GlyphId, MathCorner, MathStretch,
+    MathTable, PaintOp, VariationSetting,
 };
 
 /// The folders that hold the fonts of macOS, Linux and Windows, and the test
@@ -370,4 +370,265 @@ fn variations_match_the_other_parser() {
     });
     println!("{checked} variable faces");
     assert!(checked >= 1, "the repository has a variable font");
+}
+
+/// The text color of the comparison. No palette color has these values.
+const FOREGROUND: [u8; 4] = [1, 2, 3, 255];
+
+/// The steps that draw a glyph, each as text with its complete
+/// transformation. The two parsers split a transformation around a center in
+/// different ways, and the products are the same.
+struct Steps {
+    list: Vec<(String, [f32; 6])>,
+    transforms: Vec<[f32; 6]>,
+}
+
+impl Steps {
+    fn new() -> Self {
+        Self {
+            list: Vec::new(),
+            transforms: vec![[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]],
+        }
+    }
+
+    fn push(&mut self, text: String) {
+        self.list.push((text, *self.transforms.last().unwrap()));
+    }
+
+    fn push_transform(&mut self, [xx, yx, xy, yy, dx, dy]: [f32; 6]) {
+        let m = *self.transforms.last().unwrap();
+        self.transforms.push([
+            m[0] * xx + m[2] * yx,
+            m[1] * xx + m[3] * yx,
+            m[0] * xy + m[2] * yy,
+            m[1] * xy + m[3] * yy,
+            m[0] * dx + m[2] * dy + m[4],
+            m[1] * dx + m[3] * dy + m[5],
+        ]);
+    }
+
+    fn assert_same(&self, other: &Self, name: &str) {
+        for ((mine, m), (theirs, t)) in self.list.iter().zip(&other.list) {
+            assert_eq!(mine, theirs, "{name}");
+            let near = m.iter().zip(t).all(|(a, b)| (a - b).abs() < 0.02);
+            assert!(near, "{name}: {mine} with {m:?} and {t:?}");
+        }
+        assert_eq!(self.list.len(), other.list.len(), "{name}");
+    }
+}
+
+/// Writes the painting calls of `ttf-parser` in the form of [`our_steps`].
+///
+/// For version 0, `ttf-parser` gives an outline and its color without a clip.
+struct StepRecorder {
+    steps: Steps,
+    outline: Option<u16>,
+    palette: u16,
+}
+
+fn color_text(c: [u8; 4]) -> String {
+    format!("{:02x}{:02x}{:02x}/{}", c[0], c[1], c[2], c[3])
+}
+
+fn stops_text(stops: impl Iterator<Item = (f32, [u8; 4])>) -> String {
+    let stops: Vec<_> = stops
+        .map(|(offset, color)| format!("{offset:.4}:{}", color_text(color)))
+        .collect();
+    stops.join(" ")
+}
+
+impl<'a> ttf_parser::colr::Painter<'a> for StepRecorder {
+    fn outline_glyph(&mut self, glyph: ttf_parser::GlyphId) {
+        self.outline = Some(glyph.0);
+    }
+    fn paint(&mut self, paint: ttf_parser::colr::Paint<'a>) {
+        use ttf_parser::colr::{GradientStopsIter, Paint};
+        let bytes = |c: ttf_parser::RgbaColor| [c.red, c.green, c.blue, c.alpha];
+        let stops = |iter: GradientStopsIter<'_, '_>| {
+            stops_text(iter.map(|s| (s.stop_offset, bytes(s.color))))
+        };
+        let version_0 = self.outline.is_some();
+        if version_0 {
+            ttf_parser::colr::Painter::push_clip(self);
+        }
+        self.steps.push(match paint {
+            Paint::Solid(color) => format!("solid {}", color_text(bytes(color))),
+            Paint::LinearGradient(g) => {
+                // The end point is the projection of the second point on the
+                // normal of the line to the third point.
+                let (nx, ny) = (g.y0 - g.y2, g.x2 - g.x0);
+                let along = (g.x1 - g.x0) * nx + (g.y1 - g.y0) * ny;
+                if along == 0.0 {
+                    // `COLR` tells a renderer not to paint this gradient.
+                    return;
+                }
+                let share = along / (nx * nx + ny * ny);
+                format!(
+                    "linear {:.0},{:.0} {:.0},{:.0} {:?} {}",
+                    g.x0,
+                    g.y0,
+                    g.x0 + share * nx,
+                    g.y0 + share * ny,
+                    g.extend,
+                    stops(g.stops(self.palette, &[]))
+                )
+            }
+            // `COLR` tells a renderer not to paint this gradient.
+            Paint::RadialGradient(g) if g.r0 == 0.0 && g.r1 == 0.0 => return,
+            Paint::RadialGradient(g) => format!(
+                "radial {},{},{} {},{},{} {:?} {}",
+                g.x0,
+                g.y0,
+                g.r0,
+                g.x1,
+                g.y1,
+                g.r1,
+                g.extend,
+                stops(g.stops(self.palette, &[]))
+            ),
+            Paint::SweepGradient(g) => format!(
+                "sweep {},{} {:.2} {:.2} {:?} {}",
+                g.center_x,
+                g.center_y,
+                (g.start_angle + 1.0) * 180.0,
+                (g.end_angle + 1.0) * 180.0,
+                g.extend,
+                stops(g.stops(self.palette, &[]))
+            ),
+        });
+        if version_0 {
+            self.steps.push("pop clip".into());
+        }
+    }
+    fn push_clip(&mut self) {
+        let glyph = self.outline.take().expect("an outline before a clip");
+        self.steps.push(format!("clip glyph {glyph}"));
+    }
+    fn push_clip_box(&mut self, b: ttf_parser::colr::ClipBox) {
+        self.steps.push(format!(
+            "clip box {} {} {} {}",
+            b.x_min, b.y_min, b.x_max, b.y_max
+        ));
+    }
+    fn pop_clip(&mut self) {
+        self.steps.push("pop clip".into());
+    }
+    fn push_layer(&mut self, mode: ttf_parser::colr::CompositeMode) {
+        self.steps.push(format!("layer {mode:?}"));
+    }
+    fn pop_layer(&mut self) {
+        self.steps.push("pop layer".into());
+    }
+    fn push_transform(&mut self, t: ttf_parser::Transform) {
+        self.steps.push_transform([t.a, t.b, t.c, t.d, t.e, t.f]);
+    }
+    fn pop_transform(&mut self) {
+        self.steps.transforms.pop();
+    }
+}
+
+fn our_steps(ops: &[PaintOp]) -> Steps {
+    // `ttf-parser` keeps 8 bits of the alpha value and drops the fraction.
+    let bytes = |c: Color| [c.red, c.green, c.blue, (c.alpha * 255.0 + 1e-3) as u8];
+    let line_text = |line: &weavon_font::ColorLine| {
+        let stops = stops_text(line.stops.iter().map(|s| (s.offset, bytes(s.color))));
+        format!("{:?} {stops}", line.extend)
+    };
+    let mut steps = Steps::new();
+    for op in ops {
+        let text = match op {
+            PaintOp::PushTransform(t) => {
+                steps.push_transform([t.xx, t.yx, t.xy, t.yy, t.dx, t.dy]);
+                continue;
+            }
+            PaintOp::PopTransform => {
+                steps.transforms.pop();
+                continue;
+            }
+            PaintOp::PushClipGlyph(g) => format!("clip glyph {}", g.0),
+            PaintOp::PushClipBox(b) => {
+                format!("clip box {} {} {} {}", b.x_min, b.y_min, b.x_max, b.y_max)
+            }
+            PaintOp::PopClip => "pop clip".into(),
+            PaintOp::PushLayer(mode) => format!("layer {mode:?}"),
+            PaintOp::PopLayer => "pop layer".into(),
+            PaintOp::Fill(Fill::Solid(color)) => format!("solid {}", color_text(bytes(*color))),
+            PaintOp::Fill(Fill::Linear { start, end, line }) => format!(
+                "linear {:.0},{:.0} {:.0},{:.0} {}",
+                start.x,
+                start.y,
+                end.x,
+                end.y,
+                line_text(line)
+            ),
+            PaintOp::Fill(Fill::Radial {
+                start,
+                start_radius,
+                end,
+                end_radius,
+                line,
+            }) => format!(
+                "radial {},{},{start_radius} {},{},{end_radius} {}",
+                start.x,
+                start.y,
+                end.x,
+                end.y,
+                line_text(line)
+            ),
+            PaintOp::Fill(Fill::Sweep {
+                center,
+                start_angle,
+                end_angle,
+                line,
+            }) => format!(
+                "sweep {},{} {start_angle:.2} {end_angle:.2} {}",
+                center.x,
+                center.y,
+                line_text(line)
+            ),
+        };
+        steps.push(text);
+    }
+    steps
+}
+
+#[test]
+fn color_glyphs_match_the_other_parser() {
+    let [red, green, blue, _] = FOREGROUND;
+    let foreground = Color {
+        red,
+        green,
+        blue,
+        alpha: 1.0,
+    };
+    let checked = for_each_face(|name, ours, theirs| {
+        if theirs.tables().colr.is_none() {
+            return false;
+        }
+        let mut glyphs = 0;
+        for g in 0..ours.num_glyphs() {
+            let mine = ours.color_glyph(GlyphId(g), 0, foreground).expect("COLR");
+            let mut other = StepRecorder {
+                steps: Steps::new(),
+                outline: None,
+                palette: 0,
+            };
+            let painted = theirs.paint_color_glyph(
+                ttf_parser::GlyphId(g),
+                0,
+                ttf_parser::RgbaColor::new(red, green, blue, 255),
+                &mut other,
+            );
+            assert_eq!(mine.is_some(), painted.is_some(), "{name} glyph {g}");
+            let Some(mine) = mine else { continue };
+            assert!(mine.complete, "{name} glyph {g}");
+            our_steps(&mine.ops).assert_same(&other.steps, &format!("{name} glyph {g}"));
+            glyphs += 1;
+        }
+        if glyphs > 0 {
+            println!("{name}: {glyphs} color glyphs");
+        }
+        glyphs > 0
+    });
+    println!("{checked} faces with color layers");
 }
