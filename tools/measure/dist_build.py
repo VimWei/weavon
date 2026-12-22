@@ -6,11 +6,18 @@
 The release, benchmark, size and speed workflows run this command.
 `scripts/gate.py` and `size_ledger.py` use `build_env` and `cargo_command` of
 this file. So the published program and each measured program have one recipe.
+
+The recipe builds the standard library again, which needs the `rust-src`
+component and options that the pinned compiler accepts only with
+`RUSTC_BOOTSTRAP=1`. `build_env` sets that variable for this program only. The
+libraries and the tests use the released standard library, and a plain
+`cargo build --profile dist` needs no such option.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -98,6 +105,32 @@ APPLE_ARCHS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
 
 
+# `panic_abort` keeps the panic message and the exit code 62. The empty feature
+# list leaves out the stack-trace code and the unwind tables of the library.
+BUILD_STD = ("-Zbuild-std=std,panic_abort", "-Zbuild-std-features=")
+STD_LEVELS = {"core": 3, "alloc": 3, "std": "s"}
+# The crates on the paths of the speed workloads. Without these flags the small
+# functions of `Vec` and `String` stay calls into the rebuilt library.
+HOT_CRATES = (
+    "weavon-ast-core",
+    "weavon-layout-core",
+    "weavon-commonmark",
+    "weavon-markdown-core",
+    "weavon-html-reader",
+    "weavon-tagsoup-core",
+    "weavon-html-core",
+    "weavon-latex-core",
+    "weavon-latex-reader-core",
+    "weavon-highlight-core",
+    "weavon-alloc",
+    "core",
+    "alloc",
+    "std",
+    "hashbrown",
+)
+HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
+NO_PANIC_POSITIONS = "-Zlocation-detail=none"
+
 WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
 # Linux on arm64 can have pages of 4, 16 or 64 KiB. The kernel starts a program
 # only when its LOAD segments align to the page size.
@@ -152,7 +185,7 @@ def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
 
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
     """The variables of the dist build of `target` on this host."""
-    env = {"WEAVON_ZOPFLI": "1"}
+    env = {"WEAVON_ZOPFLI": "1", "RUSTC_BOOTSTRAP": "1"}
     if target in DEPLOYMENT_TARGETS:
         env["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGETS[target]
     if target.endswith("-linux-musl"):
@@ -165,10 +198,18 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
         if (gcc_ld / "ld.lld").is_file():
             flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
     flags += rustflags(target, without)
+    flags.append(NO_PANIC_POSITIONS)
     cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     flags.append(f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w")
     env["RUSTFLAGS"] = " ".join(flag for flag in flags if flag)
     return env
+
+
+def std_args() -> list[str]:
+    """The cargo options that build the standard library again and inline it into the hot crates."""
+    levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
+    hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
+    return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
 
 
 def cargo_command(target: str | None, features: str = "default", link_map: Path | None = None) -> list[str]:
@@ -181,7 +222,7 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
-    build = ["--locked", "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
+    build = ["--locked", *std_args(), "--profile", "dist", *selected, "-p", "weavon-cli", "--bin", "weavon", *chosen]
     triple = target or host_triple() or ""
     command = ["cargo", "build", *build]
     if link_map is not None:

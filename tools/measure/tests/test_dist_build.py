@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -300,6 +301,7 @@ class PublishedBuild(unittest.TestCase):
         plain = run.replace(CALL, 'cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon')
         build = self.published(plain, "x86_64-unknown-linux-gnu")
         self.assertNotIn("RUSTFLAGS", build.env)
+        self.assertNotIn("RUSTC_BOOTSTRAP", build.env)
 
 
 class Arm64LinuxPages(unittest.TestCase):
@@ -322,7 +324,18 @@ class Arm64LinuxPages(unittest.TestCase):
         self.assertEqual([flag for flag in flags if "max-page-size" in flag], ["-Clink-arg=-Wl,-z,max-page-size=65536"])
 
 
-class WindowsSymbols(unittest.TestCase):
+class StandardLibrary(unittest.TestCase):
+    def test_the_recipe_names_only_crates_of_the_program(self) -> None:
+        """Cargo ignores the settings of a crate that does not exist."""
+        locked = {p["name"] for p in tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]}
+        self.assertEqual(set(dist_build.HOT_CRATES) - locked, {"core", "alloc", "std"})
+
+    def test_only_the_recipe_turns_on_unstable_compiler_options(self) -> None:
+        self.assertEqual(dist_build.build_env(ROOT, "x86_64-unknown-linux-gnu", {})["RUSTC_BOOTSTRAP"], "1")
+        for rel in ("Cargo.toml", ".cargo/config.toml", "Dockerfile", *(f".github/workflows/{p.name}" for p in (ROOT / ".github/workflows").glob("*.yml"))):
+            with self.subTest(file=rel):
+                self.assertNotRegex((ROOT / rel).read_text(encoding="utf-8"), r"RUSTC_BOOTSTRAP|cargo-features|\s-Z[a-z]")
+
     def test_symbols_keep_the_debug_file_of_the_windows_linker(self) -> None:
         target = "x86_64-pc-windows-msvc"
         for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_DEBUG": "true"}, False)):
