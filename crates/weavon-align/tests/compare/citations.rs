@@ -396,6 +396,36 @@ fn a_scanned_source_and_a_clean_quote_match() {
 }
 
 #[test]
+fn a_quote_with_too_many_scanner_errors_does_not_pass() {
+    let quote = "The landl0rd repair5 the r0of, the 0uter wa1ls and the main pipe5";
+    let quotes = [Quote::new(quote).from_source("lease")];
+    let verdict = |max_drift_percent| {
+        let options = QuoteOptions {
+            max_drift_percent,
+            ..QuoteOptions::default()
+        };
+        let checks = verify(&sources(), &quotes, &options, &mut || true).unwrap();
+        checks[0].verdict
+    };
+    assert_eq!(verdict(30), Verdict::Drifted);
+    assert!(!verdict(8).passes());
+}
+
+#[test]
+fn a_different_word_of_the_source_is_not_a_scanner_error() {
+    let mut source = Source::new("manual");
+    source.push_page(
+        1,
+        "The modern router has a small base. A modern modem costs more.",
+    );
+    let quote = Quote::new("The modem router has a small base").from_source("manual");
+    let checks = verify_all(&[source], &[quote]);
+    assert_eq!(checks[0].verdict, Verdict::Altered);
+    assert_eq!(checks[0].changes[0].source, "modern");
+    assert_eq!(checks[0].changes[0].quote, "modem");
+}
+
+#[test]
 fn a_place_must_be_the_place_of_the_quote() {
     let text = "A deposit of EUR 12,125 is due";
     let at = |place: Place| one(Quote::new(text).from_source("lease").at(place));

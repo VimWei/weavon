@@ -119,6 +119,14 @@ fn a_box_can_move_change_its_size_its_text_and_its_style() {
     let bbox = edited[0].new.as_ref().unwrap().bbox;
     assert_eq!(bbox, rect(72.0, 92.5, 157.0, 102.5));
 
+    let moved_and_edited = boxes(old(), with(text("Total due in June", 72.0, 400.0)));
+    assert_eq!(
+        shown(&moved_and_edited),
+        ["Total due in May>Total due in June"]
+    );
+    let moved = BoxEdit::Moved { dx: 0.0, dy: 300.0 };
+    assert_eq!(moved_and_edited[0].edits, [moved, BoxEdit::Content]);
+
     let mut run = line("Serif", 10.0, "Total due in May", point(72.0, 100.0));
     run.color = Color::Gray { level: 90 };
     let restyled = boxes(old(), with(PageItem::GlyphRun(run)));
