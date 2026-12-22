@@ -30,6 +30,9 @@ pub(super) struct PageBox {
     pub(super) one_style: bool,
     /// The sorted hashes of the words of the text.
     pub(super) words: Vec<u64>,
+    /// One bit for each word. Two texts with no common bit have no common
+    /// word.
+    pub(super) word_bits: u64,
 }
 
 impl PageBox {
@@ -150,6 +153,7 @@ fn text_box(runs: &[(u32, &GlyphRun)]) -> Option<PageBox> {
         one_style: styles == 1,
         text: Some(text),
         items: runs.iter().map(|(index, _)| *index).collect(),
+        word_bits: hashes.iter().fold(0, |bits, hash| bits | 1 << (hash % 64)),
         words: hashes,
     })
 }
@@ -222,6 +226,7 @@ fn path_box(index: u32, path: &VectorPath) -> PageBox {
         style: style.finish(),
         one_style: true,
         words: Vec::new(),
+        word_bits: 0,
     }
 }
 
@@ -239,6 +244,7 @@ fn image_box(index: u32, image: &PageImage) -> PageBox {
         style: 0,
         one_style: true,
         words: Vec::new(),
+        word_bits: 0,
     }
 }
 
@@ -278,5 +284,6 @@ fn annotation_box(index: u32, annotation: &Annotation) -> PageBox {
         style: 0,
         one_style: true,
         words: Vec::new(),
+        word_bits: 0,
     }
 }

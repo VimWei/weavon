@@ -314,6 +314,9 @@ impl Matcher<'_> {
         let mut pairs: Vec<(u32, f32, usize, usize)> = Vec::new();
         for &(a, x) in &old {
             for &(b, y) in new.iter().filter(|(_, y)| y.kind == x.kind) {
+                if x.word_bits & y.word_bits == 0 && x.bbox.intersect(y.bbox).is_none() {
+                    continue;
+                }
                 let overlap = (x.bbox.iou(y.bbox) * 100.0) as u32;
                 let words = dice_percent(&x.words, &y.words);
                 let is_near = overlap >= 50 || overlap >= 20 && on_one_line(x.bbox, y.bbox);
