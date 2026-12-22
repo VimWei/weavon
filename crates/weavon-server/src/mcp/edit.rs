@@ -1192,40 +1192,140 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn an_edit_in_place_keeps_a_save_made_during_the_undo_copy() {
-        let root = temp_root("edit-save-during-undo");
-        let (file, staged) = (root.join("a.md"), root.join("staged"));
-        std::fs::write(&file, TEXT).unwrap();
+    const SAVED: &str = "saved by a different program";
+
+    fn replace_with_change_during_undo(
+        root: &Path,
+        shown: &str,
+        path: &str,
+        change: impl FnOnce(),
+    ) -> String {
+        let (path, staged) = (root.join(path), root.join("staged"));
         std::fs::write(&staged, "new").unwrap();
-        let server = writer(&root);
+        let server = writer(root);
         let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
         let target = Target {
-            path: file.clone(),
-            shown: "a.md".to_owned(),
-            permissions: std::fs::metadata(&file).unwrap().permissions(),
+            permissions: std::fs::metadata(&path).unwrap().permissions(),
+            path,
+            shown: shown.to_owned(),
         };
-        let expected = Sha256Digest::of(TEXT.as_bytes());
         let replaced = server.replace_if_unchanged(
-            &expected,
+            &Sha256Digest::of(TEXT.as_bytes()),
             &target,
             &mut cx,
             |_| {
-                std::fs::write(&file, "saved by a different program").unwrap();
+                change();
                 Ok(())
             },
             |to| std::fs::rename(&staged, to),
             sync_folder,
         );
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "saved by a different program"
-        );
-        assert!(
-            format!("{replaced:?}").contains("E_ADDRESS_STALE"),
-            "{replaced:?}"
-        );
+        format!("{replaced:?}")
+    }
+
+    #[test]
+    fn an_edit_in_place_keeps_a_save_made_during_the_undo_copy() {
+        let root = temp_root("edit-save-during-undo");
+        let file = root.join("a.md");
+        std::fs::write(&file, TEXT).unwrap();
+        let replaced = replace_with_change_during_undo(&root, "a.md", "a.md", || {
+            std::fs::write(&file, SAVED).unwrap();
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SAVED);
+        assert!(replaced.contains("E_ADDRESS_STALE"), "{replaced}");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_in_place_keeps_a_save_when_a_link_to_its_folder_changes() {
+        let root = temp_root("edit-folder-link");
+        for folder in ["one", "two"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join("a.md"), TEXT).unwrap();
+        }
+        let link = root.join("link");
+        std::os::unix::fs::symlink("one", &link).unwrap();
+        let replaced = replace_with_change_during_undo(&root, "link/a.md", "one/a.md", || {
+            std::fs::write(root.join("one/a.md"), SAVED).unwrap();
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("two", &link).unwrap();
+        });
+        let text = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+        assert_eq!(text("one/a.md"), SAVED);
+        assert_eq!(text("two/a.md"), TEXT);
+        assert!(replaced.contains("E_ADDRESS_STALE"), "{replaced}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_in_place_refuses_a_file_that_becomes_a_link() {
+        let root = temp_root("edit-file-link");
+        let file = root.join("a.md");
+        std::fs::write(&file, TEXT).unwrap();
+        std::fs::write(root.join("other.md"), TEXT).unwrap();
+        let replaced = replace_with_change_during_undo(&root, "a.md", "a.md", || {
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink("other.md", &file).unwrap();
+        });
+        assert_eq!(
+            std::fs::read_link(&file).ok().as_deref(),
+            Some(Path::new("other.md"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("other.md")).unwrap(),
+            TEXT
+        );
+        assert!(replaced.contains("is not a readable file"), "{replaced}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_in_place_refuses_a_path_that_moves_outside_the_root() {
+        let dir = temp_root("edit-moved-outside");
+        let root = dir.join("root");
+        for folder in ["root/parent/folder", "outside/folder"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("a.md"), TEXT).unwrap();
+        }
+        let path = "parent/folder/a.md";
+        let replaced = replace_with_change_during_undo(&root, path, path, || {
+            std::fs::rename(root.join("parent"), root.join("moved")).unwrap();
+            std::os::unix::fs::symlink("../outside", root.join("parent")).unwrap();
+        });
+        for file in ["outside/folder/a.md", "root/moved/folder/a.md"] {
+            assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), TEXT);
+        }
+        assert!(replaced.contains("permission denied"), "{replaced}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_and_a_sync_open_only_a_real_folder_and_do_not_wait() {
+        use nix::sys::stat::Mode;
+        type Open = fn(&Path) -> bool;
+        let dir = temp_root("edit-real-folder");
+        let path = |name: &str| dir.join(name);
+        std::fs::create_dir(path("folder")).unwrap();
+        nix::unistd::mkfifo(&path("pipe"), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+        std::os::unix::fs::symlink("folder", path("folder-link")).unwrap();
+        std::os::unix::fs::symlink("pipe", path("pipe-link")).unwrap();
+        let sync: Open = |folder| sync_folder(folder).is_ok();
+        let lock: Open = |folder| FolderLock::take(folder, "a.md", &mut Context::pure()).is_ok();
+        for (function, open) in [("sync", sync), ("lock", lock)] {
+            let opened = ["folder", "folder-link", "pipe", "pipe-link"].map(|name| {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let folder = path(name);
+                std::thread::spawn(move || sender.send(open(&folder)));
+                receiver.recv_timeout(std::time::Duration::from_secs(10))
+            });
+            assert_eq!(opened, [true, false, false, false].map(Ok), "{function}");
+        }
+        assert_eq!(names(&path("folder")), [""; 0]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
