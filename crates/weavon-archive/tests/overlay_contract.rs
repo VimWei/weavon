@@ -74,6 +74,7 @@ fn the_entry_limit_applies_to_the_package_and_not_to_a_nested_archive() {
 
 const CASES: u64 = 2_000;
 const PLANTED_CASES: u64 = 20;
+const DATA_BYTES_TO_CHANGE: usize = 100;
 const MIMETYPE: &str = "mimetype";
 const NAMES: [&str; 6] = [
     MIMETYPE,
@@ -86,7 +87,12 @@ const NAMES: [&str; 6] = [
 const LOCAL_HEADER_LEN: usize = 30;
 const CENTRAL_OFFSET: std::ops::Range<usize> = 42..46;
 const END_LEN: usize = 22;
-const ZIP64_END_LEN: usize = 56 + 20 + END_LEN;
+const LOCATOR_LEN: usize = 20;
+const ZIP64_END_LEN: usize = 56 + LOCATOR_LEN + END_LEN;
+const UNIX_HOST: u16 = 3 << 8;
+const REGULAR_FILE: u32 = 0o100_644 << 16;
+const SOURCE_TIME: [u16; 2] = [0x6000, 0x5821];
+const DEFAULT_TIME: [u16; 2] = [0, 33];
 
 struct Rng(u64);
 
@@ -131,11 +137,12 @@ fn end_record(count: u16, directory: Option<(u32, u32)>) -> Vec<u8> {
     out
 }
 
-fn zip64_end_record(count: u32) -> Vec<u8> {
+fn zip64_end_record(count: u32, directory: Option<(u32, u32)>) -> Vec<u8> {
+    let (size, offset) = directory.unwrap_or_default();
     let mut out = b"PK\x06\x06".to_vec();
     u32s(&mut out, &[44, 0]);
-    u16s(&mut out, &[45, 45]);
-    u32s(&mut out, &[0, 0, count, 0, count, 0, 0, 0, 0, 0]);
+    u16s(&mut out, &[UNIX_HOST | 45, 45]);
+    u32s(&mut out, &[0, 0, count, 0, count, 0, size, 0, offset, 0]);
     out
 }
 
@@ -148,11 +155,18 @@ fn zip64_locator(record: usize) -> Vec<u8> {
 struct Part {
     name: &'static str,
     stored: bool,
+    start: usize,
     local: Vec<u8>,
     central_without_offset: Vec<u8>,
 }
 
-fn part(rng: &mut Rng, name: &'static str, precedes_end_record: bool, nested: &[u8]) -> Part {
+fn part(
+    rng: &mut Rng,
+    name: &'static str,
+    start: usize,
+    precedes_end_record: bool,
+    nested: &[u8],
+) -> Part {
     let mut stored = rng.one_in(2);
     let extra: &[u8] = if rng.one_in(3) {
         b"\x99\x99\x02\x00ab"
@@ -166,8 +180,8 @@ fn part(rng: &mut Rng, name: &'static str, precedes_end_record: bool, nested: &[
         1 => content.extend(&end_record(60_000, None)[..END_LEN - 2]),
         2 => content.extend(nested),
         3 if !precedes_end_record => {
-            content.splice(0..0, zip64_end_record(60_000));
-            comment = zip64_locator(LOCAL_HEADER_LEN + name.len() + extra.len());
+            content.splice(0..0, zip64_end_record(60_000, None));
+            comment = zip64_locator(start + LOCAL_HEADER_LEN + name.len() + extra.len());
             stored = true;
         }
         _ => {}
@@ -184,7 +198,8 @@ fn part(rng: &mut Rng, name: &'static str, precedes_end_record: bool, nested: &[
     let sizes = [crc.sum(), data.len() as u32, content.len() as u32];
     let descriptor = rng.one_in(3);
     let method = if stored { 0 } else { 8 };
-    let common = [20, u16::from(descriptor) << 3, method, 0x6000, 0x5821];
+    let [time, date] = SOURCE_TIME;
+    let common = [20, u16::from(descriptor) << 3, method, time, date];
     let names = [name.len() as u16, extra.len() as u16];
 
     let mut local = b"PK\x03\x04".to_vec();
@@ -207,6 +222,7 @@ fn part(rng: &mut Rng, name: &'static str, precedes_end_record: bool, nested: &[
     Part {
         name,
         stored,
+        start,
         local,
         central_without_offset: central,
     }
@@ -215,34 +231,78 @@ fn part(rng: &mut Rng, name: &'static str, precedes_end_record: bool, nested: &[
 fn parts(rng: &mut Rng, nested: &[u8]) -> Vec<Part> {
     let mut names = NAMES.to_vec();
     let count = rng.below(names.len() + 1);
+    let mut start = 9 * rng.below(2);
     (0..count)
         .map(|idx| {
             let name = names.remove(rng.below(names.len()));
-            part(rng, name, idx + 1 == count, nested)
+            let part = part(rng, name, start, idx + 1 == count, nested);
+            start += part.local.len() + rng.below(3);
+            part
         })
         .collect()
 }
 
-fn source(rng: &mut Rng, parts: &[Part]) -> Vec<u8> {
-    let prefix = if parts.is_empty() || rng.one_in(2) {
-        0
-    } else {
-        9
-    };
-    let mut out = vec![b'#'; prefix];
+fn source(parts: &[Part]) -> Vec<u8> {
+    let prefix = parts.first().map_or(0, |part| part.start);
+    let mut out = Vec::new();
     let mut directory = Vec::new();
     for part in parts {
         let mut central = part.central_without_offset.clone();
-        let offset = (out.len() - prefix) as u32;
+        let offset = (part.start - prefix) as u32;
         central[CENTRAL_OFFSET].copy_from_slice(&offset.to_le_bytes());
         directory.extend(central);
+        out.resize(part.start, b'#');
         out.extend(&part.local);
-        out.resize(out.len() + rng.below(3), b'#');
     }
     let place = (directory.len() as u32, (out.len() - prefix) as u32);
     out.extend(directory);
     out.extend(end_record(parts.len() as u16, Some(place)));
     out
+}
+
+/// The local and central headers that the writer gives a new part. The
+/// offset in the central header is zero.
+fn new_headers(
+    name: &str,
+    stored: bool,
+    time: [u16; 2],
+    data: &[u8],
+    bytes: &[u8],
+) -> [Vec<u8>; 2] {
+    let mut crc = Crc::new();
+    crc.update(bytes);
+    let (version, method) = if stored { (10, 0) } else { (20, 8) };
+    let mut common = Vec::new();
+    u16s(&mut common, &[version, 0, method, time[0], time[1]]);
+    u32s(
+        &mut common,
+        &[crc.sum(), data.len() as u32, bytes.len() as u32],
+    );
+    u16s(&mut common, &[name.len() as u16, 0]);
+
+    let local = [b"PK\x03\x04", &common[..], name.as_bytes()].concat();
+    let mut central = b"PK\x01\x02".to_vec();
+    u16s(&mut central, &[UNIX_HOST | version]);
+    central.extend(common);
+    u16s(&mut central, &[0, 0, 0]);
+    u32s(&mut central, &[REGULAR_FILE, 0]);
+    central.extend(name.as_bytes());
+    [local, central]
+}
+
+/// The bytes after a central directory of `count` entries. A ZIP64 record
+/// and its locator separate a comment that looks like a locator from the end
+/// record.
+fn tail(count: usize, directory: &[u8], start: usize) -> Vec<u8> {
+    let place = Some((directory.len() as u32, start as u32));
+    let end = end_record(count as u16, place);
+    let last = directory.len().saturating_sub(LOCATOR_LEN);
+    if !directory[last..].starts_with(b"PK\x06\x07") {
+        return end;
+    }
+    let record = zip64_end_record(count as u32, place);
+    let locator = zip64_locator(start + directory.len());
+    [record, locator, end].concat()
 }
 
 #[derive(Debug, Clone)]
@@ -344,40 +404,40 @@ impl<'a> Model<'a> {
         if archive.entry_names() != expected.iter().map(|entry| entry.0).collect::<Vec<_>>() {
             return Err(format!("the parts are {:?}", archive.entry_names()));
         }
-        let (mut at, mut directory_len) = (0, 0);
+        let count = expected.len();
+        let (mut at, mut directory) = (0, Vec::new());
         for (idx, (name, stored, part, state)) in expected.into_iter().enumerate() {
             let entry = archive.raw_entry(idx).map_err(fail)?;
-            if entry.local_header_offset() != at as u64 {
-                return Err(format!("{name} does not start at {at}"));
-            }
-            if (entry.method() == 0) != stored {
-                return Err(format!("{name} has the method {}", entry.method()));
-            }
-            directory_len += entry.central_header().len();
-            match (state, part) {
+            let local = &output.bytes[at..];
+            let (mut central, len) = match (state, part) {
                 (State::Kept, Some(part)) => {
-                    let mut central = entry.central_header().to_vec();
-                    central[CENTRAL_OFFSET].fill(0);
-                    if !output.bytes[at..].starts_with(&part.local)
-                        || central != part.central_without_offset
-                    {
+                    if !local.starts_with(&part.local) {
                         return Err(format!("{name} does not keep its bytes"));
                     }
-                    at += part.local.len();
+                    (part.central_without_offset.clone(), part.local.len())
                 }
                 (State::New(bytes), _) => {
+                    let time = part.map_or(DEFAULT_TIME, |_| SOURCE_TIME);
+                    let data = entry.data();
+                    let [header, central] = new_headers(name, stored, time, data, &bytes);
+                    if !local.starts_with(&[&header, data].concat()) {
+                        return Err(format!("{name} has a wrong local header"));
+                    }
                     if archive.read_index(idx).map_err(fail)? != bytes {
                         return Err(format!("{name} does not have its new bytes"));
                     }
-                    at += entry.local_header().len() + entry.data().len();
+                    (central, header.len() + data.len())
                 }
                 _ => return Err(format!("{name} is not a part")),
-            }
+            };
+            central[CENTRAL_OFFSET].copy_from_slice(&(at as u32).to_le_bytes());
+            directory.extend(central);
+            at += len;
         }
-        match output.bytes.len() - at - directory_len {
-            END_LEN | ZIP64_END_LEN => Ok(()),
-            len => Err(format!("{len} bytes follow the central directory")),
+        if output.bytes[at..] != [&directory[..], &tail(count, &directory, at)].concat() {
+            return Err("the bytes after the last part differ".into());
         }
+        Ok(())
     }
 }
 
@@ -391,7 +451,7 @@ impl Case {
     fn new(seed: u64, nested: &[u8]) -> Self {
         let mut rng = Rng(seed);
         let parts = parts(&mut rng, nested);
-        let source = source(&mut rng, &parts);
+        let source = source(&parts);
         let edits = edits(&mut rng);
         Self {
             parts,
@@ -419,16 +479,52 @@ impl Case {
     }
 }
 
+fn names_a_zip64_record(bytes: &[u8], locator: &[u8]) -> bool {
+    let target = u32::from_le_bytes(locator[8..12].try_into().unwrap());
+    bytes
+        .get(target as usize..)
+        .is_some_and(|record| record.starts_with(b"PK\x06\x06"))
+}
+
+/// The part of a written package before its ZIP64 tail, if it has one.
+fn before_zip64_tail(bytes: &[u8]) -> Option<&[u8]> {
+    let (package, tail) = bytes.split_at_checked(bytes.len().checked_sub(ZIP64_END_LEN)?)?;
+    tail.starts_with(b"PK\x06\x06").then_some(package)
+}
+
+#[test]
+fn each_locator_in_a_source_comment_names_the_record_in_its_part() {
+    let mut later_parts = 0;
+    for seed in 0..CASES {
+        let case = Case::new(seed, &[]);
+        for (idx, part) in case.parts.iter().enumerate() {
+            let central = &part.central_without_offset;
+            let comment = &central[central.len().saturating_sub(LOCATOR_LEN)..];
+            if comment.starts_with(b"PK\x06\x07") {
+                assert!(names_a_zip64_record(&case.source, comment), "seed {seed}");
+                later_parts += usize::from(idx > 0);
+            }
+        }
+    }
+    assert!(later_parts > 0);
+}
+
 #[test]
 fn random_edits_give_the_package_of_the_model() {
     let nested = package(257, &[]);
     let (mut fits, mut too_many) = (0, 0);
+    let (mut zip64_tails, mut misleading_comments) = (0, 0);
     for seed in 0..CASES {
         let case = Case::new(seed, &nested);
         let (model, output) = case.write(LIMITS);
         let output = output.unwrap();
         if let Err(fault) = model.check(&output, LIMITS) {
             panic!("seed {seed}, {:?}: {fault}", case.edits);
+        }
+        if let Some(package) = before_zip64_tail(&output.bytes) {
+            let comment = &package[package.len() - LOCATOR_LEN..];
+            zip64_tails += 1;
+            misleading_comments += usize::from(names_a_zip64_record(&output.bytes, comment));
         }
 
         let tight = ArchiveLimits {
@@ -450,16 +546,22 @@ fn random_edits_give_the_package_of_the_model() {
         }
     }
     assert!(fits > 0 && too_many > 0);
+    assert!(misleading_comments > 0 && zip64_tails > misleading_comments);
 }
 
 #[test]
 fn the_model_finds_each_planted_fault() {
     let nested = package(257, &[]);
-    let (mut kept_bytes, mut edited) = (0, 0);
-    for seed in 0..PLANTED_CASES {
+    let (mut changed_bytes, mut edited, mut zip64_tails) = (0, 0, 0);
+    for seed in 0..CASES {
         let case = Case::new(seed, &nested);
         let (model, output) = case.write(LIMITS);
         let output = output.unwrap();
+        let has_zip64_tail = before_zip64_tail(&output.bytes).is_some();
+        if seed >= PLANTED_CASES && !has_zip64_tail {
+            continue;
+        }
+        zip64_tails += usize::from(has_zip64_tail);
         assert_eq!(model.check(&output, LIMITS), Ok(()));
         let finds = |fault: &str, plant: &dyn Fn(&mut OverlayOutput)| {
             let mut faulty = output.clone();
@@ -471,6 +573,15 @@ fn the_model_finds_each_planted_fault() {
         };
         finds("a wrong count of kept parts", &|output| {
             output.kept_count += 1;
+        });
+        finds("a wrong list of changed parts", &|output| {
+            output.changed_parts.push("x".into());
+        });
+        finds("a wrong list of added parts", &|output| {
+            output.added_parts.push("x".into());
+        });
+        finds("a wrong list of removed parts", &|output| {
+            output.removed_parts.push("x".into());
         });
         finds("a byte in front of the package", &|output| {
             output.bytes.insert(0, b'#');
@@ -492,22 +603,22 @@ fn the_model_finds_each_planted_fault() {
         }
 
         let written = Archive::open(&output.bytes, LIMITS).unwrap();
+        let mut at = 0;
+        let mut checked = Vec::new();
         for entry in written.raw_entries() {
             let entry = entry.unwrap();
-            let name = std::str::from_utf8(entry.name()).unwrap();
-            let is_kept =
-                |(part, state): &(&Part, State)| part.name == name && matches!(state, State::Kept);
-            let Some((part, _)) = model.source.iter().find(|part| is_kept(part)) else {
-                continue;
-            };
-            let start = entry.local_header_offset() as usize;
-            for at in start..start + part.local.len().min(100) {
-                finds("a changed byte of a kept part", &|output| {
-                    output.bytes[at] ^= 1;
-                });
-                kept_bytes += 1;
-            }
+            let descriptor = entry.data_descriptor().unwrap_or_default();
+            let data = at + entry.local_header().len();
+            let end = data + entry.data().len();
+            checked.extend(at..end.min(data + DATA_BYTES_TO_CHANGE));
+            checked.extend(end..end + descriptor.len());
+            at = end + descriptor.len();
+        }
+        checked.extend(at..output.bytes.len());
+        for at in checked {
+            finds("a changed byte", &|output| output.bytes[at] ^= 1);
+            changed_bytes += 1;
         }
     }
-    assert!(kept_bytes > 1_000 && edited > 10);
+    assert!(changed_bytes > 1_000 && edited > 10 && zip64_tails > 0);
 }

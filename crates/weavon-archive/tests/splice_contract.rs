@@ -1,11 +1,7 @@
 //! The contract of [`Splices`] against a reference model that looks at one
 //! input byte at a time and does no offset arithmetic.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "a broken fixture stops the test"
-)]
+#![allow(clippy::unwrap_used, reason = "a broken fixture stops the test")]
 
 use std::ops::Range;
 
@@ -13,11 +9,28 @@ use weavon_archive::xml::{Splice, SpliceError, Splices};
 
 const INPUT: &[u8] = b"abcd";
 
-#[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-    Output(Vec<u8>),
-    OutOfBounds,
-    Overlap,
+/// The result of each push, and the output of the edits that are in the set.
+#[derive(Clone)]
+struct Run {
+    pushes: Vec<Result<(), SpliceError>>,
+    output: Vec<u8>,
+}
+
+fn run(input: &[u8], edits: &[Splice]) -> Run {
+    let mut splices = Splices::new(input.len());
+    let pushes = edits
+        .iter()
+        .map(|edit| {
+            let before = splices.clone();
+            let result = splices.push(edit.clone());
+            assert_eq!(splices == before, result.is_err(), "{edits:?}");
+            result
+        })
+        .collect();
+    Run {
+        pushes,
+        output: splices.apply(input).unwrap(),
+    }
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -27,138 +40,244 @@ fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
         || (b.is_empty() && inside(b.start, a))
 }
 
-fn model(edits: &[Splice]) -> Outcome {
-    for (idx, edit) in edits.iter().enumerate() {
-        if edit.range.start > edit.range.end || edit.range.end > INPUT.len() {
-            return Outcome::OutOfBounds;
-        }
-        if edits[..idx]
-            .iter()
-            .any(|existing| overlaps(&existing.range, &edit.range))
-        {
-            return Outcome::Overlap;
-        }
-    }
+fn model_output(input: &[u8], edits: &[&Splice]) -> Vec<u8> {
     let mut out = Vec::new();
-    for at in 0..=INPUT.len() {
-        let starting = edits.iter().filter(|edit| edit.range.start == at);
-        let (insertions, replacements): (Vec<_>, Vec<_>) =
+    for at in 0..=input.len() {
+        let starting = edits.iter().copied().filter(|edit| edit.range.start == at);
+        let (insertions, replacements): (Vec<&Splice>, Vec<&Splice>) =
             starting.partition(|edit| edit.range.is_empty());
         for edit in insertions.into_iter().chain(replacements) {
             out.extend_from_slice(&edit.bytes);
         }
         if !edits.iter().any(|edit| edit.range.contains(&at)) {
-            out.extend(INPUT.get(at));
+            out.extend(input.get(at));
         }
     }
-    Outcome::Output(out)
+    out
 }
 
-fn splices(edits: &[Splice]) -> Outcome {
-    let mut splices = Splices::new(INPUT.len());
-    for edit in edits {
-        match splices.push(edit.clone()) {
-            Ok(()) => {}
-            Err(SpliceError::OutOfBounds { .. }) => return Outcome::OutOfBounds,
-            Err(SpliceError::Overlap { .. }) => return Outcome::Overlap,
-            Err(error) => panic!("{edits:?}: {error}"),
+fn agrees_with_the_model(input: &[u8], edits: &[Splice], run: &Run) -> bool {
+    let mut added: Vec<&Splice> = Vec::new();
+    for (edit, result) in edits.iter().zip(&run.pushes) {
+        let out_of_bounds = edit.range.start > edit.range.end || edit.range.end > input.len();
+        let mut overlapping = added
+            .iter()
+            .map(|existing| &existing.range)
+            .filter(|existing| !out_of_bounds && overlaps(existing, &edit.range))
+            .peekable();
+        let agrees = match result {
+            Ok(()) => !out_of_bounds && overlapping.peek().is_none(),
+            Err(SpliceError::OutOfBounds { range, len }) => {
+                out_of_bounds && *range == edit.range && *len == input.len()
+            }
+            Err(SpliceError::Overlap { range, existing }) => {
+                *range == edit.range && overlapping.any(|overlapping| overlapping == existing)
+            }
+            Err(_) => false,
+        };
+        if !agrees {
+            return false;
+        }
+        if result.is_ok() {
+            added.push(edit);
         }
     }
-    Outcome::Output(splices.apply(INPUT).unwrap())
+    run.pushes.len() == edits.len() && run.output == model_output(input, &added)
 }
 
-fn each_sequence(ranges: &[Range<usize>], len: usize, visit: &mut impl FnMut(&[Splice])) {
+fn each_sequence(edits: &[Splice], len: usize, visit: &mut impl FnMut(&[Splice])) {
     fn extend(
-        ranges: &[Range<usize>],
+        edits: &[Splice],
         len: usize,
-        edits: &mut Vec<Splice>,
+        sequence: &mut Vec<Splice>,
         visit: &mut impl FnMut(&[Splice]),
     ) {
-        if edits.len() == len {
-            return visit(edits);
+        if sequence.len() == len {
+            return visit(sequence);
         }
-        for range in ranges {
-            let place = edits.len().to_string();
-            edits.push(Splice {
-                range: range.clone(),
-                bytes: place.into_bytes(),
-            });
-            extend(ranges, len, edits, visit);
-            edits.pop();
+        for edit in edits {
+            let mut edit = edit.clone();
+            if !edit.bytes.is_empty() {
+                edit.bytes = sequence.len().to_string().into_bytes();
+            }
+            sequence.push(edit);
+            extend(edits, len, sequence, visit);
+            sequence.pop();
         }
     }
-    extend(ranges, len, &mut Vec::new(), visit);
+    extend(edits, len, &mut Vec::new(), visit);
 }
 
-fn ranges(points: &[usize]) -> Vec<Range<usize>> {
-    points
-        .iter()
-        .flat_map(|&start| points.iter().map(move |&end| start..end))
-        .collect()
+/// One edit for each pair of `points` and each of `new_bytes`.
+fn edits(points: &[usize], new_bytes: &[&[u8]]) -> Vec<Splice> {
+    let mut edits = Vec::new();
+    for &start in points {
+        for &end in points {
+            edits.extend(new_bytes.iter().map(|bytes| Splice {
+                range: start..end,
+                bytes: bytes.to_vec(),
+            }));
+        }
+    }
+    edits
 }
 
-fn valid_ranges() -> Vec<Range<usize>> {
-    let mut valid = ranges(&[0, 1, 2, 3, 4]);
-    valid.retain(|range| range.start <= range.end);
-    valid
+fn in_bounds(new_bytes: &[&[u8]]) -> Vec<Splice> {
+    let mut edits = edits(&[0, 1, 2, 3, 4], new_bytes);
+    edits.retain(|edit| edit.range.start <= edit.range.end);
+    edits
 }
 
-fn differences(run: impl Fn(&[Splice]) -> Outcome) -> usize {
-    let mut count = 0;
-    each_sequence(&valid_ranges(), 3, &mut |edits| {
-        count += usize::from(run(edits) != model(edits));
+fn check(input: &[u8], edits: &[Splice], len: usize) {
+    each_sequence(edits, len, &mut |edits| {
+        let run = run(input, edits);
+        assert!(
+            agrees_with_the_model(input, edits, &run),
+            "{edits:?}: {:?}, {:?}",
+            run.pushes,
+            run.output
+        );
     });
-    count
 }
 
 #[test]
 fn each_short_sequence_of_edits_gives_the_result_of_the_model() {
-    for len in 0..=4 {
-        each_sequence(&valid_ranges(), len, &mut |edits| {
-            assert_eq!(splices(edits), model(edits), "{edits:?}");
-        });
+    for len in 0..=3 {
+        check(INPUT, &in_bounds(&[b"", b"new"]), len);
     }
+    check(INPUT, &in_bounds(&[b"new"]), 4);
 }
 
 #[test]
 fn each_range_of_extreme_positions_gives_the_result_of_the_model() {
     let points = [0, 2, 4, 5, usize::MAX - 1, usize::MAX];
     for len in 1..=2 {
-        each_sequence(&ranges(&points), len, &mut |edits| {
-            assert_eq!(splices(edits), model(edits), "{edits:?}");
-        });
+        check(INPUT, &edits(&points, &[b"", b"new"]), len);
     }
 }
 
 #[test]
-fn the_model_finds_each_planted_fault() {
-    assert_eq!(differences(splices), 0);
+fn edits_of_an_empty_input_give_the_result_of_the_model() {
+    for len in 0..=3 {
+        check(b"", &edits(&[0, 1, usize::MAX], &[b"", b"new"]), len);
+    }
+}
 
-    let last_edit_first = |edits: &[Splice]| {
-        let mut reversed = edits.to_vec();
-        reversed.reverse();
-        splices(&reversed)
-    };
-    let range_one_byte_short = |edits: &[Splice]| {
-        let mut short = edits.to_vec();
-        for edit in &mut short {
-            edit.range.end = edit.range.end.max(edit.range.start + 1) - 1;
+#[test]
+fn an_input_with_a_different_length_is_an_error() {
+    for edit in in_bounds(&[b"", b"new"]) {
+        let mut splices = Splices::new(INPUT.len());
+        splices.push(edit).unwrap();
+        for input in [&b""[..], b"abc", b"abcde"] {
+            assert_eq!(
+                splices.clone().apply(input),
+                Err(SpliceError::InputLength {
+                    expected: INPUT.len(),
+                    actual: input.len()
+                })
+            );
         }
-        splices(&short)
-    };
-    let last_byte_lost = |edits: &[Splice]| match splices(edits) {
-        Outcome::Output(mut out) => {
-            out.pop();
-            Outcome::Output(out)
+    }
+}
+
+#[test]
+fn positions_count_bytes_and_can_split_a_character() {
+    let input = "a\u{ef}\u{8a9e}";
+    let points: Vec<usize> = (0..=input.len()).collect();
+    let (mut valid, mut split) = (0, 0);
+    for edit in edits(&points, &["\u{e9}".as_bytes()]) {
+        let Range { start, end } = edit.range;
+        if start > end {
+            continue;
         }
-        rejected => rejected,
+        let edits = [edit];
+        let run = run(input.as_bytes(), &edits);
+        assert!(agrees_with_the_model(input.as_bytes(), &edits, &run));
+        let on_boundaries = input.is_char_boundary(start) && input.is_char_boundary(end);
+        assert_eq!(
+            std::str::from_utf8(&run.output).is_ok(),
+            on_boundaries,
+            "{start}..{end}"
+        );
+        *(if on_boundaries {
+            &mut valid
+        } else {
+            &mut split
+        }) += 1;
+    }
+    assert!(valid > 0 && split > 0);
+}
+
+#[test]
+fn the_model_finds_each_planted_fault() {
+    let differences = |plant: &dyn Fn(&[Splice]) -> Run| {
+        let mut count = 0;
+        each_sequence(&in_bounds(&[b"", b"new"]), 2, &mut |edits| {
+            count += usize::from(!agrees_with_the_model(INPUT, edits, &plant(edits)));
+        });
+        count
     };
-    let overlap_ignored = |edits: &[Splice]| match splices(edits) {
-        Outcome::Overlap => splices(&edits[..1]),
-        other => other,
+    let with_output = |edits: &[Splice], change: fn(&mut Vec<u8>)| {
+        let mut run = run(INPUT, edits);
+        change(&mut run.output);
+        run
     };
-    assert_ne!(differences(last_edit_first), 0);
-    assert_ne!(differences(range_one_byte_short), 0);
-    assert_ne!(differences(last_byte_lost), 0);
-    assert_ne!(differences(overlap_ignored), 0);
+    let with_error = |edits: &[Splice], change: fn(&mut SpliceError)| {
+        let mut run = run(INPUT, edits);
+        run.pushes
+            .iter_mut()
+            .filter_map(|result| result.as_mut().err())
+            .for_each(change);
+        run
+    };
+    assert_eq!(differences(&|edits| run(INPUT, edits)), 0);
+
+    assert_ne!(
+        differences(&|edits| {
+            let mut reversed = edits.to_vec();
+            reversed.reverse();
+            run(INPUT, &reversed)
+        }),
+        0
+    );
+    assert_ne!(
+        differences(&|edits| {
+            let mut short = edits.to_vec();
+            for edit in &mut short {
+                edit.range.end = edit.range.end.max(edit.range.start + 1) - 1;
+            }
+            run(INPUT, &short)
+        }),
+        0
+    );
+    assert_ne!(
+        differences(&|edits| with_output(edits, |output| output
+            .truncate(output.len().saturating_sub(1)))),
+        0
+    );
+    assert_ne!(
+        differences(&|edits| Run {
+            pushes: vec![Ok(()); edits.len()],
+            ..run(INPUT, edits)
+        }),
+        0
+    );
+    assert_ne!(
+        differences(&|edits| with_error(edits, |error| {
+            if let SpliceError::Overlap { range, existing } = error {
+                std::mem::swap(range, existing);
+            }
+        })),
+        0
+    );
+    assert_ne!(
+        differences(&|edits| {
+            let mut kept = run(INPUT, edits);
+            if kept.pushes.iter().any(Result::is_err) {
+                kept.output = run(INPUT, &edits[1..]).output;
+            }
+            kept
+        }),
+        0
+    );
 }
