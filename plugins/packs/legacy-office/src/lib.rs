@@ -6,6 +6,7 @@
 //! | --- | --- | --- |
 //! | Word `.doc` (MS-DOC) | `WordDocument` | the headings, paragraphs, lists, tables, links, notes, and text boxes |
 //! | Excel `.xls` (MS-XLS, BIFF8) | `Workbook` or `Book` | a level 2 heading and a table for each worksheet |
+//! | PowerPoint `.ppt` (MS-PPT) | `PowerPoint Document` | a level 2 heading for each slide, its text and tables, and a `notes` division |
 //!
 //! Each reader follows the Microsoft Open Specifications. It checks each
 //! offset and each count of the file against the bytes that the file has,
@@ -20,6 +21,7 @@ mod doc;
 mod flow;
 mod grid;
 mod inline;
+mod ppt;
 mod summary;
 mod symbol;
 mod xls;
@@ -63,6 +65,8 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
         xls::write(&container, name, output)
     } else if container.has(doc::STREAM) {
         doc::write(&container, output)
+    } else if container.has(ppt::STREAM) {
+        ppt::write(&container, output)
     } else {
         Err(Failure::UnknownFormat)
     }

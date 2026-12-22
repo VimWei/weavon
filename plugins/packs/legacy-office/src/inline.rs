@@ -39,6 +39,10 @@ struct Run {
 pub(crate) struct Runs(Vec<Run>);
 
 impl Runs {
+    pub(crate) fn push(&mut self, ch: char, style: Style, link: Option<&Rc<str>>) {
+        self.push_str(ch.encode_utf8(&mut [0; 4]), style, link);
+    }
+
     pub(crate) fn push_str(&mut self, text: &str, style: Style, link: Option<&Rc<str>>) {
         if text.is_empty() {
             return;
