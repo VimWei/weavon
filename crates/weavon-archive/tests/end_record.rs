@@ -327,3 +327,82 @@ fn an_overlay_copies_an_archive_with_a_zip64_tail() {
     let overlay = ArchiveOverlay::open(&bytes, limits(1)).unwrap();
     assert_eq!(overlay.write().unwrap().bytes, bytes);
 }
+
+fn stored_parts(count: usize) -> Vec<u8> {
+    let mut writer = ArchiveWriter::new();
+    for idx in 0..count {
+        writer.write_stored(&idx.to_string(), b"").unwrap();
+    }
+    writer.finish().unwrap()
+}
+
+fn with_comment(bytes: &[u8], comment: &[u8]) -> Vec<u8> {
+    let len = (comment.len() as u16).to_le_bytes();
+    let bytes = changed(bytes, bytes.len() - 2, &len);
+    [&bytes, comment].concat()
+}
+
+fn too_many(count: usize, limit: usize) -> Result<Vec<String>, ArchiveError> {
+    Err(ArchiveError::TooManyEntries { count, limit })
+}
+
+const NO_DIRECTORY: Directory = Directory {
+    count: 60_000,
+    size: 0,
+    offset: 0,
+};
+
+#[test]
+fn an_end_record_in_the_archive_comment_does_not_count_toward_the_entry_limit() {
+    let comment = end_record(NO_DIRECTORY, b"");
+    let bytes = with_comment(&stored_parts(1), &comment);
+    let archive = Archive::open(&bytes, limits(100)).unwrap();
+    assert_eq!(archive.entry_names(), ["0"]);
+    assert_eq!(archive.comment(), Some(&comment[..]));
+
+    let bytes = with_comment(&stored_parts(3), &comment);
+    assert_eq!(names(&bytes, limits(3)).unwrap().len(), 3);
+    assert_eq!(names(&bytes, limits(2)), too_many(3, 2));
+}
+
+#[test]
+fn a_nested_archive_does_not_replace_an_archive_above_the_entry_limit() {
+    let nested = stored_parts(1);
+    for tail in [&b""[..], b"#"] {
+        let bytes = [&nested, &end_record(NO_DIRECTORY, b"")[..], tail].concat();
+        assert_eq!(names(&bytes, limits(100)), too_many(60_000, 100));
+    }
+}
+
+#[test]
+fn the_entry_limit_applies_to_each_count_of_the_end_record() {
+    let empty = stored_parts(0);
+    assert_eq!(names(&empty, limits(0)), Ok(Vec::new()));
+    let one = stored_parts(1);
+    assert_eq!(names(&one, limits(0)), too_many(1, 0));
+
+    let two = stored_parts(2);
+    let count_on_disk = two.len() - END_LEN + 8;
+    let two = changed(&two, count_on_disk, &[0, 0]);
+    assert_eq!(names(&two, limits(1)), too_many(2, 1));
+    assert_eq!(names(&two, limits(2)).unwrap().len(), 2);
+}
+
+#[test]
+fn the_entry_limit_applies_at_the_first_count_that_needs_a_zip64_record() {
+    for (count, tail_len) in [
+        (65_534, END_LEN),
+        (65_535, RECORD_LEN + LOCATOR_LEN + END_LEN),
+    ] {
+        let bytes = stored_parts(count);
+        assert_eq!(names(&bytes, limits(count)).unwrap().len(), count);
+        assert_eq!(names(&bytes, limits(count - 1)), too_many(count, count - 1));
+        let tail = bytes.len() - tail_len;
+        let signature = if tail_len == END_LEN {
+            b"PK\x05\x06"
+        } else {
+            b"PK\x06\x06"
+        };
+        assert_eq!(&bytes[tail..tail + 4], signature, "{count}");
+    }
+}
