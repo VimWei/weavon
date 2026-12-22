@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::asn1::oid;
-use crate::asn1::writer::sequence;
+use crate::asn1::writer::{self, sequence};
 use crate::crypto::{BuiltinVerifier, Curve, Ed25519Backend, HashAlgorithm, PublicKey};
 use crate::x509::{PathError, TrustAnchors};
 
@@ -213,6 +213,90 @@ fn a_malformed_key_does_not_pass() {
         BuiltinVerifier.verify(&key, salt_too_long, MESSAGE, &signature),
         Err(Invalid)
     );
+}
+
+/// The block that an RSA signature with 2048 bits must open to (RFC 8017,
+/// 9.2), when the hash algorithm has these `parameters`.
+fn pkcs1_block(message: &[u8], parameters: &[u8]) -> Vec<u8> {
+    let hash = HashAlgorithm::Sha256;
+    let algorithm = sequence(&[&writer::oid(hash.oid()), parameters]);
+    let info = sequence(&[&algorithm, &writer::octets(&hash.digest(message))]);
+    let filler = vec![0xFF; 256 - 3 - info.len()];
+    [&[0, 1], &filler[..], &[0], &info].concat()
+}
+
+#[test]
+fn zeros_in_front_do_not_change_an_rsa_key() {
+    let PublicKey::Rsa { modulus, exponent } = certificate("rsa").public_key().clone() else {
+        panic!("the certificate has an RSA key");
+    };
+    let signature = SignedData::from_der(&data("rsa-pkcs1.p7s")).unwrap().signer;
+    let signed = signature.attributes.unwrap().signed;
+    let verify = |modulus: &[u8], exponent: &[u8], algorithm, message: &[u8], signature: &[u8]| {
+        let (modulus, exponent) = (modulus.to_vec(), exponent.to_vec());
+        let key = PublicKey::Rsa { modulus, exponent };
+        BuiltinVerifier.verify(&key, algorithm, message, signature)
+    };
+    let with_zeros = |number: &[u8]| [&[0; 3], number].concat();
+    let long_key = (with_zeros(&modulus), with_zeros(&exponent));
+    assert_eq!(
+        verify(&long_key.0, &long_key.1, RSA, &signed, &signature.signature),
+        Ok(())
+    );
+
+    let block = pkcs1_block(MESSAGE, &writer::null());
+    for exponent in [&[1][..], &[0, 1], &[0, 0, 0, 1], &[0], &[0, 0], &[0, 2]] {
+        let found = verify(&modulus, exponent, RSA, MESSAGE, &block);
+        assert_eq!(found, Err(VerifyError::Unsupported), "{exponent:?}");
+    }
+}
+
+#[test]
+fn a_short_rsa_modulus_with_zeros_in_front_is_too_weak() {
+    let pss = SignatureAlgorithm::RsaPss {
+        hash: HashAlgorithm::Sha256,
+        salt_len: 32,
+    };
+    let short = [&[0; 256][..], &[1, 1]].concat();
+    for algorithm in [pss, RSA] {
+        for modulus in [&short[..], &[0; 256], &[0; 2048]] {
+            let key = PublicKey::Rsa {
+                modulus: modulus.to_vec(),
+                exponent: vec![3],
+            };
+            let found = BuiltinVerifier.verify(&key, algorithm, MESSAGE, &[0, 1]);
+            assert_eq!(found, Err(VerifyError::WeakKey), "{algorithm:?}");
+        }
+    }
+}
+
+/// The number `signature` is 3 * 2^681, so its cube is 27 * 2^2043. With the
+/// modulus `cube - block`, the signature opens to `block`.
+#[test]
+fn an_rsa_signature_names_its_hash_with_a_null_parameter() {
+    let hash = HashAlgorithm::Sha256;
+    let mut messages = (0u8..).map(|byte| [byte]);
+    let message = messages
+        .find(|message| hash.digest(message)[31] % 2 == 1)
+        .unwrap();
+    let mut signature = [0; 256];
+    signature[256 - 86] = 3 << 1;
+    let verify = |parameters: &[u8]| {
+        let mut modulus = vec![0u8; 256];
+        modulus[0] = 27 << 3;
+        let mut borrow = 0;
+        let block = pkcs1_block(&message, parameters);
+        for (digit, part) in modulus.iter_mut().zip(block).rev() {
+            let rest = 0x100 + i32::from(*digit) - i32::from(part) - borrow;
+            *digit = rest as u8;
+            borrow = i32::from(rest < 0x100);
+        }
+        let exponent = vec![3];
+        let key = PublicKey::Rsa { modulus, exponent };
+        BuiltinVerifier.verify(&key, RSA, &message, &signature)
+    };
+    assert_eq!(verify(&writer::null()), Ok(()));
+    assert_eq!(verify(&[]), Err(VerifyError::Invalid));
 }
 
 #[test]

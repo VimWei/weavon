@@ -2,7 +2,7 @@ use super::common::*;
 use weavon_cos::CosLimits;
 use weavon_trust::{
     BrokenReason, ByteRangeError, Certificate, ChangeKind, CheckOptions, FindingKind,
-    HashAlgorithm, Integrity, KeyBackend, PathError, Permission, SignatureAlgorithm,
+    HashAlgorithm, Integrity, KeyBackend, PathError, Permission, PublicKey, SignatureAlgorithm,
     SignatureDraft, SignatureKind, SigningPolicy, Trust, TrustAnchors, TrustError,
     UnverifiedReason, Verdict, check_signatures,
 };
@@ -345,6 +345,45 @@ fn a_key_that_does_not_fit_is_refused() {
     let short_key = "the key is too short";
     assert_eq!(refusal(rsa, &["rsa1024.der"], policy), short_key);
     assert_eq!(refusal(ed25519, &[], policy), "the key has no certificate");
+}
+
+#[test]
+fn a_key_of_an_unknown_type_is_refused() {
+    let file = Base::contract().build();
+    let prepared = SignatureDraft::new("first", SIGNED_AT)
+        .prepare(&file, &CosLimits::default())
+        .unwrap();
+    let p256_curve = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7];
+    let ed25519_key = [0x2B, 0x65, 0x70, 3, 33, 0];
+    let mut allows_p256 = SigningPolicy::default();
+    allows_p256.allow_p256 = true;
+    for (name, key_type, algorithm) in [
+        (
+            "p256.der",
+            &p256_curve[..],
+            SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha256),
+        ),
+        ("signer.der", &ed25519_key, SignatureAlgorithm::Ed25519),
+    ] {
+        let mut certificate = data(name);
+        let mut windows = certificate.windows(key_type.len());
+        let at = windows.position(|window| window == key_type).unwrap();
+        certificate[at + 2] ^= 1;
+        let parsed = Certificate::from_der(&certificate).unwrap();
+        assert!(matches!(parsed.public_key(), PublicKey::Other(_)), "{name}");
+        for policy in [SigningPolicy::default(), allows_p256] {
+            let key = MisfitKey(algorithm, vec![certificate.clone()]);
+            let signed = prepared.clone().sign(&key, policy);
+            let reason = signed.map(|file| file.len()).unwrap_err();
+            assert!(
+                matches!(
+                    reason,
+                    TrustError::Refused("the type of the key is not supported")
+                ),
+                "{name}, {reason}"
+            );
+        }
+    }
 }
 
 #[test]
