@@ -51,6 +51,15 @@ def cases():
     md = "引用 [@m1]。多个 [@j1; @m1; @j2; @w1]，页码 [@j2, 34]，[@n1; @c1; @t1]。@m1 说。"
     yield "gbt-7714-zh", GBT_STYLE, md, [], {"lang": "zh-CN"}
     yield "gbt-7714-no-lang", GBT_STYLE, md, [], {}
+    md = "\n\n".join([
+        "A [@m1] [@j1] [@j2] [@m1] B [@j1]",
+        "[@m1] [@j1] [@j2] [@m1]",
+        "*A* [@m1]. [@j1]\n[@j2]",
+        "A [@m1] [@j1], B [@j2] [@m1] [@j1].",
+        "A\\\n[@m1]. [@j1]; [@j2]",
+    ])
+    for moved in [True, False]:
+        yield f"adjacent-notes-{moved}", GBT_STYLE, md, [], {"notes-after-punctuation": moved}
 
 
 if __name__ == "__main__":
