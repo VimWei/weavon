@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 use std::sync::OnceLock;
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/data.lzma"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/data.zlib"));
 
 include!(concat!(env!("OUT_DIR"), "/data-index.rs"));
 
@@ -16,6 +16,17 @@ pub fn inflate_zlib(bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(bytes).read_to_end(&mut data)?;
     Ok(data)
+}
+
+/// Decompresses the first zlib stream in `bytes` to a text. `len` is the
+/// expected length and only reserves memory. The text is empty if the decoder
+/// cannot read the stream or the data is not UTF-8.
+pub fn inflate_text(bytes: &[u8], len: usize) -> String {
+    let mut text = String::with_capacity(len);
+    match flate2::read::ZlibDecoder::new(bytes).read_to_string(&mut text) {
+        Ok(_) => text,
+        Err(_) => String::new(),
+    }
 }
 
 /// Returns the text at `slot`, or an empty string if the slot is invalid.
@@ -40,8 +51,7 @@ pub(crate) fn text(slot: usize) -> &'static str {
         let cell = cache.get(group)?;
         let text = cell.get_or_init(|| {
             BLOB.get(first as usize..last as usize)
-                .and_then(|bytes| crate::lzma_decompress_prefix(bytes, len as usize))
-                .and_then(|raw| String::from_utf8(raw).ok())
+                .map(|stream| inflate_text(stream, len as usize))
                 .unwrap_or_default()
         });
         text.get(start as usize..end as usize)
