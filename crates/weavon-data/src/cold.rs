@@ -26,6 +26,12 @@ pub fn get(id: usize) -> &'static str {
     text.get(start as usize..end as usize).unwrap_or_default()
 }
 
+/// Returns `true` when this process has decompressed the cold tables.
+#[doc(hidden)]
+pub fn is_inflated() -> bool {
+    CACHE.get().is_some()
+}
+
 /// Looks up `key` in a `key\tvalue\n` cold table `id`, returning the value.
 #[inline(never)]
 pub fn lookup(id: usize, key: &str) -> Option<&'static str> {
