@@ -12,7 +12,7 @@ use super::raw::RawEntry;
 use super::{
     ArchiveError, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX, LOCAL_SIG,
     SENTINEL16, SENTINEL32, STORED, UNIX_FILE_MODE, ZIP64_EOCD_LEN, ZIP64_EOCD_SIG, ZIP64_EXTRA_ID,
-    ZIP64_LOCATOR_SIG, crc32_bytes, put16, put32, put64, write_error,
+    ZIP64_LOCATOR_LEN, ZIP64_LOCATOR_SIG, crc32_bytes, le_u32, put16, put32, put64, write_error,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,7 +374,13 @@ impl ArchiveWriter {
             .ok()
             .filter(|&offset| offset != u32::MAX);
         let out = &mut self.out;
-        if count16.is_none() || size32.is_none() || offset32.is_none() {
+        // A ZIP64 locator has its place directly before the end record
+        // (APPNOTE.TXT 4.3.6). A copied comment there can look like one.
+        let ends_with_locator = out
+            .len()
+            .checked_sub(ZIP64_LOCATOR_LEN)
+            .is_some_and(|at| le_u32(out, at) == Some(ZIP64_LOCATOR_SIG));
+        if count16.is_none() || size32.is_none() || offset32.is_none() || ends_with_locator {
             let record = out.len() as u64;
             put32(out, ZIP64_EOCD_SIG);
             put64(out, (ZIP64_EOCD_LEN - 12) as u64);

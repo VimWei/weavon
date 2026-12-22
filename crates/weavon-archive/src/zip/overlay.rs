@@ -32,7 +32,7 @@ enum Slot {
 /// Path field, has no part name, and the copy keeps its bytes. The limits of
 /// [`ArchiveOverlay::open`] apply to the copy: `max_entry` to each new part,
 /// `max_entries` to the entry count, and `max_total` to the sum of the
-/// entry sizes.
+/// entry sizes. `max_input` is only a limit of the source.
 pub struct ArchiveOverlay<'a> {
     archive: Archive<'a>,
     limits: ArchiveLimits,
