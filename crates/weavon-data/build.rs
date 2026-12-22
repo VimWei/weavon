@@ -109,7 +109,7 @@ fn compress(texts: &[(String, bool)]) -> io::Result<(Vec<u8>, String, String)> {
             writeln!(slots, "    {end},").map_err(io::Error::other)?;
             slot_count += 1;
         }
-        blob.extend(weavon_buildutil::lzma_compress(&raw)?);
+        blob.extend(weavon_buildutil::zlib(&raw)?);
         writeln!(
             groups,
             "    ({start}, {}, {end}, {slot_count}),",
@@ -682,7 +682,7 @@ fn main() -> io::Result<()> {
     compress_binaries(&data, &out)?;
     pack_cold_tables(&data, &out)?;
     pack_csl_terms(&data, &out)?;
-    fs::write(out.join("data.lzma"), &blob)?;
+    fs::write(out.join("data.zlib"), &blob)?;
     fs::write(out.join("data-index.rs"), index)
 }
 
@@ -804,10 +804,7 @@ fn pack_csl_terms(data: &std::path::Path, out: &std::path::Path) -> io::Result<(
     buf.extend_from_slice(&col_gm);
     buf.extend_from_slice(&col_single);
     buf.extend_from_slice(&col_mult);
-    fs::write(
-        out.join("csl-terms.lzma"),
-        weavon_buildutil::lzma_compress(&buf)?,
-    )
+    fs::write(out.join("csl-terms.zlib"), weavon_buildutil::zlib(&buf)?)
 }
 
 fn pack_cold_tables(data: &std::path::Path, out: &std::path::Path) -> io::Result<()> {
@@ -833,10 +830,12 @@ fn pack_cold_tables(data: &std::path::Path, out: &std::path::Path) -> io::Result
                 || s.starts_with("epub_")
             {
                 0
+            } else if s.ends_with("_languages.txt") {
+                2
             } else if s.starts_with("cli_") || s.starts_with("srv_") {
                 1
             } else {
-                2
+                3
             }
         };
         (group(a), a).cmp(&(group(b), b))
@@ -855,8 +854,8 @@ fn pack_cold_tables(data: &std::path::Path, out: &std::path::Path) -> io::Result
     }
     writeln!(index, "const UNCOMPRESSED_LEN: usize = {};", raw.len()).map_err(io::Error::other)?;
     writeln!(index, "static SLOTS: &[u32] = &[\n{slots}];").map_err(io::Error::other)?;
-    let compressed = weavon_buildutil::lzma_compress(&raw)?;
-    fs::write(out.join("cold-tables.lzma"), &compressed)?;
+    let compressed = weavon_buildutil::zlib(&raw)?;
+    fs::write(out.join("cold-tables.zlib"), &compressed)?;
     fs::write(out.join("cold-tables.rs"), &index)?;
     Ok(())
 }
