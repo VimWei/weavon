@@ -684,6 +684,10 @@ class PackagingTest(unittest.TestCase):
         self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])
 
+    def test_homebrew_core_installs_the_dist_profile(self):
+        core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()
+        self.assertIn('system "cargo", "install", "--profile", "dist", *std_cargo_args(path: "crates/weavon-cli")', core)
+
     def test_homebrew_core_keeps_the_old_release_without_the_source_hash(self):
         before = (self.packaging / "homebrew-core" / "weavon.rb").read_bytes()
         paths = self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2027-01-02")
