@@ -126,8 +126,8 @@ HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
 WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
-# Linux on arm64 can have pages of 4, 16 or 64 KiB. The kernel starts a program
-# only when its LOAD segments align to the page size.
+# The largest page size of Linux on arm64. The kernel starts a program only when
+# its LOAD segments align to the page size of the system.
 ARM64_LINUX_PAGE = 65536
 
 
@@ -208,8 +208,8 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
 
     `cargo rustc` gives the linker map flag to the link of the weavon program
     only, so cargo does not rebuild the other crates. `sign_arm64.sh` signs with
-    the 16 KiB pages of Apple silicon, so the signature has a quarter of the
-    hashes that the linker writes.
+    the page size of Apple silicon, so the signature has a quarter of the hashes
+    that the linker writes.
     """
     selected = ["--target", target] if target else []
     chosen = [] if features == "default" else ["--features", features]
