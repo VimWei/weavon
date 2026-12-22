@@ -282,17 +282,12 @@ impl<'a> Archive<'a> {
         compressed: u64,
         remaining_total: u64,
     ) -> Result<(), ArchiveError> {
-        if let Some(max_ratio) = self.limits.max_ratio
-            && declared > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = declared.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into_text(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
+        if let Some((ratio, limit)) = self.limits.excess_ratio(declared, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
         }
         if declared > self.limits.max_entry {
             return Err(ArchiveError::EntryTooLarge {
@@ -344,17 +339,12 @@ impl<'a> Archive<'a> {
                 limit: self.limits.max_entry,
             });
         }
-        if let Some(max_ratio) = self.limits.max_ratio
-            && actual > RATIO_CHECK_MIN_BYTES
-        {
-            let ratio = actual.div_ceil(compressed.max(1));
-            if ratio > max_ratio {
-                return Err(ArchiveError::CompressionRatioExceeded {
-                    name: name.into_text(),
-                    ratio,
-                    limit: max_ratio,
-                });
-            }
+        if let Some((ratio, limit)) = self.limits.excess_ratio(actual, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
         }
         if self.used > self.limits.max_total {
             return Err(ArchiveError::TotalTooLarge {
