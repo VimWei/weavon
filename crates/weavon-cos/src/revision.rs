@@ -179,9 +179,11 @@ impl CosDoc<'_> {
             // the older section after it is not an earlier revision.
             .filter(|pair| pair[0] > pair[1])
             .map(|pair| {
-                let end = |section, other| ends.get(section).copied().unwrap_or(other);
+                let (newer, older) = (pair[0], pair[1]);
+                let start = ends.get(&older).filter(|&&end| end <= newer);
+                let end = ends.get(&newer).copied();
                 Anomaly {
-                    span: end(&pair[1], pair[1])..end(&pair[0], self.source().len()),
+                    span: *start.unwrap_or(&older)..end.unwrap_or(self.source().len()),
                     kind: AnomalyKind::Update,
                 }
             })

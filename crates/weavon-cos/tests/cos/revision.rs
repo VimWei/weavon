@@ -231,6 +231,30 @@ fn a_section_that_no_marker_names_has_no_end() {
     assert_eq!(doc.anomalies().unwrap(), []);
 }
 
+#[test]
+fn an_update_starts_before_its_section_when_the_older_marker_comes_late() {
+    let (mut bytes, offsets) = chain_file(&[None, Some(0)], 1, false);
+    let len = bytes.len() as u64;
+    for section in [offsets[0], offsets[1]] {
+        bytes.extend(format!("startxref\n{section}\n%%EOF\n").bytes());
+    }
+    let end = bytes.len() as u64;
+    let source = SliceSource(bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let found = doc.anomalies().unwrap();
+    let spans: Vec<_> = found
+        .into_iter()
+        .map(|part| (part.kind, part.span))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            (AnomalyKind::Update, offsets[0]..len - 1),
+            (AnomalyKind::TrailingBytes, len..end),
+        ]
+    );
+}
+
 fn anomalies(bytes: &[u8]) -> Vec<(AnomalyKind, String)> {
     let source = SliceSource(bytes);
     let doc = CosDoc::open(&source, no_repair()).unwrap();
