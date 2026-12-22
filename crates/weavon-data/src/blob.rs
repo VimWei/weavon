@@ -80,7 +80,7 @@ mod tests {
             count += 1;
             // This feature merges two tables. The tests in `csl.rs` read the result.
             if cfg!(feature = "full-csl-locales") && slot == CSL_LOCALES {
-                continue;
+                continue; // LIM-646: no workflow runs the tests of this feature.
             }
             let source = std::fs::read_to_string(data.join(path)).unwrap_or_default();
             assert!(!source.is_empty(), "{path}");

@@ -621,7 +621,7 @@ mod tests {
             for tag in tags.split(' ') {
                 let han = ["big5han", "gb2312", "pinyin", "stroke", "zhuyin"];
                 if !cfg!(feature = "cjk-collations") && han.iter().any(|name| tag.ends_with(name)) {
-                    continue;
+                    continue; // LIM-646: no workflow runs the tests of this feature.
                 }
                 let collator = collator(tag);
                 let mut keys: Vec<_> = expected

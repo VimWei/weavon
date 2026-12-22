@@ -1545,7 +1545,7 @@ fn rule_identifiers_are_unique() {
 }
 
 #[test]
-#[ignore = "writes files for qpdf, Ghostscript and veraPDF"]
+#[ignore = "writes files for qpdf, Ghostscript and veraPDF, LIM-645"]
 fn write_the_fixtures() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pdfx");
     let write = |kind: &str, name: &str, sheet: &Sheet| {
@@ -1572,7 +1572,7 @@ fn write_the_fixtures() {
 }
 
 #[test]
-#[ignore = "needs a list of PDF files in WEAVON_PDFX_LIST"]
+#[ignore = "needs a list of PDF files in WEAVON_PDFX_LIST, LIM-645"]
 fn check_a_list_of_files() {
     let list = std::fs::read_to_string(std::env::var("WEAVON_PDFX_LIST").unwrap()).unwrap();
     for path in list.lines() {

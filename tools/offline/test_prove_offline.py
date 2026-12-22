@@ -38,13 +38,13 @@ class Program(unittest.TestCase):
                 code = po.main(["--weavon", f"/bin/bash {script}"])
         return code, out.getvalue(), err.getvalue()
 
-    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing")
+    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing, LIM-593")
     def test_a_program_with_no_forbidden_act_passes(self):
         code, out, err = self.run_tool()
         self.assertEqual((code, err), (0, ""))
         self.assertIn("0 child processes, 0 network calls, 0 failures", out)
 
-    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing")
+    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing, LIM-593")
     def test_a_hidden_act_fails_the_run_and_has_a_name(self):
         for act, script in HIDDEN.items():
             with self.subTest(act):
@@ -54,7 +54,7 @@ class Program(unittest.TestCase):
                 self.assertIn(counts[act], out)
                 self.assertIn(f"-o out.docx: {act}", err)
 
-    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing")
+    @unittest.skipUnless(tracer_or_none(), "sandbox-exec or strace is missing, LIM-593")
     def test_a_conversion_with_no_output_fails_the_run(self):
         code, _, err = self.run_tool('[ "$output" = out.epub ] && : > "$output"')
         self.assertEqual(code, 1)

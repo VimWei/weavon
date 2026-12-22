@@ -596,7 +596,7 @@ fn the_permitted_changes_have_names() {
 }
 
 #[test]
-#[ignore = "it writes files to the folder of WEAVON_TRUST_SUITE"]
+#[ignore = "it writes files to the folder of WEAVON_TRUST_SUITE, LIM-645"]
 fn write_the_suites() {
     let folder = std::env::var("WEAVON_TRUST_SUITE").unwrap();
     let attacks = shadow_attacks().into_iter().map(|attack| attack.case);

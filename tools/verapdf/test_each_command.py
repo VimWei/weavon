@@ -144,7 +144,7 @@ class Gate(unittest.TestCase):
         try:
             verapdf = ec.verapdf_command(None)
         except ec.ToolMissing as error:
-            self.skipTest(str(error))
+            self.skipTest(f"{error}, LIM-593")
         objects = {
             1: {"Type": ec.ps.Name("Catalog"), "Pages": ec.ps.Ref(2)},
             2: {"Type": ec.ps.Name("Pages"), "Kids": [ec.ps.Ref(3)], "Count": 1},
