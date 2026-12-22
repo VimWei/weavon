@@ -197,6 +197,13 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
     return env
 
 
+def command_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
+    """Cargo ignores `RUSTFLAGS` when `CARGO_ENCODED_RUSTFLAGS` is set."""
+    env = {**environ, **build_env(root, target, environ, without)}
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    return env
+
+
 def std_args() -> list[str]:
     levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
     hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
@@ -235,7 +242,7 @@ def load_alignments(program: bytes) -> list[int]:
 
 
 def build(target: str, features: str) -> int:
-    env = {**os.environ, **build_env(ROOT, target, os.environ)}
+    env = command_env(ROOT, target, os.environ)
     code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
     if code != 0 or not target.startswith("aarch64-unknown-linux-"):
         return code

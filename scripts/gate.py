@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
@@ -283,10 +283,10 @@ def run_cmd(
     ctx: GateContext,
     *,
     cwd: Path | None = None,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str | None] | None = None,
     capture: bool = False,
 ) -> tuple[int, str]:
-    merged_env = {**os.environ, **(env or {})}
+    merged_env = {name: value for name, value in {**os.environ, **(env or {})}.items() if value is not None}
     work_dir = cwd or ctx.root
     if argv[0] == PYTHON:
         script = next((arg for arg in argv[1:] if not arg.startswith("-")), "")
@@ -1639,9 +1639,12 @@ def build_dist(ctx: GateContext, source: Path, features: str) -> int:
     """
     recipe = dist_recipe(source)
     host = dist_build.host_triple()
-    env = recipe.build_env(source, host or "", os.environ)
     target_dir = repo_paths.cargo_target_dir(root=ctx.root)
-    env["CARGO_TARGET_DIR"] = str(target_dir)
+    env = {
+        **recipe.build_env(source, host or "", os.environ),
+        "CARGO_TARGET_DIR": str(target_dir),
+        "CARGO_ENCODED_RUSTFLAGS": None,
+    }
     argv = [*recipe.cargo_command(host), *cargo_features(features)]
     code, _ = run_cmd(argv, ctx, cwd=source, env=env)
     if code == 0 and host:
