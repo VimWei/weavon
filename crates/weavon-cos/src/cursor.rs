@@ -9,7 +9,7 @@ use crate::syntax::{Lexer, Token, is_whitespace};
 
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
-const KEYWORDS: [&[u8]; 13] = [
+const KEYWORDS: [&[u8]; 14] = [
     b"true",
     b"false",
     b"null",
@@ -17,6 +17,7 @@ const KEYWORDS: [&[u8]; 13] = [
     b"obj",
     b"stream",
     b"endstream",
+    b"endobj",
     b"xref",
     b"trailer",
     b"startxref",

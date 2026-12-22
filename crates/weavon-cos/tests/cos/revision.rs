@@ -310,6 +310,78 @@ fn each_kind_of_anomaly_is_found_at_its_bytes() {
 }
 
 #[test]
+fn a_marker_in_a_trailer_string_does_not_end_the_revision() {
+    let mut pdf = Pdf::with_catalog();
+    let section = pdf.len();
+    pdf.xref_table(&format!("/Root 1 0 R /Note (startxref {section} %%EOF)"));
+    let len = pdf.len();
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let end = doc.revision_end(&doc.revisions()[0]).unwrap();
+    assert_eq!(end, Some(len - 1));
+    assert_eq!(doc.anomalies().unwrap(), []);
+}
+
+#[test]
+fn an_object_without_its_last_delimiter_is_broken() {
+    for body in [
+        "<</A 1>\nendobj",
+        "<</A [1 2>>",
+        "(open",
+        "<</A 1>> enobj",
+        "<</Length 2>>\nstream\nab",
+    ] {
+        let mut pdf = Pdf::with_catalog();
+        pdf.object(3, "null");
+        pdf.xref_table("/Root 1 0 R");
+        let at = position(&pdf.bytes, b"null\nendobj\n") as usize;
+        let xref = position(&pdf.bytes, b"xref\n") as usize;
+        let mut bytes = pdf.bytes[..at].to_vec();
+        bytes.extend(body.bytes());
+        bytes.push(b'\n');
+        let moved = bytes.len();
+        bytes.extend(&pdf.bytes[xref..]);
+        let footer = position(&bytes, format!("startxref\n{xref}").as_bytes()) as usize;
+        bytes.splice(footer.., format!("startxref\n{moved}\n%%EOF\n").bytes());
+        let kinds: Vec<_> = anomalies(&bytes)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(kinds, [AnomalyKind::Broken], "{body}");
+    }
+}
+
+#[test]
+fn a_comment_in_a_cross_reference_stream_that_no_entry_names_is_found() {
+    let mut pdf = Pdf::with_catalog();
+    let offsets = [&b"1 0 obj"[..], b"2 0 obj"].map(|header| position(&pdf.bytes, header) as u32);
+    let rows: Vec<u8> = offsets.iter().flat_map(|at| at.to_be_bytes()).collect();
+    pdf.raw_xref_stream(
+        3,
+        "/Size 4 /W [0 4 0] /Index [1 2] /Root 1 0 R % note\n",
+        &rows,
+    );
+    assert_eq!(
+        anomalies(&pdf.bytes),
+        [(AnomalyKind::Comment, "% note".to_string())]
+    );
+}
+
+#[test]
+fn the_span_of_an_object_with_another_generation_is_an_error() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object(3, "<</Contents <41>>>");
+    pdf.xref_table("/Root 1 0 R");
+    let at = position(&pdf.bytes, b"3 0 obj") as usize;
+    pdf.bytes[at + 2] = b'1';
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let r = ObjRef::new(3, 0);
+    assert!(doc.get_object(r).is_err());
+    assert!(doc.value_span(r, b"Contents").is_err());
+}
+
+#[test]
 fn the_entry_limit_stops_the_list_of_anomalies() {
     let mut pdf = Pdf::with_catalog();
     pdf.object(3, "[%\n%\n%\n%\n%\n%\n%\n]");

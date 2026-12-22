@@ -18,7 +18,8 @@ pub struct CosLimits {
     pub max_depth: usize,
     /// The most array and dictionary entries in one object, at all levels.
     pub max_entries: usize,
-    /// The most bytes in one string.
+    /// The most bytes in one string. A string in a file can have at most four
+    /// times as many source bytes, or 4096 when that is more.
     pub max_string_len: usize,
     /// The most bytes in one name.
     pub max_name_len: usize,

@@ -12,8 +12,6 @@ use crate::object::{Dict, Name, ObjRef, Object};
 use crate::revision::AnomalyKind;
 use crate::syntax::{ParsePolicy, Token};
 
-pub(crate) const OTHER_OBJECT: &str = "the object at the offset of an entry has another number";
-
 pub(crate) enum Parsed {
     Object(Object),
     Stream { dict: Dict, data_offset: u64 },
@@ -61,14 +59,15 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     let r = parse_header(cur)?;
     let policy = cur.limits().policy;
     let object = Parser::new(cur).object(0)?;
-    let after = cur.pos();
+    let after = cur.mark();
+    let after_object = cur.pos();
     if cur.next_token()? != Some(Token::Keyword(b"stream")) {
-        cur.seek(after);
+        cur.reset(after);
         return Ok((r, Parsed::Object(object)));
     }
     let Object::Dict(dict) = object else {
         return Err(CosError::malformed(
-            after,
+            after_object,
             "a stream keyword follows an object that is not a dictionary",
         ));
     };
@@ -91,6 +90,23 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
             data_offset: cur.pos(),
         },
     ))
+}
+
+/// The repair policy does not compare the generations.
+pub(crate) fn check_object(
+    found: ObjRef,
+    wanted: ObjRef,
+    policy: ParsePolicy,
+    offset: u64,
+) -> Result<()> {
+    let same_generation = found.generation == wanted.generation || policy == ParsePolicy::Repair;
+    if found.num != wanted.num || !same_generation {
+        return Err(CosError::malformed(
+            offset,
+            "the object at the offset of an entry has another number",
+        ));
+    }
+    Ok(())
 }
 
 fn object_ref(num: i64, generation: i64, policy: ParsePolicy) -> Option<ObjRef> {
@@ -223,7 +239,7 @@ impl<'c, 'a> Parser<'c, 'a> {
                 Some(Token::DictClose) => return Ok(()),
                 Some(Token::Keyword(b">")) => {
                     self.cur.advance();
-                    return Ok(());
+                    return self.cur.note(AnomalyKind::Broken, key_start);
                 }
                 Some(Token::Name(key)) => {
                     self.count_entry()?;
@@ -268,11 +284,13 @@ struct Entry {
     span: Range<u64>,
 }
 
-pub(crate) fn entry_span(cur: &mut Cursor<'_>, num: u32, key: &[u8]) -> Result<Option<Range<u64>>> {
+pub(crate) fn entry_span(
+    cur: &mut Cursor<'_>,
+    r: ObjRef,
+    key: &[u8],
+) -> Result<Option<Range<u64>>> {
     let start = cur.pos();
-    if parse_header(cur)?.num != num {
-        return Err(CosError::malformed(start, OTHER_OBJECT));
-    }
+    check_object(parse_header(cur)?, r, cur.limits().policy, start)?;
     if cur.next_token()? != Some(Token::DictOpen) {
         return Ok(None);
     }

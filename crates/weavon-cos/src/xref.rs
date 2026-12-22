@@ -83,6 +83,17 @@ impl XrefKind {
             XrefKind::Repaired => None,
         }
     }
+
+    pub(crate) fn stream_offset(self) -> Option<u64> {
+        match self {
+            XrefKind::Stream { offset }
+            | XrefKind::Hybrid {
+                stream_offset: offset,
+                ..
+            } => Some(offset),
+            XrefKind::Table { .. } | XrefKind::Repaired => None,
+        }
+    }
 }
 
 /// One revision of the file, which is an original body or an incremental
@@ -211,6 +222,30 @@ pub(crate) fn entries_of(
         Some(offset) => Ok(read_section(src, offset, limits, &mut 0)?.1),
         None => Ok(Vec::new()),
     }
+}
+
+/// Returns the place after the trailer or the stream data of the section at
+/// `offset`.
+pub(crate) fn section_end(
+    src: &dyn ByteSource,
+    kind: XrefKind,
+    limits: &CosLimits,
+) -> Result<Option<u64>> {
+    let Some(offset) = kind.offset() else {
+        return Ok(None);
+    };
+    let mut cur = Cursor::new(src, offset, limits);
+    if let XrefKind::Stream { .. } = kind {
+        let (_, parsed) = parse_indirect(&mut cur)?;
+        let Parsed::Stream { dict, data_offset } = parsed else {
+            return Ok(Some(cur.pos()));
+        };
+        let data_len = stream::extent(src, data_offset, dict.get_int(b"Length"), limits)?;
+        return Ok(Some(data_offset + data_len));
+    }
+    cur.next_token()?;
+    read_table(&mut cur, offset)?;
+    Ok(Some(cur.pos()))
 }
 
 /// Reads the section at `offset`. In a hybrid section, an entry of the

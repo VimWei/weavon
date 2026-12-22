@@ -6,10 +6,11 @@ use std::ops::Range;
 
 use crate::cursor::{Cursor, find_forward};
 use crate::doc::CosDoc;
-use crate::error::{Result, skip_damage};
+use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::ObjRef;
-use crate::parser::{entry_span, parse_indirect};
+use crate::parser::{Parsed, entry_span, parse_indirect};
+use crate::stream;
 use crate::syntax::{ParsePolicy, Token};
 use crate::xref::{self, Revision, XrefEntry, XrefKind};
 
@@ -34,7 +35,8 @@ pub enum AnomalyKind {
     /// An entry whose key an earlier entry of the same dictionary has.
     DuplicateKey,
     /// An object or a trailer whose syntax breaks before its end, for
-    /// example a string or an array without its closing delimiter.
+    /// example an array without its closing bracket or an object without
+    /// `endobj`.
     Broken,
     /// Bytes other than white space after the end of the newest revision.
     TrailingBytes,
@@ -52,18 +54,19 @@ impl CosDoc<'_> {
     ///
     /// The errors of the source.
     pub fn revision_end(&self, revision: &Revision) -> Result<Option<u64>> {
-        let Some(section) = revision.xref.offset() else {
+        let after = xref::section_end(self.source(), revision.xref, self.limits())?;
+        let (Some(section), Some(after)) = (revision.xref.offset(), after) else {
             return Ok(None);
         };
         let mut found = None;
-        self.each_end(section, |named, end| {
+        self.each_end(after, |_, named, end| {
             found = (named == section).then_some(end);
             found.is_some()
         })?;
         Ok(found)
     }
 
-    fn each_end(&self, from: u64, mut stop: impl FnMut(u64, u64) -> bool) -> Result<()> {
+    fn each_end(&self, from: u64, mut stop: impl FnMut(u64, u64, u64) -> bool) -> Result<()> {
         find_forward(self.source(), from, b"startxref", self.limits(), |at| {
             let mut cur = Cursor::new(self.source(), at + 9, self.limits());
             cur.skip_white()?;
@@ -80,10 +83,7 @@ impl CosDoc<'_> {
                 }
                 cur.advance();
             }
-            Ok(
-                u64::try_from(section)
-                    .is_ok_and(|section| section < at && stop(section, cur.pos())),
-            )
+            Ok(u64::try_from(section).is_ok_and(|section| stop(at, section, cur.pos())))
         })?;
         Ok(())
     }
@@ -119,7 +119,7 @@ impl CosDoc<'_> {
             return Ok(None);
         }
         let mut cur = Cursor::new(self.source(), offset, self.limits());
-        entry_span(&mut cur, r.num, key)
+        entry_span(&mut cur, r, key)
     }
 
     /// Lists the anomalies of the file in the order of their offsets. The
@@ -137,14 +137,22 @@ impl CosDoc<'_> {
             policy: ParsePolicy::Repair,
             ..self.limits().clone()
         };
+        let mut offsets: BTreeSet<u64> = self.index().values().filter_map(in_use).collect();
+        let mut sections = HashMap::new();
+        for revision in self.revisions() {
+            let after = xref::section_end(self.source(), revision.xref, &limits)?;
+            sections.extend(revision.xref.offset().zip(after));
+            offsets.extend(revision.xref.stream_offset());
+        }
         let mut ends = HashMap::new();
-        self.each_end(0, |section, end| {
-            ends.entry(section).or_insert(end);
+        self.each_end(0, |at, section, end| {
+            if sections.get(&section).is_some_and(|&after| after <= at) {
+                ends.entry(section).or_insert(end);
+            }
             false
         })?;
         let mut found = self.updates(&ends);
         self.trailing_bytes(&ends, &mut found)?;
-        let mut offsets: BTreeSet<u64> = self.index().values().filter_map(in_use).collect();
         for revision in self.revisions() {
             offsets.extend(self.revision_entries(revision)?.values().filter_map(in_use));
             let (XrefKind::Table { offset } | XrefKind::Hybrid { offset, .. }) = revision.xref
@@ -160,7 +168,14 @@ impl CosDoc<'_> {
         for offset in offsets {
             limits.check()?;
             let mut cur = Cursor::recording(self.source(), offset, &limits, found);
-            let read = parse_indirect(&mut cur);
+            let read = parse_indirect(&mut cur).and_then(|(_, parsed)| match parsed {
+                Parsed::Object(_) if cur.next_token()? == Some(Token::Keyword(b"endobj")) => Ok(()),
+                Parsed::Object(_) => Err(CosError::malformed(offset, "an object has no endobj")),
+                Parsed::Stream { dict, data_offset } => {
+                    let len = dict.get_int(b"Length");
+                    stream::extent(self.source(), data_offset, len, &limits).map(drop)
+                }
+            });
             found = finish(cur, offset, read)?;
         }
         found.sort_by_key(|anomaly| (anomaly.span.start, anomaly.span.end, anomaly.kind));

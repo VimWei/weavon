@@ -8,7 +8,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
 use crate::objstm::{Member, ObjStm, ObjStmCache};
-use crate::parser::{OTHER_OBJECT, Parsed, parse_indirect};
+use crate::parser::{Parsed, check_object, parse_indirect};
 use crate::repair;
 use crate::stream::{self, Codec, Step};
 use crate::syntax::ParsePolicy;
@@ -428,11 +428,7 @@ impl<'s> CosDoc<'s> {
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
         let (found, object) = self.read_at(offset, stack)?;
-        let same_generation =
-            found.generation == r.generation || self.limits.policy == ParsePolicy::Repair;
-        if found.num != r.num || !same_generation {
-            return Err(CosError::malformed(offset, OTHER_OBJECT));
-        }
+        check_object(found, r, self.limits.policy, offset)?;
         Ok(object)
     }
 
