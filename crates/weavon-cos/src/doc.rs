@@ -7,10 +7,11 @@ use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
-use crate::objstm::{ObjStm, ObjStmCache};
+use crate::objstm::{Member, ObjStm, ObjStmCache};
 use crate::parser::{Parsed, parse_indirect};
 use crate::repair;
 use crate::stream::{self, Codec, Step};
+use crate::syntax::ParsePolicy;
 use crate::xref::{self, Chain, Revision, Version, XrefEntry, XrefKind};
 
 /// A PDF file that reads its objects from a [`ByteSource`] when a caller
@@ -29,6 +30,7 @@ pub struct CosDoc<'s> {
     index: HashMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
     decoded: Arc<Mutex<Decoded>>,
+    decoded_xref: u64,
 }
 
 /// The data offsets of the streams that a filter decoded, and their
@@ -66,7 +68,8 @@ impl<'s> CosDoc<'s> {
     /// When the cross-reference data is damaged, or the trailer names no
     /// catalog that the index finds, a repair scan reads the whole file
     /// for `N G obj` and `trailer` keywords. [`CosLimits::max_repair_len`]
-    /// limits it.
+    /// limits it. With [`ParsePolicy::Repair`], a document whose catalog is
+    /// damaged also opens.
     ///
     /// # Errors
     ///
@@ -76,7 +79,7 @@ impl<'s> CosDoc<'s> {
     /// passes a limit, and the errors of the source.
     pub fn open(source: &'s dyn ByteSource, limits: CosLimits) -> Result<Self> {
         limits.check()?;
-        let version = xref::find_header(source)?;
+        let version = xref::find_header(source, limits.policy)?;
         let repairable = source.len() <= limits.max_repair_len;
         let chain = match xref::read_chain(source, &limits) {
             Ok(chain) => chain,
@@ -92,6 +95,7 @@ impl<'s> CosDoc<'s> {
             Err(CosError::Malformed { .. }) if repairable => {
                 Self::repaired(source, doc.limits, version)
             }
+            Err(CosError::Malformed { .. }) if doc.limits.policy == ParsePolicy::Repair => Ok(doc),
             Err(error) => Err(error),
         }
     }
@@ -110,6 +114,7 @@ impl<'s> CosDoc<'s> {
             index: chain.index,
             cache: Mutex::new(ObjStmCache::default()),
             decoded: Arc::default(),
+            decoded_xref: chain.decoded,
         }
     }
 
@@ -125,6 +130,7 @@ impl<'s> CosDoc<'s> {
             version,
             Chain {
                 revisions,
+                decoded: 0,
                 index: scan.index,
             },
         );
@@ -221,7 +227,7 @@ impl<'s> CosDoc<'s> {
 
     /// Returns the indirect object `r`. An object that the index does not
     /// hold, or holds with another generation, is null (ISO 32000-1,
-    /// 7.3.10).
+    /// 7.3.10). [`ParsePolicy::Repair`] does not compare the generations.
     ///
     /// # Errors
     ///
@@ -328,6 +334,30 @@ impl<'s> CosDoc<'s> {
         Ok(data)
     }
 
+    /// Returns the bytes that the filters of the cross-reference streams and
+    /// of the read streams gave. Each stream counts one time.
+    pub fn decoded_len(&self) -> u64 {
+        let decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        self.decoded_xref + decoded.total
+    }
+
+    /// Returns the bytes of object `num` in its object stream, or `None`
+    /// when the object is not in an object stream. The object starts at the
+    /// first byte, and other bytes can follow it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]
+    /// for the object stream.
+    pub fn compressed_bytes(&self, num: u32) -> Result<Option<impl AsRef<[u8]> + use<>>> {
+        let Some(&XrefEntry::Compressed { stream, index }) = self.index.get(&num) else {
+            return Ok(None);
+        };
+        let objstm = self.object_stream(stream, &mut vec![ObjRef::new(num, 0)])?;
+        let range = objstm.range(num, index)?;
+        Ok(Some(Member { objstm, range }))
+    }
+
     pub(crate) fn count_decoded(&self, len: usize) -> Result<()> {
         let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
         decoded.add(len, &self.limits)
@@ -344,6 +374,7 @@ impl<'s> CosDoc<'s> {
             index.extend(entries.into_iter().rev());
             let chain = Chain {
                 revisions: vec![revision.clone()],
+                decoded: 0,
                 index,
             };
             let mut doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
@@ -374,14 +405,20 @@ impl<'s> CosDoc<'s> {
             return Err(CosError::Limit(Limit::RefDepth));
         }
         stack.push(r);
+        let any_generation = self.limits.policy == ParsePolicy::Repair;
         let found = match self.index.get(&r.num) {
-            Some(&XrefEntry::InUse { offset, generation }) if generation == r.generation => {
+            Some(&XrefEntry::InUse { offset, generation })
+                if any_generation || generation == r.generation =>
+            {
                 self.load_at(r, offset, stack)
             }
-            Some(&XrefEntry::Compressed { stream, index }) if r.generation == 0 => self
-                .object_stream(stream, stack)
-                .and_then(|objstm| objstm.get(r.num, index, &self.limits))
-                .map(Indirect::Object),
+            Some(&XrefEntry::Compressed { stream, index })
+                if any_generation || r.generation == 0 =>
+            {
+                self.object_stream(stream, stack)
+                    .and_then(|objstm| objstm.get(r.num, index, &self.limits))
+                    .map(Indirect::Object)
+            }
             _ => Ok(Indirect::Object(Object::Null)),
         };
         stack.pop();
@@ -390,7 +427,9 @@ impl<'s> CosDoc<'s> {
 
     fn load_at(&self, r: ObjRef, offset: u64, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
         let (found, object) = self.read_at(offset, stack)?;
-        if found != r {
+        let same_generation =
+            found.generation == r.generation || self.limits.policy == ParsePolicy::Repair;
+        if found.num != r.num || !same_generation {
             return Err(CosError::malformed(
                 offset,
                 "the object at the offset of an entry has another number",

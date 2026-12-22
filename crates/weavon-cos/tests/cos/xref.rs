@@ -1,8 +1,8 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
 use weavon_cos::{
-    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, PdfString, Version, XrefEntry,
-    XrefKind,
+    CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, ParsePolicy, PdfString, Version,
+    XrefEntry, XrefKind,
 };
 
 use crate::common::{CATALOG, Counting, PAGES, Pdf, no_repair, position, zlib};
@@ -449,4 +449,57 @@ fn the_endstream_scan_reads_each_byte_of_the_stream_about_once() {
         "read {} bytes of {len}",
         source.bytes_read()
     );
+}
+
+fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let at = position(bytes, from.as_bytes()) as usize;
+    let mut bytes = bytes.to_vec();
+    bytes.splice(at..at + from.len(), to.bytes());
+    bytes
+}
+
+#[test]
+fn only_the_repair_policy_reads_damaged_cross_reference_data() {
+    let mut pdf = Pdf::with_catalog();
+    let xref = pdf.xref_table("/Root 1 0 R");
+    let good = pdf.bytes;
+    let catalog = position(&good, b"1 0 obj");
+    let overlap = format!("1 1\n{catalog:010} 00000 n\r\ntrailer");
+    let cases = [
+        ("no version", replaced(&good, "%PDF-1.7", "%PDF-1,7")),
+        ("shared number", replaced(&good, "trailer", &overlap)),
+        ("wide generation", replaced(&good, "00000 n", "99999 n")),
+        (
+            "cycle",
+            replaced(&good, "/Size", &format!("/Prev {xref} /Size")),
+        ),
+        (
+            "one closing bracket",
+            replaced(&good, "R>>\nstartxref", "R>\nstartxref"),
+        ),
+        (
+            "rows past /Size",
+            xref_stream_file("/Size 1 /Index [0 2]", &[(0, 0), (1, 1)]),
+        ),
+        ("damaged catalog", replaced(&good, "1 0 obj", "7 0 obj")),
+    ];
+    for (case, bytes) in cases {
+        let source = SliceSource(bytes);
+        let error = CosDoc::open(&source, no_repair()).unwrap_err();
+        assert!(
+            matches!(error, CosError::Malformed { .. }),
+            "{case} gave {error:?}"
+        );
+        let repair = CosLimits {
+            policy: ParsePolicy::Repair,
+            ..no_repair()
+        };
+        let doc = CosDoc::open(&source, repair).unwrap();
+        assert_eq!(doc.version(), Version { major: 1, minor: 7 }, "{case}");
+        assert_eq!(doc.root(), Some(ObjRef::new(1, 0)), "{case}");
+        assert!(
+            matches!(doc.xref_entry(1), Some(XrefEntry::InUse { offset, .. }) if offset == catalog),
+            "{case}"
+        );
+    }
 }

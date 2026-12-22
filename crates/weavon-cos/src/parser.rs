@@ -6,7 +6,7 @@ use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
-use crate::syntax::Token;
+use crate::syntax::{ParsePolicy, Token};
 
 pub(crate) enum Parsed {
     Object(Object),
@@ -14,7 +14,8 @@ pub(crate) enum Parsed {
 }
 
 /// Parses one direct object from `bytes`. Indirect references stay
-/// references, and a stream keyword after the object is an error.
+/// references, and a stream keyword after the object is an error. With
+/// [`ParsePolicy::Repair`], the bytes after the object do not count.
 ///
 /// # Errors
 ///
@@ -24,6 +25,9 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
     let src = SliceSource(bytes);
     let mut cur = Cursor::new(&src, 0, limits);
     let object = Parser::new(&mut cur).object(0)?;
+    if limits.policy == ParsePolicy::Repair {
+        return Ok(object);
+    }
     let end = cur.pos();
     match cur.next_token()? {
         None => Ok(object),
@@ -42,7 +46,8 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
             "an indirect object does not start with N G obj",
         ));
     };
-    let r = object_ref(num, generation).ok_or_else(|| {
+    let policy = cur.limits().policy;
+    let r = object_ref(num, generation, policy).ok_or_else(|| {
         CosError::malformed(start, "an object number or a generation is out of range")
     })?;
     let object = Parser::new(cur).object(0)?;
@@ -61,7 +66,9 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     if cur.peek()? == Some(b'\r') {
         cur.advance();
     }
-    if cur.next()? != Some(b'\n') {
+    if cur.peek()? == Some(b'\n') {
+        cur.advance();
+    } else if policy == ParsePolicy::Strict {
         return Err(CosError::malformed(
             eol,
             "the stream keyword is not followed by CR LF or LF",
@@ -76,10 +83,10 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     ))
 }
 
-fn object_ref(num: i64, generation: i64) -> Option<ObjRef> {
+fn object_ref(num: i64, generation: i64, policy: ParsePolicy) -> Option<ObjRef> {
     Some(ObjRef::new(
         u32::try_from(num).ok()?,
-        u16::try_from(generation).ok()?,
+        policy.generation(generation)?,
     ))
 }
 
@@ -129,7 +136,7 @@ impl<'c, 'a> Parser<'c, 'a> {
         let after = self.cur.pos();
         if let Some(Token::Int(generation)) = self.lookahead()?
             && let Some(Token::Keyword(b"R")) = self.lookahead()?
-            && let Some(r) = object_ref(num, generation)
+            && let Some(r) = object_ref(num, generation, self.limits.policy)
         {
             return Ok(Object::Ref(r));
         }
@@ -184,6 +191,11 @@ impl<'c, 'a> Parser<'c, 'a> {
             let start = self.cur.pos();
             match self.cur.next_token()? {
                 Some(Token::DictClose) => return Ok(entries.into_iter().collect()),
+                // The second `>` is damaged. Only the repair policy gives this token.
+                Some(Token::Keyword(b">")) => {
+                    self.cur.advance();
+                    return Ok(entries.into_iter().collect());
+                }
                 Some(Token::Name(key)) => {
                     self.count_entry()?;
                     let value_start = self.cur.pos();

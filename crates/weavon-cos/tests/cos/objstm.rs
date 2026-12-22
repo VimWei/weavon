@@ -1,5 +1,5 @@
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{CosDoc, CosError, Indirect, ObjRef, Object, PdfString};
+use weavon_cos::{CosDoc, CosError, CosLimits, Indirect, ObjRef, Object, ParsePolicy, PdfString};
 
 use crate::common::{CATALOG, PAGES, Pdf, no_repair};
 
@@ -71,4 +71,41 @@ fn a_damaged_object_stream_header_is_malformed() {
             "{case} gave {error:?}"
         );
     }
+}
+
+#[test]
+fn the_repair_policy_gives_the_bytes_of_each_compressed_object() {
+    let bytes = |doc: &CosDoc<'_>, num| {
+        let bytes = doc.compressed_bytes(num).unwrap().unwrap();
+        String::from_utf8(bytes.as_ref().to_vec()).unwrap()
+    };
+    let repair = || CosLimits {
+        policy: ParsePolicy::Repair,
+        ..no_repair()
+    };
+    let source = SliceSource(object_stream_file(8, "3 3 4 0 44 (three)", &[3, 4]));
+    let doc = CosDoc::open(&source, repair()).unwrap();
+    assert_eq!(bytes(&doc, 3), "(three)");
+    assert_eq!(bytes(&doc, 4), "44 (three)");
+    assert!(doc.compressed_bytes(1).unwrap().is_none());
+
+    let source = SliceSource(object_stream_file(8, "3 0 4 x (three)", &[3, 4]));
+    let doc = CosDoc::open(&source, repair()).unwrap();
+    assert_eq!(bytes(&doc, 3), "(three)");
+    assert!(doc.compressed_bytes(4).is_err());
+}
+
+#[test]
+fn the_decoded_length_counts_each_decoded_stream_one_time() {
+    let mut pdf = Pdf::with_catalog();
+    pdf.object_stream(5, &[(3, "(three)"), (4, "44")]);
+    pdf.xref_stream(6, "/Root 1 0 R", false);
+    let source = SliceSource(pdf.bytes);
+    let doc = CosDoc::open(&source, no_repair()).unwrap();
+    let rows = 7 * 7;
+    assert_eq!(doc.decoded_len(), rows);
+    doc.get_object(ObjRef::new(3, 0)).unwrap();
+    doc.get_object(ObjRef::new(4, 0)).unwrap();
+    let object_stream = "3 0 4 8 (three) 44 ".len() as u64;
+    assert_eq!(doc.decoded_len(), rows + object_stream);
 }

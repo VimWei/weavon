@@ -20,6 +20,18 @@ pub enum ParsePolicy {
     Repair,
 }
 
+impl ParsePolicy {
+    /// Returns the generation number `value`. The repair policy does not
+    /// compare generations, so it takes each number.
+    pub(crate) fn generation(self, value: impl TryInto<u16>) -> Option<u16> {
+        match (value.try_into(), self) {
+            (Ok(value), _) => Some(value),
+            (Err(_), ParsePolicy::Repair) => Some(u16::MAX),
+            (Err(_), ParsePolicy::Strict) => None,
+        }
+    }
+}
+
 /// One token of the PDF syntax.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token<'a> {

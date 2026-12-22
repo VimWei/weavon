@@ -9,7 +9,7 @@ use crate::syntax::{Lexer, Token, is_whitespace};
 const WINDOW: usize = 4096;
 const SEARCH_CHUNK: usize = 64 * 1024;
 /// The keywords that the reader of a document looks for.
-const KEYWORDS: [&[u8]; 12] = [
+const KEYWORDS: [&[u8]; 13] = [
     b"true",
     b"false",
     b"null",
@@ -22,6 +22,7 @@ const KEYWORDS: [&[u8]; 12] = [
     b"startxref",
     b"n",
     b"f",
+    b">",
 ];
 
 pub(crate) struct Cursor<'a> {
@@ -145,14 +146,6 @@ impl<'a> Cursor<'a> {
             }
             self.fill(if from == 0 { len * 4 } else { WINDOW })?;
         }
-    }
-
-    pub(crate) fn next(&mut self) -> Result<Option<u8>> {
-        let byte = self.peek()?;
-        if byte.is_some() {
-            self.pos += 1;
-        }
-        Ok(byte)
     }
 
     pub(crate) fn advance(&mut self) {

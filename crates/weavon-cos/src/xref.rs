@@ -13,9 +13,11 @@ use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
 use crate::stream;
-use crate::syntax::{Token, is_whitespace};
+use crate::syntax::{ParsePolicy, Token, is_whitespace};
 
 const STARTXREF_SEARCH_LEN: usize = 1024;
+/// The version of ISO 32000-1, for a header without a readable version.
+const LATEST_VERSION: Version = Version { major: 1, minor: 7 };
 const OBJECT_NUMBERS: u64 = 1 << 32;
 
 /// One entry of the cross-reference index.
@@ -86,12 +88,16 @@ pub struct Revision {
 
 pub(crate) struct Chain {
     pub(crate) revisions: Vec<Revision>,
+    /// The bytes that the filters of the cross-reference streams gave.
+    pub(crate) decoded: u64,
     pub(crate) index: HashMap<u32, XrefEntry>,
 }
 
-pub(crate) fn find_header(src: &dyn ByteSource) -> Result<Version> {
+pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<Version> {
     let head = read_range(src, 0, HEADER_SEARCH_LEN)?;
+    let marked = || head.windows(5).any(|window| window == b"%PDF-");
     Version::from_header(&head)
+        .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(LATEST_VERSION))
         .ok_or_else(|| CosError::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
 }
 
@@ -142,12 +148,17 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     let mut offset = read_footer(src, limits)?.offset;
     let mut chain = Chain {
         revisions: Vec::new(),
+        decoded: 0,
         index: HashMap::new(),
     };
+    let mut limits = limits.clone();
     let mut seen = HashSet::new();
     loop {
         limits.check()?;
         if !seen.insert(offset) {
+            if limits.policy == ParsePolicy::Repair {
+                return Ok(chain);
+            }
             return Err(CosError::malformed(
                 offset,
                 "the /Prev chain comes back to a section that it read before",
@@ -156,7 +167,9 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
         if chain.revisions.len() == limits.max_revisions {
             return Err(CosError::Limit(Limit::Revisions));
         }
-        let (revision, entries) = read_section(src, offset, limits)?;
+        let (revision, entries) = read_section(src, offset, &limits, &mut chain.decoded)?;
+        let left = limits.max_total_decoded_len.saturating_sub(chain.decoded);
+        limits.max_decoded_len = limits.max_decoded_len.min(left);
         for (num, entry) in entries {
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
                 return Err(CosError::Limit(Limit::Objects));
@@ -186,22 +199,24 @@ pub(crate) fn entries_of(
     match revision.xref {
         XrefKind::Table { offset }
         | XrefKind::Hybrid { offset, .. }
-        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits)?.1),
+        | XrefKind::Stream { offset } => Ok(read_section(src, offset, limits, &mut 0)?.1),
         XrefKind::Repaired => Ok(Vec::new()),
     }
 }
 
 /// Reads the section at `offset`. In a hybrid section, an entry of the
 /// table comes first, then the stream fills the numbers that the table
-/// leaves free (ISO 32000-1, 7.5.8.4).
+/// leaves free (ISO 32000-1, 7.5.8.4). `decoded` counts the bytes that the
+/// filters gave.
 fn read_section(
     src: &dyn ByteSource,
     offset: u64,
     limits: &CosLimits,
+    decoded: &mut u64,
 ) -> Result<(Revision, Vec<(u32, XrefEntry)>)> {
     let mut cur = Cursor::new(src, offset, limits);
     if cur.next_token()? != Some(Token::Keyword(b"xref")) {
-        let (trailer, entries) = read_stream_section(src, offset, limits)?;
+        let (trailer, entries) = read_stream_section(src, offset, limits, decoded)?;
         return Ok((
             Revision {
                 xref: XrefKind::Stream { offset },
@@ -222,7 +237,7 @@ fn read_section(
     };
     let stream_offset = u64::try_from(stream_offset)
         .map_err(|_| CosError::malformed(offset, "the /XRefStm value is not an offset"))?;
-    let (_, from_stream) = read_stream_section(src, stream_offset, limits)?;
+    let (_, from_stream) = read_stream_section(src, stream_offset, limits, decoded)?;
     let (free, used): (Vec<_>, Vec<_>) = table
         .into_iter()
         .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
@@ -275,7 +290,7 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
                     Some(Token::Int(field)),
                     Some(Token::Int(generation)),
                     Some(Token::Keyword(kind)),
-                ) => table_entry(field, generation, kind),
+                ) => table_entry(field, generation, kind, limits.policy),
                 _ => None,
             };
             let Some(entry) = entry else {
@@ -288,7 +303,7 @@ fn read_table(cur: &mut Cursor<'_>, offset: u64) -> Result<(Dict, Vec<(u32, Xref
         }
         subsections.push(subsection);
     }
-    check_disjoint(subsections, offset)?;
+    check_disjoint(subsections, limits.policy, offset)?;
     let at = cur.pos();
     match Parser::new(cur).object(0)? {
         Object::Dict(trailer) => Ok((trailer, entries)),
@@ -320,10 +335,12 @@ impl Subsection {
     }
 }
 
-fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
-    if sorted_by(subsections, |a, b| a.first.cmp(&b.first))
-        .windows(2)
-        .any(|pair| u64::from(pair[1].first) < pair[0].end())
+/// With the repair policy, the first entry of an object number counts.
+fn check_disjoint(subsections: Vec<Subsection>, policy: ParsePolicy, offset: u64) -> Result<()> {
+    if policy == ParsePolicy::Strict
+        && sorted_by(subsections, |a, b| a.first.cmp(&b.first))
+            .windows(2)
+            .any(|pair| u64::from(pair[1].first) < pair[0].end())
     {
         return Err(CosError::malformed(
             offset,
@@ -333,8 +350,8 @@ fn check_disjoint(subsections: Vec<Subsection>, offset: u64) -> Result<()> {
     Ok(())
 }
 
-fn table_entry(field: i64, generation: i64, kind: &[u8]) -> Option<XrefEntry> {
-    let generation = u16::try_from(generation).ok()?;
+fn table_entry(field: i64, generation: i64, kind: &[u8], policy: ParsePolicy) -> Option<XrefEntry> {
+    let generation = policy.generation(generation)?;
     match kind {
         b"n" => Some(XrefEntry::InUse {
             offset: u64::try_from(field).ok()?,
@@ -352,6 +369,7 @@ fn read_stream_section(
     src: &dyn ByteSource,
     offset: u64,
     limits: &CosLimits,
+    decoded: &mut u64,
 ) -> Result<(Dict, Vec<(u32, XrefEntry)>)> {
     let mut cur = Cursor::new(src, offset, limits);
     let (_, parsed) = parse_indirect(&mut cur)?;
@@ -367,7 +385,7 @@ fn read_stream_section(
             "the cross-reference stream has no /Type /XRef",
         ));
     }
-    let layout = RowLayout::read(&dict, offset)?;
+    let layout = RowLayout::read(&dict, limits.policy, offset)?;
     if layout.rows() > u64::from(limits.max_objects) {
         return Err(CosError::Limit(Limit::Objects));
     }
@@ -381,7 +399,8 @@ fn read_stream_section(
     };
     let chain = stream::filter_chain(&dict, data_offset, &mut direct)?;
     let data = stream::decode_data(src, data_offset, data_len, &chain, limits)?;
-    let entries = layout.entries(&data, offset)?;
+    *decoded += data.len() as u64;
+    let entries = layout.entries(&data, limits.policy, offset)?;
     Ok((dict, entries))
 }
 
@@ -391,7 +410,8 @@ struct RowLayout {
 }
 
 impl RowLayout {
-    fn read(dict: &Dict, offset: u64) -> Result<Self> {
+    /// With the repair policy, a subsection can pass `/Size`.
+    fn read(dict: &Dict, policy: ParsePolicy, offset: u64) -> Result<Self> {
         let malformed = || {
             CosError::malformed(
                 offset,
@@ -432,11 +452,12 @@ impl RowLayout {
             .0
             .iter()
             .map(|&[first, count]| {
-                Subsection::new(first, count).filter(|subsection| subsection.end() <= size)
+                Subsection::new(first, count)
+                    .filter(|subsection| subsection.end() <= size || policy == ParsePolicy::Repair)
             })
             .collect::<Option<_>>()
             .ok_or_else(malformed)?;
-        check_disjoint(subsections.clone(), offset)?;
+        check_disjoint(subsections.clone(), policy, offset)?;
         Ok(RowLayout {
             widths,
             subsections,
@@ -450,7 +471,12 @@ impl RowLayout {
             .sum()
     }
 
-    fn entries(&self, data: &[u8], offset: u64) -> Result<Vec<(u32, XrefEntry)>> {
+    fn entries(
+        &self,
+        data: &[u8],
+        policy: ParsePolicy,
+        offset: u64,
+    ) -> Result<Vec<(u32, XrefEntry)>> {
         let row_len: usize = self.widths.iter().sum();
         let needed = usize::try_from(self.rows())
             .ok()
@@ -470,7 +496,7 @@ impl RowLayout {
                 let (kind, rest) = row.split_at(self.widths[0]);
                 let (second, third) = rest.split_at(self.widths[1]);
                 let kind = if self.widths[0] == 0 { 1 } else { be(kind) };
-                let entry = row_entry(kind, be(second), be(third)).ok_or_else(|| {
+                let entry = row_entry(kind, be(second), be(third), policy).ok_or_else(|| {
                     CosError::malformed(
                         offset,
                         "a field of a cross-reference stream row is out of range",
@@ -488,15 +514,15 @@ fn be(bytes: &[u8]) -> u64 {
         .fold(0, |value, &byte| value << 8 | u64::from(byte))
 }
 
-fn row_entry(kind: u64, second: u64, third: u64) -> Option<XrefEntry> {
+fn row_entry(kind: u64, second: u64, third: u64, policy: ParsePolicy) -> Option<XrefEntry> {
     Some(match kind {
         0 => XrefEntry::Free {
             next: u32::try_from(second).ok()?,
-            generation: u16::try_from(third).ok()?,
+            generation: policy.generation(third)?,
         },
         1 => XrefEntry::InUse {
             offset: second,
-            generation: u16::try_from(third).ok()?,
+            generation: policy.generation(third)?,
         },
         2 => XrefEntry::Compressed {
             stream: u32::try_from(second).ok()?,
