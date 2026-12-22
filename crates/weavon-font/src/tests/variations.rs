@@ -148,6 +148,8 @@ fn avar_changes_the_positions_between_the_limits() {
     assert_eq!(coordinates(&map, 400.0), 0.0);
     assert_eq!(coordinates(&map, 650.0), 0.25);
     assert_eq!(coordinates(&map, 775.0), 0.625);
+    // The map gives 0.25 and one and a half steps of 1/65536. The half rounds up.
+    assert_eq!(coordinates(&map, 650.0 + 500.0 / 65536.0), 4097.0 / 16384.0);
     // The map has no record for 1, so it changes nothing.
     assert_eq!(coordinates(&map[..4], 650.0), 0.5);
 }
