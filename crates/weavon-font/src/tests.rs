@@ -11,6 +11,8 @@ mod color;
 mod embedding;
 mod fallback;
 mod math;
+#[cfg(feature = "shaper-harfrust")]
+mod shape_harfrust;
 mod variations;
 
 fn u16s(values: &[u16]) -> Vec<u8> {

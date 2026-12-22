@@ -1,7 +1,5 @@
 //! Compares the table readers with `ttf-parser`, an independent parser, on
 //! the fonts of the system and on the test fonts of the repository.
-//!
-//! The variable `WEAVON_TEST_FONTS` can name one more folder with fonts.
 #![allow(
     clippy::expect_used,
     clippy::panic,
@@ -9,59 +7,18 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::path::{Path, PathBuf};
+mod common;
 
 use weavon_font::{
     Color, EmbeddingPermission, Face, Fill, FontLimits, GlyphId, MathCorner, MathStretch,
     MathTable, PaintOp, VariationSetting,
 };
 
-/// The folders that hold the fonts of macOS, Linux and Windows, and the test
-/// fonts of the repository.
-const FONT_FOLDERS: [&str; 6] = [
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../conformance/fixtures/fonts"
-    ),
-    "/System/Library/Fonts",
-    "/Library/Fonts",
-    "/usr/share/fonts",
-    "/usr/local/share/fonts",
-    "C:\\Windows\\Fonts",
-];
-
-fn font_files(folder: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            font_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-            matches!(
-                e.to_ascii_lowercase().as_str(),
-                "ttf" | "otf" | "ttc" | "otc"
-            )
-        }) {
-            out.push(path);
-        }
-    }
-}
-
 /// Calls `check` for each face that both parsers accept. Returns the number
 /// of faces for which `check` returned true.
 fn for_each_face(check: impl Fn(&str, &Face<'_>, &ttf_parser::Face<'_>) -> bool) -> usize {
-    let mut files = Vec::new();
-    for folder in FONT_FOLDERS {
-        font_files(Path::new(folder), &mut files);
-    }
-    if let Some(folder) = std::env::var_os("WEAVON_TEST_FONTS") {
-        font_files(Path::new(&folder), &mut files);
-    }
-    files.sort();
     let mut checked = 0;
-    for path in files {
+    for path in common::font_files() {
         let Ok(data) = std::fs::read(&path) else {
             continue;
         };

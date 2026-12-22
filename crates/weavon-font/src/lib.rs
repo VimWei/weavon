@@ -14,6 +14,8 @@
 //!   PDF `/ToUnicode` CMap and `/W` widths.
 //! - [`reorder_bidi`], [`line_break_opportunities`] and [`shape`] prepare
 //!   text for layout.
+//! - The feature `shaper-harfrust` adds `shape_harfrust`, which applies all
+//!   lookups of `GSUB` and `GPOS` for all scripts.
 //!
 //! All parsing checks its bounds. Damaged fonts give errors, never panics.
 
@@ -37,6 +39,8 @@ mod otl;
 mod reader;
 mod runs;
 mod shape;
+#[cfg(feature = "shaper-harfrust")]
+mod shape_harfrust;
 mod subset;
 mod text;
 mod variations;
@@ -62,6 +66,10 @@ pub use math::{
 };
 pub use nfc::normalize_nfc;
 pub use shape::{FontStack, ShapedGlyph, ShapedRun, mirror_bidi_char, shape};
+#[cfg(feature = "shaper-harfrust")]
+pub use shape_harfrust::{
+    FontFeature, PositionedGlyph, PositionedRun, ShapeOptions, shape_harfrust,
+};
 pub use subset::{GidMap, GlyphSet, SubsetFont, SubsetFormat, subset, to_unicode_cmap};
 pub use text::{
     BidiRun, BreakOpportunity, Direction, LineBreakStrictness, WordBreak, is_indivisible_pair,

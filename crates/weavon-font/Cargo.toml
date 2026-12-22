@@ -9,9 +9,16 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[features]
+# Full OpenType shaping of all scripts with `harfrust`. No Weavon program uses
+# it, so the feature is not in the release binaries.
+shaper-harfrust = ["dep:harfrust"]
+
 [dependencies]
 weavon-ast.workspace = true
 unicode-bidi = { workspace = true }
+# ADR 46 gives the reason for this release and its differences from HarfBuzz.
+harfrust = { version = "=0.13.3", optional = true }
 
 [build-dependencies]
 unicode-bidi = { workspace = true, features = ["hardcoded-data"] }
