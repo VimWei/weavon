@@ -1151,6 +1151,42 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_in_place_keeps_a_save_made_during_the_undo_copy() {
+        let root = temp_root("edit-save-during-undo");
+        let (file, staged) = (root.join("a.md"), root.join("staged"));
+        std::fs::write(&file, TEXT).unwrap();
+        std::fs::write(&staged, "new").unwrap();
+        let server = writer(&root);
+        let mut cx = server.context(None, crate::mcp::tools::find("edit").unwrap());
+        let target = Target {
+            path: file.clone(),
+            shown: "a.md".to_owned(),
+            permissions: std::fs::metadata(&file).unwrap().permissions(),
+        };
+        let expected = Sha256Digest::of(TEXT.as_bytes());
+        let replaced = server.replace_if_unchanged(
+            "a.md",
+            &expected,
+            &target,
+            &mut cx,
+            |_| {
+                std::fs::write(&file, "saved by a different program").unwrap();
+                Ok(())
+            },
+            |to| std::fs::rename(&staged, to),
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "saved by a different program"
+        );
+        assert!(
+            format!("{replaced:?}").contains("E_ADDRESS_STALE"),
+            "{replaced:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn an_edit_refuses_an_ambiguous_or_missing_match_unless_it_replaces_all() {
         let root = temp_root("edit-match");
         std::fs::write(root.join("a.md"), "x and x\n\nx\n").unwrap();
