@@ -13,8 +13,9 @@ use crate::object::{Dict, Object};
 use crate::parser::{Parsed, Parser, parse_indirect};
 use crate::sort::sorted_by;
 use crate::stream;
-use crate::syntax::{ParsePolicy, Token, is_whitespace};
+use crate::syntax::{ParsePolicy, Token, is_regular};
 
+pub(crate) const STARTXREF: &[u8] = b"startxref";
 const STARTXREF_SEARCH_LEN: usize = 1024;
 const FALLBACK_VERSION: Version = Version { major: 1, minor: 7 };
 const OBJECT_NUMBERS: u64 = 1 << 32;
@@ -109,7 +110,6 @@ pub struct Revision {
 
 pub(crate) struct Chain {
     pub(crate) revisions: Vec<Revision>,
-    pub(crate) decoded: u64,
     pub(crate) index: HashMap<u32, XrefEntry>,
 }
 
@@ -122,58 +122,82 @@ pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<V
 }
 
 pub(crate) struct Footer {
+    keyword: u64,
     pub(crate) offset: u64,
-    pub(crate) end: u64,
-    pub(crate) ends_with_eof: bool,
+    value_end: u64,
+    pub(crate) marker_end: Option<u64>,
 }
 
-pub(crate) fn read_footer(src: &dyn ByteSource, limits: &CosLimits) -> Result<Footer> {
-    let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
-    let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
-    let Some(at) = tail.windows(9).rposition(|window| window == b"startxref") else {
-        return Err(CosError::malformed(
-            start,
-            "the last 1024 bytes have no startxref keyword",
-        ));
-    };
-    let mut cur = Cursor::new(src, start + at as u64 + 9, limits);
-    let offset = match cur.next_token()? {
-        Some(Token::Int(offset)) if (0..src.len() as i64).contains(&offset) => offset as u64,
-        _ => {
+impl Footer {
+    pub(crate) fn read(cur: &mut Cursor<'_>, keyword: u64) -> Result<Option<Self>> {
+        let Some(Token::Int(offset)) = cur.next_token()? else {
+            return Ok(None);
+        };
+        let Ok(offset) = u64::try_from(offset) else {
+            return Ok(None);
+        };
+        let value_end = cur.pos();
+        cur.skip_white()?;
+        let marked = cur.eat(b"%%EOF")? && !cur.peek()?.is_some_and(is_regular);
+        Ok(Some(Footer {
+            keyword,
+            offset,
+            value_end,
+            marker_end: marked.then(|| cur.pos()),
+        }))
+    }
+
+    pub(crate) fn last(src: &dyn ByteSource, limits: &CosLimits) -> Result<Self> {
+        let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
+        let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
+        let Some(at) = tail
+            .windows(STARTXREF.len())
+            .rposition(|window| window == STARTXREF)
+        else {
             return Err(CosError::malformed(
-                start + at as u64,
-                "the startxref value is not an offset in the file",
+                start,
+                "the last 1024 bytes have no startxref keyword",
             ));
-        }
+        };
+        let keyword = start + at as u64;
+        let mut cur = Cursor::new(src, keyword + STARTXREF.len() as u64, limits);
+        Footer::read(&mut cur, keyword)?.ok_or_else(|| not_an_offset(keyword))
+    }
+
+    pub(crate) fn end(&self) -> u64 {
+        self.marker_end.unwrap_or(self.value_end)
+    }
+}
+
+fn not_an_offset(keyword: u64) -> CosError {
+    CosError::malformed(keyword, "the startxref value is not an offset in the file")
+}
+
+pub(crate) fn ends_with_marker(src: &dyn ByteSource, limits: &CosLimits) -> Result<bool> {
+    let Some(end) = Footer::last(src, limits)?.marker_end else {
+        return Ok(false);
     };
-    let rest = usize::try_from(cur.pos() - start)
-        .ok()
-        .and_then(|end| tail.get(end..))
-        .unwrap_or_default();
-    let marker = rest
-        .iter()
-        .position(|&byte| !is_whitespace(byte))
-        .map_or(&[][..], |first| &rest[first..]);
-    let ends_with_eof = marker
-        .strip_prefix(b"%%EOF")
-        .is_some_and(|after| after.iter().all(|&byte| is_whitespace(byte)));
-    Ok(Footer {
-        offset,
-        end: cur.pos(),
-        ends_with_eof,
-    })
+    let mut cur = Cursor::new(src, end, limits);
+    cur.skip_white()?;
+    Ok(cur.peek()?.is_none())
 }
 
 /// Reads each cross-reference section from the last `startxref` along the
 /// `/Prev` chain. A newer section hides the entries of an older one.
-pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Chain> {
-    let mut offset = read_footer(src, limits)?.offset;
+pub(crate) fn read_chain(
+    src: &dyn ByteSource,
+    limits: &CosLimits,
+    decoded: &mut u64,
+) -> Result<Chain> {
+    let footer = Footer::last(src, limits)?;
+    if footer.offset >= src.len() {
+        return Err(not_an_offset(footer.keyword));
+    }
+    let mut offset = footer.offset;
     let mut chain = Chain {
         revisions: Vec::new(),
-        decoded: 0,
         index: HashMap::new(),
     };
-    let mut limits = limits.clone();
     let mut seen = HashSet::new();
     loop {
         limits.check()?;
@@ -189,10 +213,9 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
         if chain.revisions.len() == limits.max_revisions {
             return Err(CosError::Limit(Limit::Revisions));
         }
-        let (revision, entries) = read_section(src, offset, &limits, &mut chain.decoded)?;
-        let left = limits.max_total_decoded_len.saturating_sub(chain.decoded);
-        limits.max_decoded_len = limits.max_decoded_len.min(left);
-        for (num, entry) in entries {
+        let (revision, section) = Section::read(src, offset, limits, decoded)?;
+        seen.extend(revision.xref.stream_offset());
+        for (num, entry) in section.entries(limits.policy) {
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
                 return Err(CosError::Limit(Limit::Objects));
             }
@@ -213,94 +236,79 @@ pub(crate) fn read_chain(src: &dyn ByteSource, limits: &CosLimits) -> Result<Cha
     }
 }
 
-pub(crate) fn entries_of(
-    src: &dyn ByteSource,
-    revision: &Revision,
-    limits: &CosLimits,
-) -> Result<Vec<(u32, XrefEntry)>> {
-    match revision.xref.offset() {
-        Some(offset) => Ok(read_section(src, offset, limits, &mut 0)?.1),
-        None => Ok(Vec::new()),
-    }
+type Row = (u32, XrefEntry);
+
+pub(crate) struct Section {
+    table: Vec<Row>,
+    stream: Vec<Row>,
 }
 
-/// Returns the place after the trailer or the stream data of the section at
-/// `offset`.
-pub(crate) fn section_end(
-    src: &dyn ByteSource,
-    kind: XrefKind,
-    limits: &CosLimits,
-) -> Result<Option<u64>> {
-    let Some(offset) = kind.offset() else {
-        return Ok(None);
-    };
-    let mut cur = Cursor::new(src, offset, limits);
-    if let XrefKind::Stream { .. } = kind {
-        let (_, parsed) = parse_indirect(&mut cur)?;
-        let Parsed::Stream { dict, data_offset } = parsed else {
-            return Ok(Some(cur.pos()));
-        };
-        let data_len = stream::extent(src, data_offset, dict.get_int(b"Length"), limits)?;
-        return Ok(Some(data_offset + data_len));
+impl Section {
+    pub(crate) fn of(
+        src: &dyn ByteSource,
+        revision: &Revision,
+        limits: &CosLimits,
+    ) -> Result<Option<Self>> {
+        let read = |offset| Ok(Section::read(src, offset, limits, &mut 0)?.1);
+        revision.xref.offset().map(read).transpose()
     }
-    cur.next_token()?;
-    read_table(&mut cur, offset)?;
-    Ok(Some(cur.pos()))
-}
 
-/// Reads the section at `offset`. In a hybrid section, an entry of the
-/// table comes first, then the stream fills the numbers that the table
-/// leaves free (ISO 32000-1, 7.5.8.4). With the repair policy, each entry of
-/// the stream comes first.
-fn read_section(
-    src: &dyn ByteSource,
-    offset: u64,
-    limits: &CosLimits,
-    decoded: &mut u64,
-) -> Result<(Revision, Vec<(u32, XrefEntry)>)> {
-    let mut cur = Cursor::new(src, offset, limits);
-    if cur.next_token()? != Some(Token::Keyword(b"xref")) {
-        let (trailer, entries) = read_stream_section(src, offset, limits, decoded)?;
-        return Ok((
-            Revision {
-                xref: XrefKind::Stream { offset },
-                trailer,
-            },
-            entries,
-        ));
-    }
-    let (trailer, table) = read_table(&mut cur, offset)?;
-    let Some(stream_offset) = trailer.get_int(b"XRefStm") else {
-        return Ok((
-            Revision {
-                xref: XrefKind::Table { offset },
-                trailer,
-            },
-            table,
-        ));
-    };
-    let stream_offset = u64::try_from(stream_offset)
-        .map_err(|_| CosError::malformed(offset, "the /XRefStm value is not an offset"))?;
-    let (_, from_stream) = read_stream_section(src, stream_offset, limits, decoded)?;
-    let entries = match limits.policy {
-        ParsePolicy::Strict => {
-            let (free, used): (Vec<_>, Vec<_>) = table
-                .into_iter()
-                .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
-            used.into_iter().chain(from_stream).chain(free).collect()
+    fn read(
+        src: &dyn ByteSource,
+        offset: u64,
+        limits: &CosLimits,
+        decoded: &mut u64,
+    ) -> Result<(Revision, Self)> {
+        let mut cur = Cursor::new(src, offset, limits);
+        if cur.next_token()? != Some(Token::Keyword(b"xref")) {
+            let (trailer, stream) = read_stream_section(src, offset, limits, decoded)?;
+            let xref = XrefKind::Stream { offset };
+            let table = Vec::new();
+            return Ok((Revision { xref, trailer }, Section { table, stream }));
         }
-        ParsePolicy::Repair => from_stream.into_iter().chain(table).collect(),
-    };
-    Ok((
-        Revision {
-            xref: XrefKind::Hybrid {
-                offset,
-                stream_offset,
-            },
-            trailer,
-        },
-        entries,
-    ))
+        let (trailer, table) = read_table(&mut cur, offset)?;
+        let (xref, stream) = match trailer.get_int(b"XRefStm") {
+            None => (XrefKind::Table { offset }, Vec::new()),
+            Some(stream_offset) => {
+                let stream_offset = u64::try_from(stream_offset).map_err(|_| {
+                    CosError::malformed(offset, "the /XRefStm value is not an offset")
+                })?;
+                let (_, stream) = read_stream_section(src, stream_offset, limits, decoded)?;
+                let xref = XrefKind::Hybrid {
+                    offset,
+                    stream_offset,
+                };
+                (xref, stream)
+            }
+        };
+        Ok((Revision { xref, trailer }, Section { table, stream }))
+    }
+
+    /// The first row for a number applies. The stream of a hybrid section
+    /// fills the numbers that the table leaves free (ISO 32000-1, 7.5.8.4).
+    pub(crate) fn entries(self, policy: ParsePolicy) -> Vec<Row> {
+        match policy {
+            ParsePolicy::Strict => {
+                let (free, used): (Vec<_>, Vec<_>) = self
+                    .table
+                    .into_iter()
+                    .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
+                used.into_iter().chain(self.stream).chain(free).collect()
+            }
+            ParsePolicy::Repair => self.stream.into_iter().chain(self.table).collect(),
+        }
+    }
+
+    pub(crate) fn conflicts(&self) -> Vec<Row> {
+        let used: HashMap<u32, XrefEntry> = self
+            .table
+            .iter()
+            .filter(|(_, entry)| !matches!(entry, XrefEntry::Free { .. }))
+            .copied()
+            .collect();
+        let differs = |(num, row): &&Row| used.get(num).is_some_and(|entry| entry != row);
+        self.stream.iter().filter(differs).copied().collect()
+    }
 }
 
 pub(crate) fn read_table(
@@ -449,7 +457,9 @@ fn read_stream_section(
         other => Ok(other.clone()),
     };
     let chain = stream::filter_chain(&dict, data_offset, &mut direct)?;
-    let data = stream::decode_data(src, data_offset, data_len, &chain, limits)?;
+    let data = limits.decode_after(*decoded, |limits| {
+        stream::decode_data(src, data_offset, data_len, &chain, limits)
+    })?;
     *decoded += data.len() as u64;
     let entries = layout.entries(&data, limits.policy, offset)?;
     Ok((dict, entries))

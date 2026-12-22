@@ -92,6 +92,25 @@ impl CosLimits {
         self.check()
     }
 
+    pub(crate) fn decode_after<T>(
+        &self,
+        used: u64,
+        decode: impl FnOnce(&CosLimits) -> Result<T>,
+    ) -> Result<T> {
+        let left = self.max_total_decoded_len.saturating_sub(used);
+        if left >= self.max_decoded_len {
+            return decode(self);
+        }
+        let limits = CosLimits {
+            max_decoded_len: left,
+            ..self.clone()
+        };
+        decode(&limits).map_err(|error| match error {
+            CosError::Limit(Limit::DecodedLen) => CosError::Limit(Limit::TotalDecodedLen),
+            error => error,
+        })
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
             return Err(CosError::Cancelled);

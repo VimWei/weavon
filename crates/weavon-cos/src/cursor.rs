@@ -162,6 +162,16 @@ impl<'a> Cursor<'a> {
         Ok(())
     }
 
+    pub(crate) fn eat(&mut self, text: &[u8]) -> Result<bool> {
+        for &byte in text {
+            if self.peek()? != Some(byte) {
+                return Ok(false);
+            }
+            self.advance();
+        }
+        Ok(true)
+    }
+
     pub(crate) fn token_start(&self) -> u64 {
         self.token_start
     }

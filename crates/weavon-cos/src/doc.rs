@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavon_core::byte_source::ByteSource;
 
@@ -12,7 +12,7 @@ use crate::parser::{Parsed, check_object, parse_indirect};
 use crate::repair;
 use crate::stream::{self, Codec, Step};
 use crate::syntax::ParsePolicy;
-use crate::xref::{self, Chain, Revision, Version, XrefEntry, XrefKind};
+use crate::xref::{self, Chain, Revision, Section, Version, XrefEntry, XrefKind};
 
 /// A PDF file that reads its objects from a [`ByteSource`] when a caller
 /// asks for them.
@@ -30,25 +30,12 @@ pub struct CosDoc<'s> {
     index: HashMap<u32, XrefEntry>,
     cache: Mutex<ObjStmCache>,
     decoded: Arc<Mutex<Decoded>>,
-    decoded_xref: u64,
 }
 
-/// The data offsets of the streams that a filter decoded, and their
-/// decoded bytes together, for [`CosLimits::max_total_decoded_len`].
 #[derive(Default)]
 struct Decoded {
     total: u64,
-    streams: HashSet<u64>,
-}
-
-impl Decoded {
-    fn add(&mut self, len: usize, limits: &CosLimits) -> Result<()> {
-        self.total += len as u64;
-        if self.total > limits.max_total_decoded_len {
-            return Err(CosError::Limit(Limit::TotalDecodedLen));
-        }
-        Ok(())
-    }
+    counted_offsets: HashSet<u64>,
 }
 
 impl std::fmt::Debug for CosDoc<'_> {
@@ -81,19 +68,22 @@ impl<'s> CosDoc<'s> {
         limits.check()?;
         let version = xref::find_header(source, limits.policy)?;
         let repairable = source.len() <= limits.max_repair_len;
-        let chain = match xref::read_chain(source, &limits) {
+        let mut decoded = Decoded::default();
+        let chain = xref::read_chain(source, &limits, &mut decoded.total);
+        let decoded = Arc::new(Mutex::new(decoded));
+        let chain = match chain {
             Ok(chain) => chain,
             Err(CosError::Malformed { .. }) if repairable => {
-                return Self::repaired(source, limits, version);
+                return Self::repaired(source, limits, version, decoded);
             }
             Err(error) => return Err(error),
         };
-        let doc = Self::with_chain(source, limits, version, chain);
+        let doc = Self::with_chain(source, limits, version, chain, decoded);
         doc.refuse_encrypted()?;
         match doc.catalog() {
             Ok(_) => Ok(doc),
             Err(CosError::Malformed { .. }) if repairable => {
-                Self::repaired(source, doc.limits, version)
+                Self::repaired(source, doc.limits, version, doc.decoded)
             }
             Err(CosError::Malformed { .. }) if doc.limits.policy == ParsePolicy::Repair => Ok(doc),
             Err(error) => Err(error),
@@ -105,6 +95,7 @@ impl<'s> CosDoc<'s> {
         limits: CosLimits,
         version: Version,
         chain: Chain,
+        decoded: Arc<Mutex<Decoded>>,
     ) -> Self {
         CosDoc {
             source,
@@ -113,12 +104,16 @@ impl<'s> CosDoc<'s> {
             revisions: chain.revisions,
             index: chain.index,
             cache: Mutex::new(ObjStmCache::default()),
-            decoded: Arc::default(),
-            decoded_xref: chain.decoded,
+            decoded,
         }
     }
 
-    fn repaired(source: &'s dyn ByteSource, limits: CosLimits, version: Version) -> Result<Self> {
+    fn repaired(
+        source: &'s dyn ByteSource,
+        limits: CosLimits,
+        version: Version,
+        decoded: Arc<Mutex<Decoded>>,
+    ) -> Result<Self> {
         let scan = repair::scan(source, &limits)?;
         let revisions = vec![Revision {
             xref: XrefKind::Repaired,
@@ -130,9 +125,9 @@ impl<'s> CosDoc<'s> {
             version,
             Chain {
                 revisions,
-                decoded: 0,
                 index: scan.index,
             },
+            decoded,
         );
         let mut findings = repair::inspect(&doc)?;
         doc.index.extend(std::mem::take(&mut findings.compressed));
@@ -317,29 +312,32 @@ impl<'s> CosDoc<'s> {
     }
 
     fn decode_steps(&self, stream: &StreamRef, steps: &[Step]) -> Result<Vec<u8>> {
-        let data = stream::decode_data(
-            self.source,
-            stream.data_offset,
-            stream.data_len,
-            steps,
-            &self.limits,
-        )?;
+        let (offset, len) = (stream.data_offset, stream.data_len);
+        let decode =
+            |limits: &CosLimits| stream::decode_data(self.source, offset, len, steps, limits);
         if steps.is_empty() && self.limits.policy == ParsePolicy::Strict {
-            return Ok(data);
+            return decode(&self.limits);
         }
-        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
-        if decoded.streams.insert(stream.data_offset) {
-            decoded.add(data.len(), &self.limits)?;
-        }
-        Ok(data)
+        self.decode_counted(Some(offset), decode)
     }
 
     /// Returns the bytes that the filters of the cross-reference streams and
     /// of the read streams gave. Each stream counts one time. With
     /// [`ParsePolicy::Repair`], a stream without a filter also counts.
     pub fn decoded_len(&self) -> u64 {
-        let decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
-        self.decoded_xref + decoded.total
+        self.decoded().total
+    }
+
+    /// Lets the streams that are not decoded yet give at most `more` bytes
+    /// together. The call can lower [`CosLimits::max_total_decoded_len`] but
+    /// not raise it.
+    pub fn limit_decoded_len(&mut self, more: u64) {
+        let total = self.decoded_len().saturating_add(more);
+        self.limits.max_total_decoded_len = self.limits.max_total_decoded_len.min(total);
+    }
+
+    fn decoded(&self) -> MutexGuard<'_, Decoded> {
+        self.decoded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Returns the bytes of object `num` in its object stream, or `None`
@@ -359,9 +357,32 @@ impl<'s> CosDoc<'s> {
         Ok(Some(Member { objstm, range }))
     }
 
-    pub(crate) fn count_decoded(&self, len: usize) -> Result<()> {
-        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
-        decoded.add(len, &self.limits)
+    pub(crate) fn decode_counted(
+        &self,
+        data_offset: Option<u64>,
+        decode: impl FnOnce(&CosLimits) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let is_counted = |decoded: &Decoded| {
+            data_offset.is_some_and(|offset| decoded.counted_offsets.contains(&offset))
+        };
+        let used = {
+            let decoded = self.decoded();
+            (!is_counted(&decoded)).then_some(decoded.total)
+        };
+        let Some(used) = used else {
+            return decode(&self.limits);
+        };
+        let data = self.limits.decode_after(used, decode)?;
+        let mut decoded = self.decoded();
+        if !is_counted(&decoded) {
+            let total = decoded.total + data.len() as u64;
+            if total > self.limits.max_total_decoded_len {
+                return Err(CosError::Limit(Limit::TotalDecodedLen));
+            }
+            decoded.total = total;
+            decoded.counted_offsets.extend(data_offset);
+        }
+        Ok(data)
     }
 
     pub(crate) fn earlier_revisions(
@@ -370,16 +391,19 @@ impl<'s> CosDoc<'s> {
     ) -> Result<()> {
         let mut index = HashMap::new();
         for revision in self.revisions.iter().skip(1).rev() {
-            let entries = xref::entries_of(self.source, revision, &self.limits)?;
+            let Some(section) = Section::of(self.source, revision, &self.limits)? else {
+                continue;
+            };
+            let entries = section.entries(self.limits.policy);
             let changed = entries.iter().map(|(num, _)| *num).collect();
             index.extend(entries.into_iter().rev());
             let chain = Chain {
                 revisions: vec![revision.clone()],
-                decoded: 0,
                 index,
             };
-            let mut doc = Self::with_chain(self.source, self.limits.clone(), self.version, chain);
-            doc.decoded = Arc::clone(&self.decoded);
+            let limits = self.limits.clone();
+            let decoded = Arc::clone(&self.decoded);
+            let doc = Self::with_chain(self.source, limits, self.version, chain, decoded);
             visit(&doc, &changed)?;
             index = doc.index;
         }

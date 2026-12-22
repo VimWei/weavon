@@ -573,5 +573,5 @@ fn a_prev_that_names_the_stream_of_a_hybrid_section_comes_back() {
     };
     let doc = CosDoc::open(&source, repair).unwrap();
     assert_eq!(doc.revisions().len(), 1);
-    assert_eq!(doc.decoded_len(), 0);
+    assert_eq!(doc.decoded_len(), 7);
 }

@@ -578,6 +578,26 @@ fn an_object_whose_header_does_not_match_its_entry_is_broken() {
     }
 }
 
+#[test]
+fn an_entry_that_names_the_file_header_gives_no_object() {
+    let at_start = |num: u32| {
+        let mut pdf = Pdf::with_catalog();
+        pdf.object(3, "(three)");
+        let row = format!(
+            "{:010} 00000 n",
+            position(&pdf.bytes, format!("{num} 0 obj").as_bytes())
+        );
+        pdf.xref_table("/Root 1 0 R");
+        let at = position(&pdf.bytes, row.as_bytes()) as usize;
+        pdf.bytes[at..at + 10].fill(b'0');
+        pdf.bytes
+    };
+    assert_eq!(anomalies(&at_start(3)), []);
+    let [(AnomalyKind::Comment, _), ..] = anomalies(&at_start(1))[..] else {
+        panic!("object 1 comes after the header, so a read from offset 0 finds it");
+    };
+}
+
 fn hybrid_file(row: [u8; 7], hidden: &str) -> Vec<u8> {
     let mut pdf = Pdf::with_catalog();
     pdf.object(3, "(shown)");
@@ -598,14 +618,12 @@ fn an_object_that_the_two_parts_of_a_hybrid_section_define_is_found() {
     let hidden = position(&bytes, b"3 0 obj\n(hidden)");
     for limits in [no_repair(), repair()] {
         let doc = CosDoc::open(&source, limits).unwrap();
-        let spans: Vec<_> = doc
-            .anomalies()
-            .unwrap()
-            .into_iter()
-            .map(|anomaly| anomaly.span)
-            .collect();
         let end = hidden + b"3 0 obj\n(hidden)\nendobj".len() as u64;
-        assert_eq!(spans, [hidden..end]);
+        let expected = Anomaly {
+            span: hidden..end,
+            kind: AnomalyKind::Shadowed,
+        };
+        assert_eq!(doc.anomalies().unwrap(), [expected]);
     }
     let with_comment = hybrid_file([1, 0, 0, 0, 0, 0, 0], "(hidden) % note");
     assert!(anomalies(&with_comment).contains(&(AnomalyKind::Comment, "% note".to_string())));

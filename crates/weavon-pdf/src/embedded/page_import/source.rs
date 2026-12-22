@@ -90,6 +90,7 @@ impl<'a> Source<'a> {
     }
 
     fn read(&mut self, number: u32, length_depth: usize) -> IResult<(Obj, Option<&'a [u8]>)> {
+        self.doc.limit_decoded_len(self.budget as u64);
         if let Some(bytes) = self.doc.compressed_bytes(number)? {
             self.charge_document()?;
             return Ok((parse_object(&mut lexer(bytes.as_ref(), 0), 0)?, None));
