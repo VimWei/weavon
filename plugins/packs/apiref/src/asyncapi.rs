@@ -33,7 +33,6 @@ pub(crate) fn write(root: JsonValue<'_>, output: &mut Output) -> Result<(), Fail
     page.finish()
 }
 
-/// A message with the name that the document gives it.
 struct Message<'t> {
     name: Cow<'t, str>,
     value: JsonValue<'t>,
@@ -168,8 +167,6 @@ impl<'t> Writer<'t> {
         self.write_messages(page, messages.collect(), 4)
     }
 
-    /// Follows the references of a message. The name is the last part of the
-    /// last reference, or `name` when `value` is the message.
     fn message(&self, name: Cow<'t, str>, value: JsonValue<'t>) -> Message<'t> {
         let (reference, value) = self.schemas.resolve_named(value);
         let name = reference.map_or(name, reference_name);
@@ -180,8 +177,6 @@ impl<'t> Writer<'t> {
         }
     }
 
-    /// Writes the links to the shared messages, and then the content of each
-    /// other message.
     fn write_messages(
         &self,
         page: &mut Page<'_>,
@@ -257,8 +252,6 @@ impl<'t> Writer<'t> {
         Ok(())
     }
 
-    /// Writes the type and the fields of a header or payload schema. A
-    /// schema in a format other than JSON Schema is a code block.
     fn write_content(
         &self,
         page: &mut Page<'_>,
@@ -359,7 +352,6 @@ fn message_link(name: &str) -> Inline {
     link(name, &anchor("message", name))
 }
 
-/// A line with the words `name` and the value `value`.
 fn label(name: &str, value: Vec<Inline>) -> Vec<Inline> {
     let mut line = words(name);
     line.push(Inline::Space);

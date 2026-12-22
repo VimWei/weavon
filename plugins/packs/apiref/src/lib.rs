@@ -61,12 +61,21 @@ weavon_plugin_sdk::export_plugin!(run);
 pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let bytes = weavon_plugin_kit::read_all(input, MAX_INPUT_BYTES)?;
     let text = decode_text(bytes).map_err(|_| Failure::Malformed)?.text;
+    let text = with_unix_line_ends(text);
     match detect::language(&text)? {
         Language::Json => write_values(&text, output),
         Language::Yaml => write_values(&yaml::to_json(&text)?, output),
         Language::Graphql => graphql::write(&text, output),
         Language::Protobuf => protobuf::write(&text, output),
         Language::Sql => sql::write(&text, output),
+    }
+}
+
+fn with_unix_line_ends(text: String) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
     }
 }
 

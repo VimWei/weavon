@@ -1,5 +1,3 @@
-//! gettext message catalogues (PO) and their templates (POT).
-
 use weavon_ast::{Inline, Meta, MetaValue};
 use weavon_core::DecodedText;
 use weavon_plugin_kit::doc::{push_words, trim_end, words};
@@ -20,7 +18,6 @@ const HEAD: [&str; 6] = [
 /// The value of the header field `Project-Id-Version` in a new template.
 const EMPTY_TITLE: &str = "PACKAGE VERSION";
 
-/// The field of a message that the next string belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
     None,
@@ -52,7 +49,6 @@ struct Reader {
     field: Field,
 }
 
-/// Divides `text` after a keyword, for example `msgstr[1]`.
 fn keyword(text: &str) -> (&str, &str) {
     let end = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '[' | ']')))
@@ -87,7 +83,6 @@ impl Reader {
         self.string(rest.trim_start())
     }
 
-    /// Ends the message before a line that belongs to the next message.
     fn finish_translated(&mut self) -> Result<(), Failure> {
         if self.message.translations.is_empty() {
             return Ok(());
@@ -128,7 +123,6 @@ impl Reader {
         Ok(())
     }
 
-    /// Reads a line of the source text before a change.
     fn previous(&mut self, line: &str) -> Result<(), Failure> {
         let line = line.trim_start();
         if line.starts_with('"') {
@@ -175,7 +169,6 @@ impl Reader {
         Ok(())
     }
 
-    /// Appends the strings in `text` to the current field.
     fn string(&mut self, text: &str) -> Result<(), Failure> {
         let message = &mut self.message;
         let mut domain = String::new();
@@ -200,8 +193,6 @@ impl Reader {
     }
 }
 
-/// Appends the string at the start of `text` to `out`, and gives the text
-/// after its closing quotation mark.
 fn push_string<'t>(out: &mut String, text: &'t str) -> Result<&'t str, Failure> {
     let mut rest = text;
     loop {
@@ -212,37 +203,44 @@ fn push_string<'t>(out: &mut String, text: &'t str) -> Result<&'t str, Failure> 
             return Ok(mark.get(1..).unwrap_or_default());
         };
         let escaped = escape.chars().next().ok_or(Failure::Malformed)?;
+        if matches!(escaped, '0'..='7' | 'x') {
+            rest = push_bytes(out, mark)?;
+            continue;
+        }
         rest = escape.get(escaped.len_utf8()..).unwrap_or_default();
         match escaped {
             'n' => out.push('\n'),
             't' => out.push('\t'),
             'a' | 'b' | 'f' | 'r' | 'v' => out.push(' '),
-            '0'..='7' => rest = push_number(out, escape, 8, 3)?,
-            'x' => rest = push_number(out, rest, 16, 2)?,
             other => out.push(other),
         }
     }
 }
 
-/// Appends the character with the number at the start of `text`.
-fn push_number<'t>(
-    out: &mut String,
-    text: &'t str,
-    radix: u32,
-    digits: usize,
-) -> Result<&'t str, Failure> {
-    let len = text
-        .chars()
-        .take(digits)
-        .take_while(|c| c.is_digit(radix))
-        .count();
-    let (number, rest) = text.split_at(len);
-    let number = u32::from_str_radix(number, radix).map_err(|_| Failure::Malformed)?;
-    out.push(char::from_u32(number).ok_or(Failure::Malformed)?);
+/// The escapes `\303\251` are the two UTF-8 bytes of one character, so this
+/// function decodes adjacent numeric escapes together.
+fn push_bytes<'t>(out: &mut String, text: &'t str) -> Result<&'t str, Failure> {
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let Some(escape) = rest.strip_prefix('\\') {
+        let (digits, radix, max_len) = match escape.strip_prefix('x') {
+            Some(digits) => (digits, 16, 2),
+            None if escape.starts_with(|c: char| c.is_digit(8)) => (escape, 8, 3),
+            None => break,
+        };
+        let digit_count = digits.chars().take(max_len);
+        let digit_count = digit_count.take_while(|c| c.is_digit(radix)).count();
+        let (number, after) = digits.split_at(digit_count);
+        bytes.push(u8::from_str_radix(number, radix).map_err(|_| Failure::Malformed)?);
+        rest = after;
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => out.push_str(&text),
+        Err(error) => out.extend(error.into_bytes().into_iter().map(char::from)),
+    }
     Ok(rest)
 }
 
-/// Tells that `text` starts with a message, after its comments.
 fn is_po(text: &str) -> bool {
     let is_blank = |line: &&str| line.is_empty() || line.starts_with('#');
     let mut lines = text.lines().map(str::trim);
@@ -253,7 +251,6 @@ fn is_po(text: &str) -> bool {
     matches!(keyword(first).0, "msgid" | "msgctxt" | "domain")
 }
 
-/// The value of the header field `name`.
 fn header_field<'h>(header: &'h str, name: &str) -> &'h str {
     let mut fields = header.lines().filter_map(|line| line.split_once(':'));
     let field = fields.find(|(field, _)| field.eq_ignore_ascii_case(name));
@@ -328,7 +325,6 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
     page.finish()
 }
 
-/// The words of `text`, with a line break for each line break of the text.
 fn lines(text: &str) -> Vec<Inline> {
     let mut inlines = Vec::new();
     for (index, line) in text.split('\n').enumerate() {

@@ -1,6 +1,3 @@
-//! The first part of an OpenAPI or AsyncAPI document. The two formats have
-//! the same `info` object.
-
 use weavon_ast::Inline;
 use weavon_ast::json::JsonValue;
 use weavon_plugin_kit::doc::{push_words, words};
@@ -9,7 +6,7 @@ use weavon_plugin_sdk::{Failure, Output};
 use crate::page::{
     Page, cell, code, code_cell, extend_facts, join, meta, push_fact, text_cell, web_link,
 };
-use crate::schema::{Schemas, entries, reference_name, shown, text};
+use crate::schema::{Schemas, entries, entries_without_extensions, reference_name, shown, text};
 
 fn contact(info: JsonValue<'_>) -> Vec<Inline> {
     let Some(contact) = info.lookup("contact") else {
@@ -34,15 +31,12 @@ fn licence(info: JsonValue<'_>) -> Vec<Inline> {
     })
 }
 
-/// The link of the key `externalDocs` of `value`.
 pub(crate) fn external_docs(value: JsonValue<'_>) -> Vec<Inline> {
     value.lookup("externalDocs").map_or_else(Vec::new, |docs| {
         web_link(text(docs, "description"), text(docs, "url"))
     })
 }
 
-/// Starts the page of the document `root`. `key` is the key of the version
-/// of the specification, and `specification` is its name.
 pub(crate) fn start<'a>(
     root: JsonValue<'_>,
     (key, specification): (&str, &str),
@@ -73,8 +67,6 @@ pub(crate) fn start<'a>(
     Ok(page)
 }
 
-/// The security schemes in the list `security`, for example "Authorization
-/// `key`, or `login` with `read`."
 pub(crate) fn authorization(security: JsonValue<'_>) -> Vec<Inline> {
     let mut choices = Vec::new();
     for requirement in security.items() {
@@ -110,7 +102,6 @@ pub(crate) fn authorization(security: JsonValue<'_>) -> Vec<Inline> {
     line
 }
 
-/// Writes the table of the security schemes in `components`.
 pub(crate) fn write_security_schemes<'t>(
     page: &mut Page<'_>,
     schemas: &Schemas<'t>,
@@ -136,7 +127,7 @@ pub(crate) fn write_security_schemes<'t>(
                 push_fact(&mut details, label, value);
             }
         }
-        for (flow, value) in entries(scheme, "flows") {
+        for (flow, value) in entries_without_extensions(scheme, "flows") {
             push_fact(&mut details, "Flow", flow);
             for (key, label) in [
                 ("authorizationUrl", "Authorization URL"),

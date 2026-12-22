@@ -1,7 +1,3 @@
-//! The statements of an SQL script that define tables, views, indexes, and
-//! types. The reader accepts the syntax that PostgreSQL, MySQL, SQLite, SQL
-//! Server, and Oracle have in common, and skips each other statement.
-
 use weavon_plugin_sdk::Failure;
 
 use super::{Column, Constraint, Index, Reference, Script, Table, Type, TypeBody, View};
@@ -33,8 +29,8 @@ const MYSQL: Syntax = Syntax {
 fn quoted(text: &str, follows_word: bool, backslash: bool) -> Result<Option<Quoted>> {
     let quote = text.bytes().next().unwrap_or_default();
     let kind = match quote {
-        b'\'' => Kind::Text,
-        b'"' | b'`' => Kind::Name,
+        b'\'' => Kind::QuotedText,
+        b'"' | b'`' => Kind::QuotedName,
         b'[' if !follows_word => return Ok(bracket_name(text)),
         b'$' if !backslash => return dollar_text(text),
         _ => return Ok(None),
@@ -48,7 +44,6 @@ fn quoted(text: &str, follows_word: bool, backslash: bool) -> Result<Option<Quot
     }))
 }
 
-/// The longest name in square brackets, in bytes.
 const MAX_NAME_BYTES: usize = 512;
 
 /// A name of SQL Server, for example `[Order Details]`.
@@ -60,7 +55,7 @@ fn bracket_name(text: &str) -> Option<Quoted> {
         return None;
     }
     Some(Quoted {
-        kind: Kind::Name,
+        kind: Kind::QuotedName,
         start: 1,
         end,
         len: end + 1,
@@ -80,7 +75,7 @@ fn dollar_text(text: &str) -> Result<Option<Quoted>> {
     let body = text.get(tag.len()..).unwrap_or_default();
     let end = tag.len() + body.find(tag).ok_or(Failure::Malformed)?;
     Ok(Some(Quoted {
-        kind: Kind::Text,
+        kind: Kind::QuotedText,
         start: tag.len(),
         end,
         len: end + tag.len(),
@@ -94,7 +89,6 @@ fn is_delimiter_line(line: &str) -> bool {
     word.eq_ignore_ascii_case("DELIMITER")
 }
 
-/// The part of a script that is not SQL, or has no definition of a table.
 #[derive(PartialEq)]
 enum Skipped {
     Nothing,
@@ -249,8 +243,6 @@ impl<'t> Parser<'_, 't> {
         before.trim_end_matches([' ', '\t']).ends_with('\n')
     }
 
-    /// Goes to the mark at the end of a statement, or to the statement after
-    /// it.
     fn find_end(&mut self) {
         while let Some(token) = self.cursor.peek() {
             if self.is_end(token) || self.is_start(token) {
@@ -260,7 +252,6 @@ impl<'t> Parser<'_, 't> {
         }
     }
 
-    /// Goes to the end of a statement and gives the source text before it.
     fn rest_of_statement(&mut self) -> String {
         let start = self.cursor.at;
         self.find_end();
@@ -307,7 +298,6 @@ impl<'t> Parser<'_, 't> {
         Ok(())
     }
 
-    /// The content of the string `token`.
     fn string(&self, token: Token<'t>) -> String {
         let text = token.text.replace("''", "'");
         if self.is_mysql {
@@ -317,16 +307,14 @@ impl<'t> Parser<'_, 't> {
         }
     }
 
-    /// Reads one part of a name.
     fn name_part(&mut self) -> Result<&'t str> {
         let token = self.cursor.next()?;
         match token.kind {
-            Kind::Word | Kind::Name => Ok(token.text),
-            Kind::Text | Kind::Mark(_) => Err(Failure::Malformed),
+            Kind::Word | Kind::QuotedName => Ok(token.text),
+            Kind::QuotedText | Kind::Mark(_) => Err(Failure::Malformed),
         }
     }
 
-    /// Reads a name such as `public.users`.
     fn name(&mut self) -> Result<String> {
         let mut name = self.name_part()?.to_owned();
         while self.cursor.eat_mark(b'.') {
@@ -343,7 +331,6 @@ impl<'t> Parser<'_, 't> {
         self.name()
     }
 
-    /// Reads the text of one pair of round brackets, without the brackets.
     fn group(&mut self) -> Result<String> {
         if !self.cursor.is_at_mark(b'(') {
             return Err(Failure::Malformed);
@@ -357,9 +344,6 @@ impl<'t> Parser<'_, 't> {
         Ok(inner.unwrap_or_default().trim().to_owned())
     }
 
-    /// Reads the names in one pair of round brackets. The text of an item
-    /// that is not only a name, for example `lower(email) DESC`, stays as it
-    /// is.
     fn name_list(&mut self) -> Result<Vec<String>> {
         self.cursor.expect_mark(b'(')?;
         let mut names = Vec::new();
@@ -450,7 +434,11 @@ impl<'t> Parser<'_, 't> {
             self.cursor.at += 1;
             if token.is_word("COMMENT") {
                 self.cursor.eat_mark(b'=');
-                if let Some(text) = self.cursor.peek().filter(|token| token.kind == Kind::Text) {
+                if let Some(text) = self
+                    .cursor
+                    .peek()
+                    .filter(|token| token.kind == Kind::QuotedText)
+                {
                     table.description = self.string(text);
                 }
             }
@@ -520,7 +508,7 @@ impl<'t> Parser<'_, 't> {
             }
             if constraint.name.is_empty()
                 && let Some(token) = self.cursor.peek()
-                && matches!(token.kind, Kind::Word | Kind::Name)
+                && matches!(token.kind, Kind::Word | Kind::QuotedName)
                 && !is_one_of(token, &["CLUSTERED", "NONCLUSTERED", "USING"])
             {
                 constraint.name = self.name()?;
@@ -546,7 +534,6 @@ impl<'t> Parser<'_, 't> {
         Ok(())
     }
 
-    /// Goes to the list of columns, after words such as `CLUSTERED`.
     fn skip_to_list(&mut self) {
         while self.cursor.peek().is_some_and(|token| !token.is_mark(b'(')) {
             self.cursor.at += 1;
@@ -748,7 +735,7 @@ impl<'t> Parser<'_, 't> {
             let mut values = Vec::new();
             while !self.cursor.eat_mark(b')') {
                 let token = self.cursor.next()?;
-                if token.kind == Kind::Text {
+                if token.kind == Kind::QuotedText {
                     values.push(self.string(token));
                 }
             }
@@ -784,7 +771,6 @@ impl<'t> Parser<'_, 't> {
         changed
     }
 
-    /// Reads the `ADD` actions of an `ALTER TABLE` statement.
     fn alter_actions(&mut self, table: &mut Table) -> Result<()> {
         while let Some(token) = self.cursor.peek() {
             if self.is_end(token) {
@@ -835,7 +821,7 @@ impl<'t> Parser<'_, 't> {
             return Ok(());
         }
         let text = self.cursor.next()?;
-        if text.kind == Kind::Text {
+        if text.kind == Kind::QuotedText {
             self.script.describe(&object, &name, self.string(text));
         }
         Ok(())

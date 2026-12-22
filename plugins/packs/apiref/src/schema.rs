@@ -1,5 +1,3 @@
-//! The JSON Schema objects of OpenAPI and AsyncAPI documents.
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -12,10 +10,8 @@ use crate::page::{
     Cell, Page, anchor, cell, code, code_cell, extend_facts, flag_cell, join, link, push_fact,
 };
 
-/// The deepest nesting of schemas that the tables show.
 const MAX_SCHEMA_DEPTH: usize = 10;
 
-/// The largest number of references from one object to the next.
 const MAX_REFERENCES: usize = 8;
 
 const COMPOSED: [(&str, &str); 3] = [("oneOf", " or "), ("anyOf", " or "), ("allOf", " and ")];
@@ -41,14 +37,12 @@ const FACTS: [(&str, &str); 18] = [
     ("maxProperties", "Maximum properties"),
 ];
 
-/// The facts that are a sentence without a value when they are true.
 const FLAGS: [&str; 4] = ["deprecated", "readOnly", "writeOnly", "uniqueItems"];
 
 pub(crate) type FieldRow = [Cell; 4];
 
 pub(crate) const FIELD_HEAD: [&str; 4] = ["Field", "Type", "Required", "Description"];
 
-/// The string at `key`, or an empty string.
 pub(crate) fn text<'t>(value: JsonValue<'t>, key: &str) -> &'t str {
     value
         .lookup(key)
@@ -60,20 +54,24 @@ pub(crate) fn flag(value: JsonValue<'_>, key: &str) -> bool {
     value.lookup(key).map(|value| value.kind()) == Some(JsonKind::Bool(true))
 }
 
-/// The entries of the object at `key`, without the extensions `x-`.
 pub(crate) fn entries<'t>(
     value: JsonValue<'t>,
     key: &str,
 ) -> impl Iterator<Item = (&'t str, JsonValue<'t>)> {
-    let entries = value.lookup(key).into_iter().flat_map(|v| v.entries());
-    entries.filter(|(name, _)| !name.starts_with("x-"))
+    value.lookup(key).into_iter().flat_map(|v| v.entries())
+}
+
+pub(crate) fn entries_without_extensions<'t>(
+    value: JsonValue<'t>,
+    key: &str,
+) -> impl Iterator<Item = (&'t str, JsonValue<'t>)> {
+    entries(value, key).filter(|(name, _)| !name.starts_with("x-"))
 }
 
 pub(crate) fn items<'t>(value: JsonValue<'t>, key: &str) -> impl Iterator<Item = JsonValue<'t>> {
     value.lookup(key).into_iter().flat_map(|v| v.items())
 }
 
-/// The text of a scalar, or the JSON text of an array or an object.
 pub(crate) fn shown(value: JsonValue<'_>) -> Cow<'_, str> {
     match value.kind() {
         JsonKind::Null => Cow::Borrowed("null"),
@@ -98,7 +96,6 @@ fn unescape(part: &str) -> Cow<'_, str> {
     Cow::Owned(decoded.replace("~1", "/").replace("~0", "~"))
 }
 
-/// The last part of the reference `reference`.
 pub(crate) fn reference_name(reference: &str) -> Cow<'_, str> {
     unescape(
         reference
@@ -113,7 +110,6 @@ pub(crate) struct Schemas<'t> {
 }
 
 impl<'t> Schemas<'t> {
-    /// The schemas in `components` of the document `root`.
     pub(crate) fn new(root: JsonValue<'t>) -> Self {
         let components = root.lookup("components");
         let schemas = components.into_iter().flat_map(|c| entries(c, "schemas"));
@@ -123,13 +119,10 @@ impl<'t> Schemas<'t> {
         }
     }
 
-    /// Follows the references of `value` to other objects of the document.
     pub(crate) fn resolve(&self, value: JsonValue<'t>) -> JsonValue<'t> {
         self.resolve_named(value).1
     }
 
-    /// Follows the references of `value`, and gives the last one with its
-    /// object.
     pub(crate) fn resolve_named(
         &self,
         mut value: JsonValue<'t>,
@@ -168,7 +161,6 @@ impl<'t> Schemas<'t> {
         }
     }
 
-    /// The type of `schema`, for example "array of `Pet` or null".
     pub(crate) fn type_of(&self, schema: JsonValue<'t>) -> Vec<Inline> {
         let mut out = Vec::new();
         self.push_type(&mut out, schema, 0);
@@ -263,7 +255,6 @@ impl<'t> Schemas<'t> {
         }
     }
 
-    /// The limits, the values, and the examples of `schema` as sentences.
     pub(crate) fn facts(&self, schema: JsonValue<'t>) -> Vec<Inline> {
         // One pass over the keys uses less fuel than one lookup for each fact.
         let mut found = [None; FACTS.len()];
@@ -314,8 +305,6 @@ impl<'t> Schemas<'t> {
         out
     }
 
-    /// One row for each property of `schema`. The rows of an inline object
-    /// come after the row of its property, with the path of the field.
     pub(crate) fn field_rows(
         &self,
         page: &mut Page<'_>,
@@ -372,7 +361,6 @@ impl<'t> Schemas<'t> {
         Ok(())
     }
 
-    /// Writes the fields of `schema` as a table.
     pub(crate) fn write_fields(
         &self,
         page: &mut Page<'_>,
@@ -382,7 +370,6 @@ impl<'t> Schemas<'t> {
         page.table(FIELD_HEAD, rows)
     }
 
-    /// Writes one section for each schema in `components`.
     pub(crate) fn write_all(&self, page: &mut Page<'_>) -> Result<(), Failure> {
         let Some(components) = self.root.lookup("components") else {
             return Ok(());
@@ -412,7 +399,6 @@ impl<'t> Schemas<'t> {
     }
 }
 
-/// Appends the values of the key `enum` of `schema` to `out`.
 pub(crate) fn push_values(out: &mut Vec<Inline>, name: &str, schema: JsonValue<'_>) {
     let values: Vec<_> = items(schema, "enum")
         .map(|value| vec![code(&shown(value))])

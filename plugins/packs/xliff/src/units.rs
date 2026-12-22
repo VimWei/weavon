@@ -24,7 +24,6 @@ struct Segment {
     notes: Vec<Vec<Inline>>,
 }
 
-/// The two forms of a file. The function reads one unit.
 struct Version {
     unit: &'static str,
     read_unit: fn(&XmlElement, &str, &mut Vec<Segment>),
@@ -102,8 +101,6 @@ fn write_file(
     page.table(&HEAD, rows.collect())
 }
 
-/// Reads the units in `element` and in its groups. `path` has the names of
-/// the groups, for example "Settings / Buttons".
 fn read_group(element: &XmlElement, path: &str, version: &Version, out: &mut Vec<Segment>) {
     for child in element.elements() {
         let local = child.name.local.as_str();
@@ -121,7 +118,6 @@ fn read_group(element: &XmlElement, path: &str, version: &Version, out: &mut Vec
     }
 }
 
-/// The notes that are children of `element`, or of its element `notes`.
 fn notes(element: &XmlElement) -> Vec<Vec<Inline>> {
     let own = element.children_local("note");
     let listed = element.children_local("notes");
@@ -130,7 +126,6 @@ fn notes(element: &XmlElement) -> Vec<Vec<Inline>> {
         .collect()
 }
 
-/// A note, after the name of its author or its category.
 fn note(note: &XmlElement) -> Vec<Inline> {
     let label = [attr(note, "from"), attr(note, "category")].concat();
     let mut line = Vec::new();
@@ -156,7 +151,6 @@ fn push_state(states: &mut Vec<String>, state: &str) {
     }
 }
 
-/// Collects the comments of the marks in `element`, after the marked text.
 fn push_mark_comments(element: &XmlElement, out: &mut Vec<Vec<Inline>>) {
     for child in element.elements() {
         if child.name.local.as_str() == "mrk" {
@@ -172,7 +166,6 @@ fn push_mark_comments(element: &XmlElement, out: &mut Vec<Vec<Inline>>) {
     }
 }
 
-/// Collects the marks for the segments in `element`.
 fn push_segment_marks<'e>(element: &'e XmlElement, out: &mut Vec<&'e XmlElement>) {
     for child in element.elements() {
         if child.name.local.as_str() == "mrk" && attr(child, "mtype") == "seg" {

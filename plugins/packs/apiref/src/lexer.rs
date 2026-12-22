@@ -1,23 +1,15 @@
-//! The tokens and the comments of GraphQL, Protocol Buffers, and SQL texts.
-
 use weavon_plugin_sdk::Failure;
 
 use crate::MAX_TOKENS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A name, a keyword, or a number.
     Word,
-    /// A name in quotation marks.
-    Name,
-    /// A string.
-    Text,
-    /// One other character.
+    QuotedName,
+    QuotedText,
     Mark(u8),
 }
 
-/// A quoted token at the start of a text. The range `start..end` is its
-/// content, and `len` is its length with the quotation marks.
 pub(crate) struct Quoted {
     pub(crate) kind: Kind,
     pub(crate) start: usize,
@@ -25,24 +17,19 @@ pub(crate) struct Quoted {
     pub(crate) len: usize,
 }
 
-/// The rules of the tokens of one language.
 pub(crate) struct Syntax {
     pub(crate) line_comments: &'static [&'static str],
     pub(crate) block_comments: bool,
     pub(crate) is_word: fn(u8) -> bool,
-    /// Reads the quoted token at the start of a text. `follows_word` tells
-    /// that a word ends directly before the text.
     pub(crate) quoted: fn(text: &str, follows_word: bool) -> Result<Option<Quoted>, Failure>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Token<'t> {
     pub(crate) kind: Kind,
-    /// The text of the token, without its quotation marks.
     pub(crate) text: &'t str,
     pub(crate) at: usize,
     pub(crate) end: usize,
-    /// The number of comments before the token.
     comments: usize,
 }
 
@@ -69,9 +56,6 @@ pub(crate) struct Tokens<'t> {
     comments: Vec<Comment<'t>>,
 }
 
-/// The place of the first `quote` from `start` that is not escaped, by a
-/// backslash when `backslash` is set, or by a second quotation mark when
-/// `doubled` is set.
 pub(crate) fn closing_quote(
     text: &str,
     start: usize,
@@ -155,7 +139,6 @@ impl<'t> Tokens<'t> {
         });
     }
 
-    /// Reads the comment at the start of `rest`, and gives its end.
     fn comment(
         &mut self,
         rest: &'t str,
@@ -192,8 +175,6 @@ impl<'t> Tokens<'t> {
         gap.iter().filter(|&&byte| byte == b'\n').count()
     }
 
-    /// The comments directly before the token `index`, without a comment in
-    /// the line of the token before it.
     fn leading_comment(&self, index: usize) -> String {
         let Some(token) = self.list.get(index) else {
             return String::new();
@@ -215,7 +196,6 @@ impl<'t> Tokens<'t> {
         comment_text(comments.get(start..).unwrap_or_default())
     }
 
-    /// The comment after the token `index` in the same line.
     fn trailing_comment(&self, index: usize) -> String {
         let Some(token) = self.list.get(index) else {
             return String::new();
@@ -236,8 +216,6 @@ impl<'t> Tokens<'t> {
 
 const RULE_MARKS: [char; 6] = ['-', '=', '*', '#', '/', '_'];
 
-/// The lines of `comments`, without the marks and the first space of each
-/// line. A line that is a rule of marks, such as `-------`, is left out.
 fn comment_text(comments: &[Comment<'_>]) -> String {
     let mut text = String::new();
     for comment in comments {
@@ -262,12 +240,10 @@ fn comment_text(comments: &[Comment<'_>]) -> String {
     text.split_off(blank)
 }
 
-/// A place in a list of tokens.
 #[derive(Clone, Copy)]
 pub(crate) struct Cursor<'s, 't> {
     pub(crate) tokens: &'s Tokens<'t>,
     pub(crate) at: usize,
-    /// The place after the last token that the cursor reads.
     pub(crate) end: usize,
 }
 
@@ -309,7 +285,6 @@ impl<'s, 't> Cursor<'s, 't> {
         is_word
     }
 
-    /// Reads all of `words`, or none of them.
     pub(crate) fn eat_words(&mut self, words: &[&str]) -> bool {
         let is_match = words
             .iter()
@@ -344,7 +319,6 @@ impl<'s, 't> Cursor<'s, 't> {
         }
     }
 
-    /// Reads one token, or all tokens of one pair of brackets.
     pub(crate) fn skip_group(&mut self) -> Result<(), Failure> {
         let mut depth = 0usize;
         loop {
@@ -361,7 +335,6 @@ impl<'s, 't> Cursor<'s, 't> {
         }
     }
 
-    /// Reads to a token outside brackets that `stop` accepts, or to the end.
     pub(crate) fn skip_until(&mut self, stop: impl Fn(Token<'t>) -> bool) -> Result<(), Failure> {
         while self.peek().is_some_and(|token| !stop(token)) {
             self.skip_group()?;
@@ -369,8 +342,6 @@ impl<'s, 't> Cursor<'s, 't> {
         Ok(())
     }
 
-    /// The source text of the tokens from `start` to the cursor, with one
-    /// space for each run of white space.
     pub(crate) fn text_from(&self, start: usize) -> String {
         let source = self.source_from(start);
         let mut text = String::with_capacity(source.len());
@@ -383,7 +354,6 @@ impl<'s, 't> Cursor<'s, 't> {
         text
     }
 
-    /// The source text of the tokens from `start` to the cursor.
     pub(crate) fn source_from(&self, start: usize) -> &'t str {
         let tokens = self.tokens.list.get(start..self.at).unwrap_or_default();
         match (tokens.first(), tokens.last()) {
@@ -396,12 +366,10 @@ impl<'s, 't> Cursor<'s, 't> {
         }
     }
 
-    /// The comment before the next token.
     pub(crate) fn leading_comment(&self) -> String {
         self.tokens.leading_comment(self.at)
     }
 
-    /// The comment after the last token, in the same line.
     pub(crate) fn trailing_comment(&self) -> String {
         match self.at.checked_sub(1) {
             Some(last) => self.tokens.trailing_comment(last),
@@ -410,7 +378,6 @@ impl<'s, 't> Cursor<'s, 't> {
     }
 }
 
-/// Joins the two comments of a declaration.
 pub(crate) fn join_comments(leading: String, trailing: String) -> String {
     match (leading.is_empty(), trailing.is_empty()) {
         (_, true) => leading,

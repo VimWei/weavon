@@ -1,6 +1,3 @@
-//! The YAML reader of the plugin and the crate `weavon-yaml` must give the
-//! same value for each text that both accept.
-
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 use weavon_plugin_sdk::Failure;
 use weavon_yaml::{Limits, Node, Value};
@@ -8,8 +5,6 @@ use weavon_yaml::{Limits, Node, Value};
 use super::fixtures::{ASYNCAPI_2_YAML, OPENAPI_YAML};
 use crate::yaml::{MAX_DEPTH, to_json};
 
-/// A text form of a value. A number that JSON cannot show is a string in the
-/// plugin, so a number has the text of its source.
 fn node_text(node: &Node) -> String {
     match node.value().expect("the value resolves") {
         Value::Null => "null".to_owned(),
@@ -55,7 +50,7 @@ fn json_text(value: JsonValue<'_>) -> String {
 }
 
 fn own(text: &str) -> Result<String, Failure> {
-    let json = to_json(text)?;
+    let json = to_json(&crate::with_unix_line_ends(text.to_owned()))?;
     let tape = JsonTape::parse_with_max_values(json.as_bytes(), usize::MAX)
         .unwrap_or_else(|error| panic!("the JSON of {text:?} is {json:?}: {error}"));
     Ok(json_text(tape.root()))
@@ -119,8 +114,8 @@ fn changed_texts_never_give_a_different_value() {
             let Ok(changed) = String::from_utf8(changed) else {
                 continue;
             };
-            // weavon-yaml keeps blanks at the end of the last line, and reads
-            // the line ":b" in a flow sequence as a mapping.
+            // `weavon-yaml` keeps blanks at the end of the last line, and reads
+            // the line `:b` in a flow sequence as a mapping.
             let changed = changed.trim_end();
             if changed
                 .lines()

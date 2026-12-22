@@ -1,5 +1,3 @@
-//! OpenAPI 3 documents.
-
 use weavon_ast::Inline;
 use weavon_ast::json::JsonValue;
 use weavon_plugin_kit::doc::{push_words, words};
@@ -9,13 +7,14 @@ use crate::info;
 use crate::page::{
     Cell, Page, anchor, cell, code, code_cell, extend_facts, flag_cell, push_fact, text_cell,
 };
-use crate::schema::{Schemas, entries, flag, items, push_values, shown, text};
+use crate::schema::{
+    Schemas, entries, entries_without_extensions, flag, items, push_values, shown, text,
+};
 
 const METHODS: [&str; 9] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace", "query",
 ];
 
-/// The deepest nesting of callbacks in callbacks.
 const MAX_CALLBACK_DEPTH: usize = 3;
 
 #[derive(Clone, Copy)]
@@ -27,7 +26,6 @@ struct Operation<'t> {
     value: JsonValue<'t>,
 }
 
-/// The place of an operation in the outline of the document.
 #[derive(Clone, Copy)]
 struct Place {
     level: i64,
@@ -134,7 +132,7 @@ struct Writer<'t> {
 impl<'t> Writer<'t> {
     fn write_operations(&self, page: &mut Page<'_>) -> Result<(), Failure> {
         let mut all = Vec::new();
-        for (path, item) in entries(self.root, "paths") {
+        for (path, item) in entries_without_extensions(self.root, "paths") {
             let item = self.schemas.resolve(item);
             for operation in operations(path, item) {
                 page.take_item()?;
@@ -256,8 +254,6 @@ impl<'t> Writer<'t> {
         )
     }
 
-    /// Writes the fields of each inline schema and the examples of the
-    /// content of `value`, a request body or a response.
     fn write_content(
         &self,
         page: &mut Page<'_>,
@@ -346,7 +342,7 @@ impl<'t> Writer<'t> {
     ) -> Result<(), Failure> {
         let mut rows = Vec::new();
         let mut headers = Vec::new();
-        for (status, response) in entries(value, "responses") {
+        for (status, response) in entries_without_extensions(value, "responses") {
             let response = self.schemas.resolve(response);
             let description = page.description(text(response, "description"), Vec::new())?;
             let mut row = [code_cell(status), description, Vec::new(), Vec::new()];
@@ -378,7 +374,7 @@ impl<'t> Writer<'t> {
         page.section(level, "Responses")?;
         page.table(["Status", "Description", "Content type", "Schema"], rows)?;
         page.table(["Header", "Status", "Type", "Description"], headers)?;
-        for (status, response) in entries(value, "responses") {
+        for (status, response) in entries_without_extensions(value, "responses") {
             let owner = format!("{status} response");
             self.write_content(page, &owner, self.schemas.resolve(response))?;
         }

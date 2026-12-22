@@ -65,9 +65,9 @@ opt-level = 3
 [profile.release.package.weavon-plugin-xliff]
 opt-level = 3
 
-# Each plugin reads its input or writes its output with these crates. The host
-# stops a plugin that uses more fuel than its limit, so their speed sets the
-# size of the input that a plugin can read.
+# The plugins read their input and write their output with these crates. The
+# host stops a plugin that uses more fuel than its limit, so the speed of the
+# crates sets the size of the input that a plugin can read.
 [profile.release.package.weavon-archive]
 opt-level = 3
 

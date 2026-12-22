@@ -24,14 +24,12 @@ fn convert(input: impl AsRef<[u8]>) -> String {
     canonical_outline(&run.output)
 }
 
-/// The rows of the tables in the outline of `input`.
 fn rows(input: impl AsRef<[u8]>) -> Vec<String> {
     let outline = convert(input);
     let rows = outline.lines().filter(|line| line.starts_with("td: "));
     rows.map(str::to_owned).collect()
 }
 
-/// The source of one segment of XLIFF 1.2 with the content `content`.
 fn source(content: &str) -> String {
     let rows = rows(format!(
         "<xliff version=\"1.2\"><file><body><trans-unit id=\"1\"><source>{content}</source></trans-unit></body></file></xliff>"
@@ -137,6 +135,10 @@ fn po_strings_have_the_escapes_of_c() {
     assert_eq!(
         rows(message(r#""\\n \"x\" \x2A\052\0529""#)),
         [r#"td: a | \n "x" ***9"#]
+    );
+    assert_eq!(
+        rows(message(r#""caf\303\251 \xE2\x82\xAC \351t\351""#)),
+        ["td: a | café € été"]
     );
     for text in ["\"open", "\"a\" b", "", "\"\\", "\"\\x\""] {
         assert_eq!(status(message(text)), MALFORMED, "{text}");

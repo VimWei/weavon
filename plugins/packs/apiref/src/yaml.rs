@@ -1,34 +1,20 @@
-//! A reader of the YAML that API descriptions use. It writes the document
-//! as JSON, so the other modules read one kind of value.
-//!
-//! The reader knows block and flow collections, the five scalar styles,
-//! comments, tags, anchors, and aliases. It refuses a mapping key that is a
-//! collection, or that has a tag or an anchor.
-
 use std::borrow::Cow;
 use std::ops::Range;
 
 use weavon_ast::json::write_escaped_str;
 use weavon_plugin_sdk::Failure;
 
-/// The deepest nesting of collections.
 pub(crate) const MAX_DEPTH: usize = 48;
 
-/// The largest JSON text, in bytes. An alias copies the text of its anchor,
-/// so the JSON text can be longer than the YAML text.
+/// An alias copies the text of its anchor, so the JSON text can be longer
+/// than the YAML text.
 pub(crate) const MAX_JSON_BYTES: usize = 4 << 20;
 
 type Result<T> = std::result::Result<T, Failure>;
 
-/// Gives the first document of `text` as JSON.
 pub(crate) fn to_json(text: &str) -> Result<String> {
-    let text = if text.contains('\r') {
-        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        Cow::Borrowed(text)
-    };
     let mut reader = Reader {
-        text: &text,
+        text,
         at: 0,
         line_start: 0,
         column: None,
@@ -43,21 +29,22 @@ pub(crate) fn to_json(text: &str) -> Result<String> {
 #[derive(Default)]
 struct Properties<'t> {
     anchor: Option<&'t str>,
-    /// The node has the tag `!!str` or a tag of an application.
     is_text: bool,
+}
+
+struct Anchor<'t> {
+    name: &'t str,
+    start: usize,
+    end: Option<usize>,
 }
 
 struct Reader<'t> {
     text: &'t str,
     at: usize,
     line_start: usize,
-    /// The column of the next content after a complete block node, or `None`
-    /// at the end of the document.
     column: Option<usize>,
     out: String,
-    /// The name of each anchor and the place of its node in `out`. The end is
-    /// `usize::MAX` until the reader reaches the end of the node.
-    anchors: Vec<(&'t str, Range<usize>)>,
+    anchors: Vec<Anchor<'t>>,
     depth: usize,
 }
 
@@ -104,8 +91,6 @@ impl<'t> Reader<'t> {
         self.text.get(range).unwrap_or_default()
     }
 
-    /// The first place from `at` where `stop` accepts the byte, or the end
-    /// of the text.
     fn find(&self, at: usize, stop: impl Fn(u8) -> bool) -> usize {
         let rest = self.text.as_bytes().get(at..).unwrap_or_default();
         at + rest.iter().position(|&b| stop(b)).unwrap_or(rest.len())
@@ -131,7 +116,6 @@ impl<'t> Reader<'t> {
         matches!(self.slice(at..at + 3), "---" | "...") && is_blank(self.byte(at + 3))
     }
 
-    /// Goes from the start of a line to the next content.
     fn next_line(&mut self) -> Result<()> {
         loop {
             let start = self.at;
@@ -161,7 +145,6 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// Ends the line after a node that ends in the line.
     fn end_line(&mut self) -> Result<()> {
         self.skip_blanks();
         if !self.is_at_line_end() {
@@ -200,8 +183,6 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// Reads the node at the cursor, in the column `column`. `parent` is the
-    /// column of the collection that contains the node.
     fn block_node(&mut self, parent: Option<usize>, column: usize) -> Result<()> {
         let first = self.at;
         let properties = self.properties()?;
@@ -322,14 +303,17 @@ impl<'t> Reader<'t> {
     /// then an alias refers to the inner node.
     fn open_anchor(&mut self, properties: &Properties<'t>) -> Option<usize> {
         let name = properties.anchor?;
-        self.anchors.push((name, self.out.len()..usize::MAX));
+        self.anchors.push(Anchor {
+            name,
+            start: self.out.len(),
+            end: None,
+        });
         Some(self.anchors.len() - 1)
     }
 
     fn close_anchor(&mut self, anchor: Option<usize>) {
-        let end = self.out.len();
-        if let Some((_, range)) = anchor.and_then(|anchor| self.anchors.get_mut(anchor)) {
-            range.end = end;
+        if let Some(anchor) = anchor.and_then(|anchor| self.anchors.get_mut(anchor)) {
+            anchor.end = Some(self.out.len());
         }
     }
 
@@ -339,14 +323,10 @@ impl<'t> Reader<'t> {
             matches!(b, b' ' | b'\t' | b'\n') || is_flow_mark(b)
         });
         let name = self.slice(start..self.at);
-        let range = self
-            .anchors
-            .iter()
-            .rev()
-            .find(|(anchor, _)| *anchor == name)
-            .map(|(_, range)| range.clone())
-            .filter(|range| range.end != usize::MAX)
-            .ok_or(Failure::Malformed)?;
+        let mut anchors = self.anchors.iter().rev();
+        let anchor = anchors.find(|anchor| anchor.name == name);
+        let anchor = anchor.ok_or(Failure::Malformed)?;
+        let range = anchor.start..anchor.end.ok_or(Failure::Malformed)?;
         if self.out.len() + range.len() > MAX_JSON_BYTES {
             return Err(Failure::Limit);
         }
@@ -354,8 +334,6 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// Reads a key with its colon at the cursor, or moves nothing and gives
-    /// `None` when the line has no key.
     fn key(&mut self) -> Result<Option<Cow<'t, str>>> {
         let start = self.at;
         let key = match self.peek() {
@@ -389,7 +367,6 @@ impl<'t> Reader<'t> {
         Ok(Some(key))
     }
 
-    /// The first colon from `start` that ends a plain key in the line.
     fn plain_colon(&self, start: usize) -> Option<usize> {
         let mut at = start;
         loop {
@@ -403,8 +380,6 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// Reads a node that is not a block collection, to the end of its last
-    /// line.
     fn inline_node(&mut self, parent: Option<usize>, is_text: bool) -> Result<()> {
         match self.peek() {
             Some(b'"' | b'\'') => {
@@ -436,7 +411,6 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The part of a plain scalar in the line of the cursor.
     fn plain_line(&mut self) -> Result<&'t str> {
         let start = self.at;
         let mut at = start;
@@ -464,8 +438,6 @@ impl<'t> Reader<'t> {
         Ok(text)
     }
 
-    /// The number of line breaks to the next line of a plain scalar, and the
-    /// place of its text.
     fn continuation(&self, parent: Option<usize>) -> Option<(usize, usize)> {
         let mut line = self.at;
         let mut breaks = 0;
@@ -743,8 +715,6 @@ impl<'t> Reader<'t> {
         self.flow_node()
     }
 
-    /// Reads a plain scalar of a flow collection. The scalar is empty when
-    /// the cursor is at a mark of the collection.
     fn flow_plain(&mut self) -> Result<Cow<'t, str>> {
         let mut text = Cow::Borrowed("");
         let mut breaks = 0;

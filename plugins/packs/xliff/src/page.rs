@@ -1,5 +1,3 @@
-//! The output of the plugin.
-
 use weavon_ast::{Attr, Block, Inline, Meta};
 use weavon_plugin_kit::doc::{self, DocumentWriter, words};
 use weavon_plugin_sdk::{Failure, Output};
@@ -28,7 +26,6 @@ pub(crate) fn code_cell(text: &str) -> Cell {
     }
 }
 
-/// Puts each of `lines` in its own line, without the empty lines.
 pub(crate) fn join_lines(lines: impl IntoIterator<Item = Vec<Inline>>) -> Vec<Inline> {
     let mut joined = Vec::new();
     for mut line in lines.into_iter().filter(|line| !line.is_empty()) {
@@ -40,7 +37,6 @@ pub(crate) fn join_lines(lines: impl IntoIterator<Item = Vec<Inline>>) -> Vec<In
     joined
 }
 
-/// Writes the blocks, and counts the table rows against [`MAX_ROWS`].
 pub(crate) struct Page<'a> {
     doc: DocumentWriter<'a>,
     rows_left: usize,
@@ -69,7 +65,6 @@ impl<'a> Page<'a> {
         self.doc.block(&Block::Para(inlines))
     }
 
-    /// Writes a list of names and values, without the empty values.
     pub(crate) fn facts<'n>(
         &mut self,
         facts: impl IntoIterator<Item = (&'n str, Vec<Inline>)>,
@@ -85,7 +80,6 @@ impl<'a> Page<'a> {
         self.doc.block(&Block::DefinitionList(entries))
     }
 
-    /// Writes a table without the columns that have no content.
     pub(crate) fn table(&mut self, head: &[&str], rows: Vec<Vec<Cell>>) -> Result<(), Failure> {
         if rows.is_empty() {
             return Ok(());

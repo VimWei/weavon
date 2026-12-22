@@ -1,5 +1,3 @@
-//! SQL scripts with data definitions.
-
 mod parse;
 
 use std::collections::BTreeMap;
@@ -17,7 +15,6 @@ use crate::page::{
 struct Reference {
     table: String,
     columns: Vec<String>,
-    /// For example `on delete cascade`.
     actions: Vec<String>,
 }
 
@@ -59,7 +56,6 @@ struct Table {
     columns: Vec<Column>,
     constraints: Vec<Constraint>,
     indexes: Vec<Index>,
-    /// The definition of a table that has no list of columns.
     definition: String,
 }
 
@@ -83,8 +79,6 @@ struct Type {
     body: TypeBody,
 }
 
-/// The names of the tables. A name with no schema finds the first table with
-/// that last part.
 #[derive(Default)]
 struct Names(BTreeMap<String, usize>);
 
@@ -110,7 +104,6 @@ struct Script {
     table_names: Names,
     views: Vec<View>,
     types: Vec<Type>,
-    /// The indexes of tables that the script does not define.
     other_indexes: Vec<(String, Index)>,
 }
 
@@ -139,7 +132,6 @@ impl Script {
         }
     }
 
-    /// Sets the text of a `COMMENT ON` statement.
     fn describe(&mut self, object: &str, name: &str, text: String) {
         match object {
             "TABLE" => {
@@ -261,7 +253,6 @@ impl Script {
         Ok(())
     }
 
-    /// The sentence "References `customers` (`id`), on delete cascade."
     fn reference(&self, reference: &Reference) -> Vec<Inline> {
         let table = self
             .find_table(&reference.table)

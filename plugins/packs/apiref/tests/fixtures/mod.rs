@@ -1,8 +1,5 @@
-//! The input files of the tests, and the outline of the output for each one.
-
 #![allow(dead_code, reason = "each test program uses a part of the fixtures")]
 
-/// One input file with its outline.
 pub(crate) struct Fixture {
     pub(crate) name: &'static str,
     pub(crate) input: &'static str,
@@ -35,7 +32,6 @@ pub(crate) const FIXTURES: [Fixture; 10] = [
     fixture!("sqlserver.sql"),
 ];
 
-/// A YAML document of OpenAPI with `count` operations and schemas.
 pub(crate) fn large_openapi(count: usize) -> String {
     let mut paths = String::new();
     let mut schemas = String::new();
@@ -75,7 +71,6 @@ paths:
     )
 }
 
-/// An OpenAPI document with a schema of `depth` objects in each other.
 pub(crate) fn deep_openapi(depth: usize) -> String {
     let open = r#"{"type":"object","properties":{"a":"#.repeat(depth);
     let close = "}}".repeat(depth);
@@ -84,7 +79,6 @@ pub(crate) fn deep_openapi(depth: usize) -> String {
     )
 }
 
-/// A `proto3` text with `depth` messages in each other.
 pub(crate) fn deep_proto(depth: usize) -> String {
     format!(
         "syntax = \"proto3\"; {}{}",
@@ -93,7 +87,6 @@ pub(crate) fn deep_proto(depth: usize) -> String {
     )
 }
 
-/// An SQL script with a table of `count` columns.
 pub(crate) fn wide_table(count: usize) -> String {
     let columns: Vec<_> = (0..count).map(|index| format!("c{index} int")).collect();
     format!("CREATE TABLE t ({});", columns.join(","))

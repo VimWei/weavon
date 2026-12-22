@@ -1,8 +1,3 @@
-//! The descriptions of an API are CommonMark text. This module reads them
-//! with the CommonMark reader of Weavon. Most descriptions are only
-//! paragraphs and code spans. This module reads them without that reader, which
-//! uses more fuel.
-
 use std::sync::Arc;
 
 use weavon_ast::{Block, Inline};
@@ -14,7 +9,6 @@ use weavon_plugin_sdk::Failure;
 
 use crate::page::code;
 
-/// The deepest nesting of blocks and inlines in a description.
 const MAX_NESTING: usize = 12;
 
 struct Parser {
@@ -45,20 +39,17 @@ impl Parser {
     }
 }
 
-/// A reader of descriptions, made when the first description needs it.
 #[derive(Default)]
 pub(crate) struct Markdown(Option<Parser>);
 
 impl Markdown {
-    /// The blocks of the description `text`.
     pub(crate) fn blocks(&mut self, text: &str) -> Result<Vec<Block>, Failure> {
-        if let Some(blocks) = paragraphs(text) {
+        if let Some(blocks) = simple_paragraphs(text) {
             return Ok(blocks);
         }
         self.read(text)
     }
 
-    /// The blocks that the CommonMark reader gives for `text`.
     pub(crate) fn read(&mut self, text: &str) -> Result<Vec<Block>, Failure> {
         if self.0.is_none() {
             self.0 = Parser::new();
@@ -73,8 +64,6 @@ impl Markdown {
     }
 }
 
-/// Tells that a line that starts with `line` can start a block that is not a
-/// paragraph.
 fn starts_block(line: &str) -> bool {
     line.starts_with(['-', '+', '=', '#', '>'])
         || line
@@ -99,9 +88,9 @@ fn has_inline_syntax(text: &str) -> bool {
         || text.contains("www.")
 }
 
-/// The blocks of `text` when its only syntax is paragraphs and simple code
-/// spans, for example "The key `id` of a row.".
-pub(crate) fn paragraphs(text: &str) -> Option<Vec<Block>> {
+/// Most descriptions are only paragraphs and code spans. The `CommonMark` reader
+/// uses much more fuel for them, so it reads only the text that gives `None` here.
+pub(crate) fn simple_paragraphs(text: &str) -> Option<Vec<Block>> {
     let is_simple = text.lines().all(|line| {
         let content = line.trim_start();
         let indent = line.len() - content.len();
@@ -145,8 +134,7 @@ pub(crate) fn paragraphs(text: &str) -> Option<Vec<Block>> {
     Some(blocks)
 }
 
-/// Puts `inlines` at the end of the last paragraph of `blocks`.
-pub(crate) fn append(blocks: &mut Vec<Block>, mut inlines: Vec<Inline>) {
+pub(crate) fn append_sentences(blocks: &mut Vec<Block>, mut inlines: Vec<Inline>) {
     if inlines.is_empty() {
         return;
     }

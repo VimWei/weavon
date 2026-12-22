@@ -1,5 +1,3 @@
-//! Translation Memory eXchange (TMX) files.
-
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Inline, Meta};
 use weavon_plugin_kit::doc::{push_words, words};
@@ -8,8 +6,6 @@ use weavon_plugin_sdk::{Failure, Output};
 use crate::inline::{OriginalData, attr, segment};
 use crate::page::{Cell, Page, cell, code_cell, join_lines};
 
-/// The largest number of languages that have their own column. A file with
-/// more languages gives a row for each language of a unit.
 const MAX_LANGUAGE_COLUMNS: usize = 4;
 
 /// The language of a `tuv` element. Before version 1.4, the attribute had no
@@ -18,7 +14,6 @@ fn language(variant: &XmlElement) -> &str {
     variant.attr_local("lang").unwrap_or_default()
 }
 
-/// The languages of all units, with the source language first.
 fn languages<'e>(header: Option<&'e XmlElement>, units: &[&'e XmlElement]) -> Vec<&'e str> {
     let mut languages: Vec<&str> = Vec::new();
     let mut has_source = false;
@@ -45,7 +40,6 @@ fn languages<'e>(header: Option<&'e XmlElement>, units: &[&'e XmlElement]) -> Ve
     languages
 }
 
-/// The notes and the properties of `element`.
 fn notes(element: &XmlElement) -> Vec<Vec<Inline>> {
     let mut lines: Vec<_> = element
         .children_local("note")

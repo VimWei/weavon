@@ -1,5 +1,3 @@
-//! GraphQL schema documents.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +32,7 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
             end += 3;
         }
         return Ok(Some(Quoted {
-            kind: Kind::Text,
+            kind: Kind::QuotedText,
             start: 3,
             end,
             len: end + 3,
@@ -42,22 +40,19 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
     }
     let end = closing_quote(text, 1, b'"', true, false)?;
     Ok(Some(Quoted {
-        kind: Kind::Text,
+        kind: Kind::QuotedText,
         start: 1,
         end,
         len: end + 1,
     }))
 }
 
-/// The type of a field, for example `[Pet!]!`.
 struct TypeRef<'t> {
     lists: usize,
     name: &'t str,
-    /// The marks after the name.
     marks: String,
 }
 
-/// A field, an argument, or an enum value.
 struct Field<'t> {
     name: &'t str,
     description: Cow<'t, str>,
@@ -98,7 +93,6 @@ struct Type<'t> {
     description: Cow<'t, str>,
     facts: Vec<Inline>,
     interfaces: Vec<&'t str>,
-    /// The types of a union.
     members: Vec<&'t str>,
     fields: Vec<Field<'t>>,
 }
@@ -110,7 +104,6 @@ struct Directive<'t> {
     locations: String,
 }
 
-/// The root types, in the order of their sections.
 const ROOTS: [(&str, &str, &str); 3] = [
     ("query", "Query", "Queries"),
     ("mutation", "Mutation", "Mutations"),
@@ -120,7 +113,6 @@ const ROOTS: [(&str, &str, &str); 3] = [
 #[derive(Default)]
 struct Schema<'t> {
     description: Cow<'t, str>,
-    /// The type of each operation that a `schema` definition names.
     roots: BTreeMap<&'t str, &'t str>,
     types: Vec<Type<'t>>,
     index: BTreeMap<&'t str, usize>,
@@ -161,23 +153,51 @@ fn block_text(raw: &str) -> Cow<'_, str> {
     let filled = raw.lines().skip(1).filter(|line| !line.trim().is_empty());
     let common = filled.map(indent).min().unwrap_or(0);
     let lines = raw.lines().enumerate().map(|(index, line)| {
-        let line = if index == 0 {
+        if line.trim().is_empty() {
+            ""
+        } else if index == 0 {
             line
         } else {
             line.get(common..).unwrap_or_default()
-        };
-        line.trim_end()
+        }
     });
     let text = lines.collect::<Vec<_>>().join("\n");
     Cow::Owned(text.trim_end().trim_start_matches('\n').to_owned())
+}
+
+/// The escapes of a GraphQL string are the escapes of a JSON string, and
+/// `\u{...}`.
+fn json_string(raw: &str) -> Result<String, Failure> {
+    let mut json = String::from("\"");
+    let mut rest = raw;
+    while let Some(at) = rest.find('\\') {
+        let (plain, escape) = rest.split_at(at);
+        json.push_str(plain);
+        if let Some(number) = escape.strip_prefix("\\u{") {
+            let (number, after) = number.split_once('}').ok_or(Failure::Malformed)?;
+            let number = u32::from_str_radix(number, 16).map_err(|_| Failure::Malformed)?;
+            let character = char::from_u32(number).ok_or(Failure::Malformed)?;
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                json.push_str(&format!("\\u{unit:04x}"));
+            }
+            rest = after;
+        } else {
+            let escaped = escape.chars().nth(1).ok_or(Failure::Malformed)?;
+            let (escape, after) = escape.split_at(1 + escaped.len_utf8());
+            json.push_str(escape);
+            rest = after;
+        }
+    }
+    json.push_str(rest);
+    json.push('"');
+    Ok(json)
 }
 
 fn line_text(raw: &str) -> Result<Cow<'_, str>, Failure> {
     if !raw.contains('\\') {
         return Ok(Cow::Borrowed(raw));
     }
-    // The escapes of a GraphQL string are the escapes of a JSON string.
-    let json = format!("\"{raw}\"");
+    let json = json_string(raw)?;
     let tape = weavon_ast::json::JsonTape::parse_with_max_values(json.as_bytes(), 1)
         .map_err(|_| Failure::Malformed)?;
     Ok(Cow::Owned(
@@ -187,7 +207,11 @@ fn line_text(raw: &str) -> Result<Cow<'_, str>, Failure> {
 
 impl<'t> Parser<'_, 't> {
     fn string(&mut self) -> Result<Option<Cow<'t, str>>, Failure> {
-        let Some(token) = self.cursor.peek().filter(|token| token.kind == Kind::Text) else {
+        let Some(token) = self
+            .cursor
+            .peek()
+            .filter(|token| token.kind == Kind::QuotedText)
+        else {
             return Ok(None);
         };
         self.cursor.at += 1;
@@ -281,7 +305,6 @@ impl<'t> Parser<'_, 't> {
         })
     }
 
-    /// Reads fields, arguments, or enum values to the mark `close`.
     fn fields(&mut self, close: u8, is_enum: bool) -> Result<Vec<Field<'t>>, Failure> {
         let mut fields = Vec::new();
         loop {
@@ -339,7 +362,6 @@ impl<'t> Parser<'_, 't> {
         }
     }
 
-    /// Reads the directives at the cursor as sentences.
     fn directives(&mut self) -> Result<Vec<Inline>, Failure> {
         let mut facts = Vec::new();
         while self.cursor.is_at_mark(b'@') {
@@ -355,7 +377,7 @@ impl<'t> Parser<'_, 't> {
                 if is_single
                     && inner
                         .peek_at(2)
-                        .is_some_and(|token| token.kind == Kind::Text)
+                        .is_some_and(|token| token.kind == Kind::QuotedText)
                 {
                     inner.at += 2;
                     argument = Parser { cursor: inner }.string()?;
@@ -411,7 +433,6 @@ fn is_definition(word: &str) -> bool {
 }
 
 impl<'t> Schema<'t> {
-    /// Adds a type. The parts of an extension go to the type that it extends.
     fn add(&mut self, mut new: Type<'t>, is_extension: bool) {
         match self
             .index
@@ -547,7 +568,6 @@ impl<'t> Schema<'t> {
         inlines
     }
 
-    /// One line for each argument, with its type and its description.
     fn arguments_cell(
         &self,
         page: &mut Page<'_>,

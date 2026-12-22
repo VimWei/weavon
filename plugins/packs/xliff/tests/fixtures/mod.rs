@@ -1,8 +1,5 @@
-//! The input files of the tests, and the outline of the output for each one.
-
 #![allow(dead_code, reason = "each test program uses a part of the fixtures")]
 
-/// One input file with its outline.
 pub(crate) struct Fixture {
     pub(crate) name: &'static str,
     pub(crate) input: &'static str,
@@ -28,7 +25,6 @@ pub(crate) const FIXTURES: [Fixture; 6] = [
     fixture!("languages.tmx"),
 ];
 
-/// An XLIFF 1.2 file with `count` units of ten words.
 pub(crate) fn large_xliff(count: usize) -> String {
     let units: String = (0..count)
         .map(|index| {
@@ -43,7 +39,6 @@ pub(crate) fn large_xliff(count: usize) -> String {
     )
 }
 
-/// A PO file with `count` messages of ten words.
 pub(crate) fn large_po(count: usize) -> String {
     let messages: String = (0..count)
         .map(|index| {
@@ -55,7 +50,6 @@ pub(crate) fn large_po(count: usize) -> String {
     format!("msgid \"\"\nmsgstr \"Language: de\\n\"\n{messages}")
 }
 
-/// A TMX file with `count` units of ten words.
 pub(crate) fn large_tmx(count: usize) -> String {
     let units: String = (0..count)
         .map(|index| {
@@ -68,7 +62,6 @@ pub(crate) fn large_tmx(count: usize) -> String {
     format!("<tmx version=\"1.4\"><header srclang=\"en\"/><body>\n{units}</body></tmx>")
 }
 
-/// An XLIFF 1.2 file with a segment of `depth` elements in each other.
 pub(crate) fn deep_segment(depth: usize) -> String {
     format!(
         "<xliff version=\"1.2\"><file><body><trans-unit id=\"1\"><source>{}x{}</source></trans-unit></body></file></xliff>",
@@ -77,7 +70,6 @@ pub(crate) fn deep_segment(depth: usize) -> String {
     )
 }
 
-/// An XLIFF 1.2 file with `depth` groups in each other.
 pub(crate) fn deep_groups(depth: usize) -> String {
     format!(
         "<xliff version=\"1.2\"><file><body>{}<trans-unit id=\"1\"><source>x</source></trans-unit>{}</body></file></xliff>",

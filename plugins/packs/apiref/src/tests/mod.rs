@@ -12,7 +12,7 @@ use weavon_ast::{Block, Inline};
 use weavon_plugin_kit::testing::canonical_outline;
 use weavon_plugin_sdk::{Failure, run_on_bytes};
 
-use crate::markdown::{Markdown, paragraphs};
+use crate::markdown::{Markdown, simple_paragraphs};
 use crate::{MAX_INPUT_BYTES, MAX_TOKENS, MAX_VALUES};
 use fixtures::{FIXTURES, deep_openapi, deep_proto, wide_table};
 
@@ -20,7 +20,6 @@ const UNKNOWN: i32 = Failure::UnknownFormat.status();
 const MALFORMED: i32 = Failure::Malformed.status();
 const LIMIT: i32 = Failure::Limit.status();
 
-/// A generator of changed inputs (SplitMix64).
 struct Random(u64);
 
 impl Random {
@@ -36,7 +35,6 @@ impl Random {
         usize::try_from(self.next() % limit.max(1) as u64).unwrap_or_default()
     }
 
-    /// A copy of `input` with one to three small changes.
     fn change(&mut self, input: &[u8]) -> Vec<u8> {
         const MARKS: &[u8] = b"{}[]()<>:;,.\"'`$#&*!|-=@/\\ \n\tA0";
         let mut bytes = input.to_vec();
@@ -94,11 +92,8 @@ fn encoding_and_line_ends_do_not_change_the_output() {
             .flat_map(u16::to_le_bytes)
             .collect();
         assert_eq!(convert(utf16) + "\n", fixture.outline, "{}", fixture.name);
-        // A code block of SQL keeps its lines.
-        if !fixture.name.ends_with(".sql") {
-            let input = input.replace('\n', "\r\n");
-            assert_eq!(convert(input) + "\n", fixture.outline, "{}", fixture.name);
-        }
+        let input = input.replace('\n', "\r\n");
+        assert_eq!(convert(input) + "\n", fixture.outline, "{}", fixture.name);
     }
 }
 
@@ -171,7 +166,6 @@ fn input_that_passes_a_cap_gives_a_limit() {
 
 #[test]
 fn output_that_passes_a_cap_gives_a_limit() {
-    // Each operation shows the description of the shared parameter again.
     let text = "word ".repeat(20_000);
     let operations: String = (0..100)
         .map(|index| {
@@ -184,6 +178,47 @@ fn output_that_passes_a_cap_gives_a_limit() {
         "openapi: 3.0.0\ninfo: {{}}\npaths:\n{operations}components:\n  parameters:\n    a: {{name: a, in: query, description: {text}}}\n"
     );
     assert_eq!(status(input), LIMIT);
+}
+
+#[test]
+fn definition_with_the_prefix_of_an_extension_is_shown() {
+    let outline = convert(
+        r##"
+openapi: 3.1.0
+info: {title: Keys}
+components:
+  securitySchemes:
+    x-api-key: {type: apiKey, in: header, name: X-Api-Key}
+paths:
+  x-owner: {get: {summary: No operation}}
+  /keys:
+    get:
+      responses:
+        x-note: {description: No response}
+        '200':
+          description: The keys.
+          headers:
+            x-rate-limit: {schema: {type: integer}}
+"##,
+    );
+    assert!(outline.contains("`x-api-key`"), "{outline}");
+    assert!(outline.contains("`x-rate-limit`"), "{outline}");
+    assert!(!outline.contains("No operation"), "{outline}");
+    assert!(!outline.contains("No response"), "{outline}");
+}
+
+#[test]
+fn graphql_descriptions_keep_line_breaks_and_escapes() {
+    let outline = convert(concat!(
+        "\"\"\"\n  \n  First.  \n  Second.\n  \"\"\"\ntype A { a: Int }\n",
+        r#""\u{1F600} \uD83D\uDE00 \u{22}b\u{22} \\u{41}" type B { b: Int }"#,
+    ));
+    assert!(outline.contains("First.<br>Second."), "{outline}");
+    assert!(outline.contains("😀 😀 \"b\" \\u{41}"), "{outline}");
+    for escape in [r"\u{}", r"\u{D800}", r"\u{41", r"\u{110000}"] {
+        let text = format!("\"{escape}\" type A {{ a: Int }}");
+        assert_eq!(status(text), MALFORMED, "{escape}");
+    }
 }
 
 #[test]
@@ -228,7 +263,6 @@ fn second_heading_with_a_name_has_no_identifier() {
     assert_eq!(headings, ["h2#table-a: a", "h2: a"]);
 }
 
-/// The same inlines with one form of white space.
 fn normal(inlines: &[Inline]) -> Vec<Inline> {
     let normal = inlines.iter().map(|inline| match inline {
         Inline::SoftBreak => Inline::Space,
@@ -261,7 +295,7 @@ fn fast_path_agrees_with_the_commonmark_reader() {
             } else {
                 String::from_utf8_lossy(&random.change(text.as_bytes())).into_owned()
             };
-            let Some(blocks) = paragraphs(&text) else {
+            let Some(blocks) = simple_paragraphs(&text) else {
                 continue;
             };
             simple += 1;

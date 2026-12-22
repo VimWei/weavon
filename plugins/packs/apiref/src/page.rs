@@ -1,16 +1,12 @@
-//! The output of the plugin. A [`Page`] writes headings, descriptions, and
-//! tables, and counts them against the caps of the plugin.
-
 use std::collections::BTreeSet;
 
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Target};
 use weavon_plugin_kit::doc::{self, DocumentWriter, push_words, words};
 use weavon_plugin_sdk::{Failure, Output};
 
-use crate::markdown::{Markdown, append};
+use crate::markdown::{Markdown, append_sentences};
 use crate::{MAX_ITEMS, MAX_TEXT_BYTES};
 
-/// The content of one table cell.
 pub(crate) type Cell = Vec<Block>;
 
 pub(crate) struct Page<'a> {
@@ -21,7 +17,6 @@ pub(crate) struct Page<'a> {
     ids: BTreeSet<String>,
 }
 
-/// The metadata of a document, without the empty values.
 pub(crate) fn meta(fields: &[(&str, &str)]) -> Meta {
     let mut meta = Meta::default();
     for (name, value) in fields {
@@ -36,7 +31,6 @@ pub(crate) fn code(text: &str) -> Inline {
     Inline::code(Attr::default(), text.into())
 }
 
-/// A cell with inlines.
 pub(crate) fn cell(inlines: Vec<Inline>) -> Cell {
     if inlines.is_empty() {
         Vec::new()
@@ -61,7 +55,6 @@ pub(crate) fn flag_cell(flag: bool) -> Cell {
     text_cell(if flag { "yes" } else { "" })
 }
 
-/// Joins `items` with the words of `separator`.
 pub(crate) fn join(items: impl IntoIterator<Item = Vec<Inline>>, separator: &str) -> Vec<Inline> {
     let mut joined = Vec::new();
     for (index, mut item) in items.into_iter().enumerate() {
@@ -73,7 +66,6 @@ pub(crate) fn join(items: impl IntoIterator<Item = Vec<Inline>>, separator: &str
     joined
 }
 
-/// Appends a sentence such as "Default `10`." to `inlines`.
 pub(crate) fn push_fact(inlines: &mut Vec<Inline>, name: &str, value: &str) {
     if !inlines.is_empty() {
         inlines.push(Inline::Space);
@@ -85,7 +77,6 @@ pub(crate) fn push_fact(inlines: &mut Vec<Inline>, name: &str, value: &str) {
     push_words(inlines, ".");
 }
 
-/// Appends the sentences `more` to the sentences `facts`.
 pub(crate) fn extend_facts(facts: &mut Vec<Inline>, mut more: Vec<Inline>) {
     if !facts.is_empty() && !more.is_empty() {
         facts.push(Inline::Space);
@@ -93,8 +84,6 @@ pub(crate) fn extend_facts(facts: &mut Vec<Inline>, mut more: Vec<Inline>) {
     facts.append(&mut more);
 }
 
-/// The identifier of the heading of a definition. A link to the definition
-/// uses the same function.
 pub(crate) fn anchor(kind: &str, name: &str) -> String {
     let mut id = String::with_capacity(kind.len() + name.len() + 1);
     id.push_str(kind);
@@ -109,14 +98,11 @@ pub(crate) fn anchor(kind: &str, name: &str) -> String {
     id
 }
 
-/// The name `name` as code, with a link to the heading `id`.
 pub(crate) fn link(name: &str, id: &str) -> Inline {
     let target = Target::new(format!("#{id}"), "");
     Inline::link(Attr::default(), vec![code(name)], target)
 }
 
-/// The words `label` with a link to `address`. The address is the label when
-/// `label` is empty.
 pub(crate) fn web_link(label: &str, address: &str) -> Vec<Inline> {
     if address.is_empty() {
         return words(label);
@@ -151,7 +137,6 @@ impl<'a> Page<'a> {
         self.doc.finish()
     }
 
-    /// Counts one block or one table row.
     pub(crate) fn take_item(&mut self) -> Result<(), Failure> {
         self.items_left = self.items_left.checked_sub(1).ok_or(Failure::Limit)?;
         Ok(())
@@ -168,8 +153,6 @@ impl<'a> Page<'a> {
         self.doc.block(block)
     }
 
-    /// Writes a heading with the identifier `id`, which can be empty. A
-    /// second heading with the same identifier gets none.
     pub(crate) fn heading(
         &mut self,
         level: i64,
@@ -182,7 +165,6 @@ impl<'a> Page<'a> {
         self.push(&Block::header(level, attr, text))
     }
 
-    /// Writes a heading with plain text and no identifier.
     pub(crate) fn section(&mut self, level: i64, text: &str) -> Result<(), Failure> {
         self.heading(level, "", words(text))
     }
@@ -200,7 +182,6 @@ impl<'a> Page<'a> {
         self.push(&Block::code_block(attr, text.into()))
     }
 
-    /// Writes the Markdown text `text` below a heading of the level `level`.
     pub(crate) fn describe(&mut self, text: &str, level: i64) -> Result<(), Failure> {
         self.take_text(text)?;
         let mut blocks = self.markdown.blocks(text)?;
@@ -208,7 +189,6 @@ impl<'a> Page<'a> {
         blocks.iter().try_for_each(|block| self.push(block))
     }
 
-    /// A cell with the Markdown text `text` and the sentences `facts`.
     pub(crate) fn description(&mut self, text: &str, facts: Vec<Inline>) -> Result<Cell, Failure> {
         self.take_text(text)?;
         let mut blocks = self.markdown.blocks(text)?;
@@ -217,15 +197,13 @@ impl<'a> Page<'a> {
                 *block = Block::Para(vec![Inline::Strong(std::mem::take(&mut header.2))]);
             }
         }
-        append(&mut blocks, facts);
+        append_sentences(&mut blocks, facts);
         if let [Block::Para(inlines)] = blocks.as_mut_slice() {
             blocks = vec![Block::Plain(std::mem::take(inlines))];
         }
         Ok(blocks)
     }
 
-    /// The Markdown text `text` as inlines, or its words when it has more than
-    /// one block.
     pub(crate) fn inline_description(&mut self, text: &str) -> Result<Vec<Inline>, Failure> {
         let mut blocks = self.description(text, Vec::new())?;
         Ok(match blocks.as_mut_slice() {
@@ -234,7 +212,6 @@ impl<'a> Page<'a> {
         })
     }
 
-    /// Writes a list of names and values, without the empty values.
     pub(crate) fn facts(&mut self, facts: Vec<(&str, Vec<Inline>)>) -> Result<(), Failure> {
         let entries: Vec<_> = facts
             .into_iter()
@@ -247,8 +224,6 @@ impl<'a> Page<'a> {
         self.push(&Block::DefinitionList(entries))
     }
 
-    /// Writes a table. A column with no content is left out, except the
-    /// first column.
     pub(crate) fn table<const N: usize>(
         &mut self,
         head: [&str; N],

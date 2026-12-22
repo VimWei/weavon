@@ -1,9 +1,5 @@
-//! The language of a text, from its first words. The host gives no format
-//! name to a plugin.
-
 use weavon_plugin_sdk::Failure;
 
-/// The language of a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Language {
     Json,
@@ -55,9 +51,6 @@ const SQL_WORDS: [&str; 24] = [
     "USE",
 ];
 
-/// Removes white space, comments, and the lines before a document from the
-/// start of `text`. A line such as `---`, `%YAML 1.2`, or `\connect` counts as
-/// a comment.
 fn content(text: &str) -> &str {
     let mut text = text;
     loop {
@@ -81,13 +74,10 @@ fn is_name(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-')
 }
 
-/// Divides `text` after its first name.
 fn first_word(text: &str) -> (&str, &str) {
     text.split_at(text.find(|c| !is_name(c)).unwrap_or(text.len()))
 }
 
-/// Tells that `text`, which follows a name or a string, starts with the mark
-/// of a YAML value.
 fn is_yaml_value(text: &str) -> bool {
     let value = text.trim_start_matches([' ', '\t']).strip_prefix(':');
     value.is_some_and(|value| value.is_empty() || value.starts_with(char::is_whitespace))

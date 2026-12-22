@@ -1,5 +1,3 @@
-//! Protocol Buffers definition files, with `syntax` or `edition`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use weavon_ast::Inline;
@@ -11,7 +9,6 @@ use crate::page::{
     Page, anchor, cell, code, code_cell, extend_facts, link, meta, push_fact, text_cell,
 };
 
-/// The deepest nesting of messages.
 const MAX_MESSAGE_DEPTH: usize = 32;
 
 const SYNTAX: Syntax = Syntax {
@@ -29,7 +26,7 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
     };
     let end = closing_quote(text, 1, quote, true, false)?;
     Ok(Some(Quoted {
-        kind: Kind::Text,
+        kind: Kind::QuotedText,
         start: 1,
         end,
         len: end + 1,
@@ -40,7 +37,6 @@ fn quoted(text: &str, _follows_word: bool) -> Result<Option<Quoted>, Failure> {
 struct Field {
     name: String,
     number: String,
-    /// The key type of a map.
     key: Option<String>,
     kind: String,
     label: String,
@@ -48,10 +44,7 @@ struct Field {
     facts: Vec<Inline>,
 }
 
-/// A message, an enum, or the fields of an `extend` block.
 struct Definition {
-    /// The name with the names of the messages around it, without the
-    /// package.
     name: String,
     group: Group,
     description: String,
@@ -119,15 +112,17 @@ fn joined(scope: &str, name: &str) -> String {
 impl Parser<'_, '_> {
     fn text(&mut self) -> Result<String, Failure> {
         let mut text = String::new();
-        while let Some(token) = self.cursor.peek().filter(|token| token.kind == Kind::Text) {
+        while let Some(token) = self
+            .cursor
+            .peek()
+            .filter(|token| token.kind == Kind::QuotedText)
+        {
             text.push_str(token.text);
             self.cursor.at += 1;
         }
         Ok(text)
     }
 
-    /// Reads to the end of a statement, and gives its text without the
-    /// semicolon.
     fn statement(&mut self) -> Result<String, Failure> {
         let start = self.cursor.at;
         self.cursor.skip_until(|token| token.is_mark(b';'))?;
@@ -197,8 +192,6 @@ impl Parser<'_, '_> {
         Ok(())
     }
 
-    /// Reads the body of a message or of an `extend` block. The definition
-    /// comes before the definitions in its body.
     fn body(
         &mut self,
         name: String,
@@ -234,8 +227,6 @@ impl Parser<'_, '_> {
             let comment = self.cursor.leading_comment();
             let start = self.cursor.at;
             let word = self.cursor.word()?;
-            // A keyword can also be the start of a field, for example of the
-            // type `message.Kind`, so the next tokens decide.
             let second = self.cursor.peek_at(1);
             let has_body = second.is_some_and(|token| token.is_mark(b'{'));
             match word {
@@ -315,7 +306,6 @@ impl Parser<'_, '_> {
         Ok(field)
     }
 
-    /// Reads the options `[name = value, ...]` at the cursor.
     fn options(&mut self) -> Result<Vec<Inline>, Failure> {
         let mut facts = Vec::new();
         if !self.cursor.eat_mark(b'[') {
@@ -466,8 +456,6 @@ impl Parser<'_, '_> {
     }
 }
 
-/// The method and the path of an option `google.api.http`, for example
-/// `GET /v1/pets`.
 fn http_route(mut option: Cursor<'_, '_>) -> Option<String> {
     let is_http = option.eat_mark(b'(') && option.eat_word("google.api.http");
     if !(is_http && option.eat_mark(b')') && option.eat_mark(b'=') && option.eat_mark(b'{')) {
@@ -477,7 +465,7 @@ fn http_route(mut option: Cursor<'_, '_>) -> Option<String> {
         let method = option.word().ok()?;
         option.eat_mark(b':');
         let value = option.peek()?;
-        if HTTP_METHODS.contains(&method) && value.kind == Kind::Text {
+        if HTTP_METHODS.contains(&method) && value.kind == Kind::QuotedText {
             return Some(format!("{} {}", method.to_uppercase(), value.text));
         }
         option.skip_group().ok()?;
@@ -485,7 +473,6 @@ fn http_route(mut option: Cursor<'_, '_>) -> Option<String> {
     }
 }
 
-/// The definitions of the file by name, to make links to their headings.
 struct Index<'f> {
     package: &'f str,
     names: BTreeMap<&'f str, String>,

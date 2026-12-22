@@ -1,6 +1,3 @@
-//! The inline elements of a segment in XLIFF and TMX. A placeholder for the
-//! code of the original document becomes a code inline, for example `<br/>`.
-
 use std::collections::BTreeMap;
 
 use weavon_archive::xml::{XmlElement, XmlNode};
@@ -9,15 +6,12 @@ use weavon_plugin_kit::doc::{push_words, trim_end};
 
 use crate::page::code;
 
-/// The original code of the placeholders of an XLIFF 2 unit, by identifier.
 pub(crate) type OriginalData<'e> = BTreeMap<&'e str, String>;
 
-/// The value of the attribute `name`, or an empty string.
 pub(crate) fn attr<'e>(element: &'e XmlElement, name: &str) -> &'e str {
     element.attr_unqualified(name).unwrap_or_default()
 }
 
-/// The inlines of the segment `element`.
 pub(crate) fn segment(element: &XmlElement, data: &OriginalData<'_>) -> Vec<Inline> {
     let mut inlines = Vec::new();
     push_content(&mut inlines, element, data);
@@ -65,7 +59,6 @@ fn format(element: &XmlElement) -> &str {
     }
 }
 
-/// Writes an element that has text between a start code and an end code.
 fn push_pair(out: &mut Vec<Inline>, element: &XmlElement, data: &OriginalData<'_>) {
     let wrap = match format(element) {
         "bold" | "xlf:b" => Inline::Strong,
@@ -101,8 +94,6 @@ fn push_pair(out: &mut Vec<Inline>, element: &XmlElement, data: &OriginalData<'_
     }
 }
 
-/// The code of one end of a `pc` element. `names` are the attributes for the
-/// reference to the original data, the display text, and the plain text.
 fn pair_code(element: &XmlElement, data: &OriginalData<'_>, names: [&str; 3]) -> Option<Inline> {
     let [reference, display, plain] = names.map(|name| attr(element, name));
     let original = data.get(reference).map_or("", String::as_str);
