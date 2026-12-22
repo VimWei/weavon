@@ -80,7 +80,6 @@ fn decode(context: &Context, path: &str, bytes: Vec<u8>) -> Result<String, Error
             byte: bytes.get(offset).copied().unwrap_or(0),
         }
     })?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     Ok(text.replace('\r', ""))
 }
 
