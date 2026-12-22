@@ -89,18 +89,28 @@ impl Filter {
         limits: &CosLimits,
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        let result = self.read(&mut &*data, parms, limits, out);
+        self.decode_from(|| data, parms, limits, out)
+    }
+
+    pub(crate) fn decode_from<R: Read>(
+        self,
+        open_input: impl Fn() -> R,
+        parms: &FilterParms,
+        limits: &CosLimits,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let result = self.read(&mut open_input(), parms, limits, out);
         if self == Filter::Flate
             && limits.policy == ParsePolicy::Repair
             && out.is_empty()
             && matches!(result, Err(CosError::Malformed { .. }))
         {
-            return inflate(&mut DeflateDecoder::new(data), limits, out);
+            return inflate(&mut DeflateDecoder::new(open_input()), limits, out);
         }
         result
     }
 
-    pub(crate) fn read(
+    fn read(
         self,
         input: &mut dyn Read,
         parms: &FilterParms,
@@ -401,7 +411,7 @@ fn predict(data: Vec<u8>, parms: &FilterParms, limits: &CosLimits) -> Result<Vec
         columns,
         ..
     } = parms;
-    if predictor <= 1 {
+    if predictor == 1 || (predictor < 1 && limits.policy == ParsePolicy::Repair) {
         return Ok(data);
     }
     if !(1..=32).contains(&colors)

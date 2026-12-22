@@ -19,8 +19,6 @@ fn zlib(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// A file with its page in the object stream 4 and the page content in the
-/// stream 5.
 fn object_stream_pdf(page: &str, deflate: fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let mut pdf = b"%PDF-1.5\n".to_vec();
     let mut rows: Vec<[u8; 6]> = vec![[0, 0, 0, 0, 0, 0]];
@@ -64,6 +62,12 @@ fn a_page_with_raw_deflate_data_is_imported() {
     let page = import_first_page(&object_stream_pdf(PAGE, raw_deflate), 10, 1 << 20).unwrap();
     assert_eq!(page.bbox, [0.0, 0.0, 20.0, 10.0]);
     assert_eq!(page.content, [CONTENT, b"\n"].concat());
+}
+
+#[test]
+fn page_content_with_a_damaged_zlib_header_is_an_error() {
+    let without_header = |bytes: &[u8]| zlib(bytes)[2..].to_vec();
+    assert!(import_first_page(&object_stream_pdf(PAGE, without_header), 10, 1 << 20).is_err());
 }
 
 #[test]

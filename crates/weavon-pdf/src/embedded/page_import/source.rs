@@ -1,3 +1,5 @@
+use flate2::read::DeflateDecoder;
+
 use super::*;
 
 /// The largest number of cross-reference sections that the importer reads
@@ -188,15 +190,29 @@ impl<'a> Source<'a> {
             }
             let mut out = Vec::new();
             let limit = self.budget as u64 + 1;
-            ZlibDecoder::new(data.as_slice())
+            let zlib = ZlibDecoder::new(data.as_slice())
                 .take(limit)
-                .read_to_end(&mut out)
-                .map_err(|error| weavon_ast::join_text!("a stream does not decompress: ", error))?;
+                .read_to_end(&mut out);
+            if let Err(error) = zlib
+                && !(out.is_empty() && inflate_raw(&data, limit, &mut out))
+            {
+                return Err(weavon_ast::join_text!("a stream does not decompress: ", error).into());
+            }
             self.charge(out.len())?;
             data = out;
         }
         Ok(data)
     }
+}
+
+/// Some writers leave out the zlib header. A checksum after the data shows
+/// that the header is lost by damage, so that data is an error.
+fn inflate_raw(data: &[u8], limit: u64, out: &mut Vec<u8>) -> bool {
+    let mut decoder = DeflateDecoder::new(data);
+    let read = decoder.by_ref().take(limit).read_to_end(out);
+    let end = usize::try_from(decoder.total_in()).unwrap_or(usize::MAX);
+    let rest = data.get(end..).unwrap_or_default();
+    read.is_ok() && (out.len() as u64 == limit || rest.trim_ascii().is_empty())
 }
 
 #[cfg(test)]

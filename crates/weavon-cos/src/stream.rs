@@ -58,6 +58,15 @@ pub(crate) struct Step {
     parms: FilterParms,
 }
 
+impl Step {
+    fn run<R: Read>(&self, input: impl Fn() -> R, limits: &CosLimits) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.filter
+            .decode_from(input, &self.parms, limits, &mut out)?;
+        self.filter.undo_predictor(out, &self.parms, limits)
+    }
+}
+
 pub(crate) type Codec = Vec<(Name, Option<Dict>)>;
 
 const IMAGE_CODECS: [&[u8]; 6] = [
@@ -147,18 +156,15 @@ pub(crate) fn decode_data(
     chain: &[Step],
     limits: &CosLimits,
 ) -> Result<Vec<u8>> {
-    let mut raw = Checked::new(RangeReader::new(src, data_offset, data_len), limits);
+    let raw = || Checked::new(RangeReader::new(src, data_offset, data_len), limits);
     let Some((first, rest)) = chain.split_first() else {
-        return read_capped(&mut raw, limits);
+        return read_capped(&mut raw(), limits);
     };
-    let run = |step: &Step, input: &mut dyn Read| {
-        let mut out = Vec::new();
-        step.filter
-            .read(input, &step.parms, limits, &mut out)
-            .and_then(|()| step.filter.undo_predictor(out, &step.parms, limits))
-            .map_err(|error| error.after(data_offset))
-    };
-    rest.iter().try_fold(run(first, &mut raw)?, |data, step| {
-        run(step, &mut Checked::new(data.as_slice(), limits))
-    })
+    let first = first.run(raw, limits);
+    rest.iter()
+        .fold(first, |data, step| {
+            let data = data?;
+            step.run(|| Checked::new(data.as_slice(), limits), limits)
+        })
+        .map_err(|error| error.after(data_offset))
 }
