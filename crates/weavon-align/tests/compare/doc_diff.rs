@@ -440,6 +440,15 @@ fn the_digest_finds_an_excerpt_and_ignores_the_layout() {
     assert!(strange.digest_a.overlap_percent(&strange.digest_b) <= 5);
 }
 
+#[test]
+fn a_digest_is_the_same_on_each_machine() {
+    let found = run(&doc(vec![p("Pay the rent within ten days")]), &doc(vec![]));
+    assert_eq!(
+        found.digest_a.to_string(),
+        "3:5b16806bafeab196b8fcab201f4b42ddc8781bc1e229d7f1"
+    );
+}
+
 /// The text of each block after the records change the old document.
 fn replay(old: &[String], changes: &[Change]) -> Vec<String> {
     use weavon_align::doc_diff::{ChangeType, Unit};
@@ -529,6 +538,7 @@ fn the_records_change_the_old_document_into_the_new_document() {
         }
         let of = |texts: &[String]| doc(texts.iter().map(|text| p(text)).collect());
         let found = run(&of(&old), &of(&new));
+        assert_eq!(found, run(&of(&old), &of(&new)), "seed {seed}");
         assert_eq!(found.changes.is_empty(), old == new, "seed {seed}");
         if found
             .changes

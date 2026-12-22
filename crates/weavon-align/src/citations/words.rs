@@ -7,7 +7,6 @@ use weavon_core::shared::nfc;
 
 use super::ChangeKind;
 
-/// The place of a word in a text, in bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Word {
     pub(super) norm: String,
@@ -108,8 +107,6 @@ fn is_mark(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36F}')
 }
 
-/// Splits a text into words, numbers and the symbols of [`SYMBOLS`]. Other
-/// punctuation has no word.
 pub(super) fn words(text: &str, mut push: impl FnMut(Word)) {
     let mut at = 0;
     let mut before = ' ';
@@ -157,7 +154,6 @@ pub(super) fn words(text: &str, mut push: impl FnMut(Word)) {
     }
 }
 
-/// The end of the word or the number that starts at `start`.
 fn word_end(text: &str, start: usize) -> usize {
     let mut end = start;
     let mut last = ' ';
@@ -187,7 +183,8 @@ fn is_apostrophe(c: char) -> bool {
 }
 
 /// The lower-case form with no invisible characters, no ligatures, no
-/// apostrophes and no separators between groups of three digits.
+/// apostrophes, and no comma or space before the last three digits of a
+/// group.
 fn normal(raw: &str) -> String {
     let starts_number = raw.starts_with(|c: char| c.is_ascii_digit());
     let mut out = String::with_capacity(raw.len());
@@ -223,7 +220,7 @@ const STRONG: [(&str, &str); 7] = [
 ];
 
 /// Letter shapes that also make other true words, for example `fail` and
-/// `fall`. They count only inside a long word.
+/// `fall`. They count only in a long word, and not at its start.
 const WEAK: [(&str, &str); 14] = [
     ("l", "i"),
     ("t", "l"),

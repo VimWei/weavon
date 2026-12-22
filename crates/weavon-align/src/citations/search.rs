@@ -25,7 +25,6 @@ const EDIT: u32 = 8;
 #[derive(Debug, Clone)]
 pub(super) struct Match {
     pub(super) tokens: Range<usize>,
-    /// The number of scanner errors.
     pub(super) drift: u32,
     pub(super) drifted: Vec<QuoteChange>,
     /// The differences that no scanner error explains.
@@ -35,7 +34,6 @@ pub(super) struct Match {
     pub(super) cost: u32,
 }
 
-/// The first token of each run of tokens that is equal to the quote.
 pub(super) fn verbatim(
     index: &Index<'_>,
     range: &Range<usize>,
@@ -148,7 +146,6 @@ fn split_by_source(index: &Index<'_>, window: Range<usize>) -> Vec<Range<usize>>
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// The start of the match.
     Start,
     Same,
     Drift(u8),
@@ -157,9 +154,7 @@ enum Step {
     /// One word of the quote is two words of the source.
     SourceSplit,
     Replace,
-    /// Only the quote has the word.
     OnlyQuote,
-    /// Only the source has the word.
     OnlySource,
 }
 

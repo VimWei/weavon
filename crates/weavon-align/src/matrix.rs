@@ -39,6 +39,7 @@ use crate::similar::{Bag, Rarity};
 const MAX_SAMPLES: usize = 4;
 /// The rows that a clause keeps as candidates.
 const MAX_CANDIDATES: usize = 16;
+const SAME_PARENT_SCORE: u32 = 60;
 
 /// The settings of [`clause_matrix`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -122,8 +123,7 @@ struct RowState {
     parent: Option<usize>,
     /// The document and the clause of each cell.
     cells: Vec<(usize, usize)>,
-    /// The next row of the output.
-    next: Option<usize>,
+    next_row: Option<usize>,
 }
 
 /// Puts the clauses of `documents` in rows. Each document has a name for
@@ -163,7 +163,7 @@ pub fn clause_matrix(
         items: &items,
         rarity: &rarity,
         rows: Vec::new(),
-        first: None,
+        first_row: None,
         max_cells: limits.max_nodes,
     };
     for document in 0..documents.len() {
@@ -205,8 +205,7 @@ struct Rows<'m> {
     items: &'m [Vec<Item>],
     rarity: &'m Rarity,
     rows: Vec<RowState>,
-    /// The first row of the output.
-    first: Option<usize>,
+    first_row: Option<usize>,
     max_cells: usize,
 }
 
@@ -257,15 +256,15 @@ impl Rows<'_> {
                     self.max_cells,
                 )?;
                 let after = match before {
-                    Some(before) => &mut self.rows.at_mut(before).next,
-                    None => &mut self.first,
+                    Some(before) => &mut self.rows.at_mut(before).next_row,
+                    None => &mut self.first_row,
                 };
-                let next = after.replace(row);
+                let next_row = after.replace(row);
                 let parent = items.at(clause).parent;
                 self.rows.push(RowState {
                     parent: parent.and_then(|parent| row_of.copy_at(parent)),
                     cells: vec![(document, clause)],
-                    next,
+                    next_row,
                 });
                 *row_of.at_mut(clause) = Some(row);
             }
@@ -296,7 +295,7 @@ impl Rows<'_> {
                 .max();
             if let Some(score) = best {
                 let same_parent = parent.is_some() && parent == state.parent;
-                let score = score + if same_parent { 60 } else { 0 };
+                let score = score + if same_parent { SAME_PARENT_SCORE } else { 0 };
                 out.push(Candidate { score, clause, row });
             }
         }
@@ -326,10 +325,10 @@ impl Rows<'_> {
 
     fn finish(self, budget: &mut Budget<'_>) -> Vec<ClauseRow> {
         let mut out = Vec::with_capacity(self.rows.len());
-        let mut next = self.first;
+        let mut next = self.first_row;
         while let Some(row) = next {
             let state = self.rows.at(row);
-            next = state.next;
+            next = state.next_row;
             let Some(&(document, clause)) = state.cells.first() else {
                 continue;
             };

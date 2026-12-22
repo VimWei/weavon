@@ -9,11 +9,12 @@
 //!
 //! # Moves
 //!
-//! A deleted block and an inserted block with the same or almost the same
-//! text are one move: a `move_from` record and a `move_to` record with the
-//! same [`Change::move_id`]. Blocks that move together have one identifier.
-//! List items, table rows and runs of four or more words move in the same
-//! way. An edit in a moved block follows its `move_to` record.
+//! A deleted block and an inserted block that share most of their words are
+//! one move: a `move_from` record and a `move_to` record with the same
+//! [`Change::move_id`]. A block with fewer than 3 different words is never a
+//! move. Blocks that move together have one identifier. List items, table
+//! rows, table columns and runs of 4 or more words move in the same way. An
+//! edit in a moved block follows its `move_to` record.
 //!
 //! # Table cells
 //!
@@ -69,7 +70,8 @@ pub enum ChangeType {
     Delete,
     /// The new part takes the place of the old part.
     Replace,
-    /// The text is equal, and the markup or the attributes differ.
+    /// The markup, the attributes or a link target differ. A change of the
+    /// text has a record of its own.
     Format,
     /// The old place of a part that moved.
     MoveFrom,
@@ -178,17 +180,19 @@ pub struct Change {
     /// The part that changed.
     pub unit: Unit,
     /// The place in the old document. `None` for an inserted part, except
-    /// for inserted words, which have the empty range where they go.
+    /// for inserted words, which have the empty range where they go. Inserted
+    /// words next to words that moved also have `None`.
     pub address_a: Option<Address>,
     /// The place in the new document. `None` for a deleted part, except for
-    /// deleted words, which have the empty range where they were.
+    /// deleted words, which have the empty range where they were. Deleted
+    /// words next to words that moved also have `None`.
     pub address_b: Option<Address>,
     /// The old text.
     pub old_text: Option<String>,
     /// The new text.
     pub new_text: Option<String>,
     /// The old markup of a [`ChangeType::Format`] change, for example
-    /// `strong` or `heading 2`.
+    /// `strong`, `heading 2` or the target of a link.
     pub format_a: Option<String>,
     /// The new markup of a [`ChangeType::Format`] change.
     pub format_b: Option<String>,

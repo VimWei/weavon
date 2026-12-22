@@ -8,8 +8,8 @@ use crate::chain::{Pair, chain};
 const MAX_CELLS: usize = 250_000;
 
 /// The pairs of `a` and `b` in order. Items with equal keys pair as
-/// [`chain`] decides. Between them, the pairs have the largest sum of
-/// `score`, where 0 means that two items cannot pair.
+/// [`chain`] decides, and [`best_pairs`] pairs the items between them. A
+/// `score` of 0 means that two items cannot pair.
 pub(crate) fn pair_sequences(
     a: &[u64],
     b: &[u64],
@@ -132,7 +132,6 @@ pub(crate) enum Stretch {
     Gap(std::ops::Range<u32>, std::ops::Range<u32>),
 }
 
-/// The pairs and the gaps between them, in order.
 pub(crate) fn stretches(pairs: &[Pair], n: usize, m: usize) -> Vec<Stretch> {
     let mut out = Vec::with_capacity(pairs.len() * 2 + 1);
     let (mut pa, mut pb) = (0u32, 0u32);

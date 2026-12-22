@@ -84,7 +84,8 @@ const CLAUSES: [(&str, &str, &str); 14] = [
     ),
 ];
 
-/// The clauses that one contract has, in its order, and its text for each.
+/// One contract. `clauses` has the index, the number and the equality with
+/// the reference of each clause, in the order of the contract.
 struct Contract {
     doc: Pandoc,
     clauses: Vec<(usize, String, bool)>,

@@ -43,7 +43,7 @@ use crate::page::{Page, PageNumber};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageDiffOptions {
     /// The distance in points that an edge of a box can move with no record.
-    /// A value that is not a positive number counts as 0.
+    /// A negative or non-finite value counts as 0.
     pub tolerance_pt: f32,
     /// The most pages of one list.
     pub max_pages: usize,
@@ -134,7 +134,8 @@ pub enum BoxEdit {
     },
     /// The box has a new text, a new shape, a new image or a new target.
     Content,
-    /// The box has a new font, font size, color or line width.
+    /// The box has a new font, font size, color, opacity or line form. A line
+    /// with more than one style and a new text has no such edit.
     Style,
 }
 

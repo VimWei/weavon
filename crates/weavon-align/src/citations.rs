@@ -9,8 +9,8 @@
 //!   letters, ligatures, hyphens at line ends or separators in numbers.
 //! * A text with a small number of scanner errors, for example `rn` for `m`
 //!   and `0` for `o`. The word with the error must have the shape of the
-//!   word in the source. A different number, a negation or a different word
-//!   of the sources is never a scanner error.
+//!   word in the source. A different number, a negation, or a word that the
+//!   sources use more than one time is never a scanner error.
 //! * Parts of the text around an ellipsis, in the order of the source.
 //! * Words in square brackets that the author of the quote added.
 //!
@@ -517,7 +517,7 @@ impl Checker<'_, '_, '_, '_> {
         let text = clean(&self.quote.text);
         let parts = quote_parts(&text, self.index);
         if parts.is_empty() {
-            return self.reference(is_known);
+            return self.check_reference(is_known);
         }
         let (cited, others): (Vec<usize>, Vec<usize>) =
             (0..self.sources.len()).partition(|&source| self.is_cited(source));
@@ -604,8 +604,7 @@ impl Checker<'_, '_, '_, '_> {
         }
     }
 
-    /// Checks a reference with no quote.
-    fn reference(&self, is_known: bool) -> QuoteCheck {
+    fn check_reference(&self, is_known: bool) -> QuoteCheck {
         let mut places = (0..self.sources.len())
             .filter(|&source| self.is_cited(source))
             .flat_map(|source| &self.sources.at(source).segments)
@@ -643,7 +642,6 @@ impl Checker<'_, '_, '_, '_> {
         found.changes().next().is_none() && u64::from(found.drift()) <= most.max(1)
     }
 
-    /// The best place of the quote in `sources`.
     fn search(&mut self, sources: &[usize], parts: &[Vec<QuoteWord>]) -> Option<Found> {
         let mut best: Option<Found> = None;
         let mut approximate = Vec::new();
@@ -657,7 +655,8 @@ impl Checker<'_, '_, '_, '_> {
                 approximate.push((range, exact));
                 continue;
             }
-            let found = self.chain(&exact.iter().map(|part| matches(part)).collect::<Vec<_>>());
+            let found =
+                self.best_passage(&exact.iter().map(|part| matches(part)).collect::<Vec<_>>());
             if let Some(found) = found {
                 keep(&mut best, found);
             }
@@ -668,7 +667,6 @@ impl Checker<'_, '_, '_, '_> {
         {
             return best;
         }
-        // With many sources, one search over all of them finds the places.
         let everywhere: Option<Vec<Vec<Match>>> = (approximate.len() > FEW_SOURCES).then(|| {
             let all = self.index.all();
             let find = |part: &Vec<QuoteWord>| {
@@ -688,19 +686,16 @@ impl Checker<'_, '_, '_, '_> {
                     None => similar(self.index, &range, part, WINDOWS, self.budget),
                 });
             }
-            if let Some(found) = self.chain(&all) {
+            if let Some(found) = self.best_passage(&all) {
                 keep(&mut best, found);
             }
         }
         best
     }
 
-    /// Puts the parts of the quote in the order of the source.
-    fn chain(&self, parts: &[Vec<Match>]) -> Option<Found> {
+    fn best_passage(&self, parts: &[Vec<Match>]) -> Option<Found> {
         let mut best: Option<Found> = None;
         let (first, rest) = parts.split_first()?;
-        // With one part, each place counts. With more parts, the first
-        // places are enough to find the shortest passage.
         let starts = if rest.is_empty() {
             usize::MAX
         } else {
@@ -872,8 +867,6 @@ fn matches(exact: &[Range<usize>]) -> Vec<Match> {
     exact.iter().map(found).collect()
 }
 
-/// Keeps the better match: fewer changes, then the correct place, then less
-/// drift, then the shorter passage.
 fn keep(best: &mut Option<Found>, found: Found) {
     let rank = |found: &Found| {
         let changes = found.changes().count();

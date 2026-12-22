@@ -129,7 +129,6 @@ impl<'t> Side<'t> {
     }
 }
 
-/// A block, a list item or a table row in a sequence.
 #[derive(Debug, Clone)]
 pub(super) struct Part {
     pub(super) unit: Unit,
@@ -345,7 +344,6 @@ impl<'s, 't, 'b, 'c> Differ<'s, 't, 'b, 'c> {
         }
     }
 
-    /// Compares two nodes that pair.
     pub(super) fn pair(&mut self, i: u32, j: u32) {
         if self.a.key(i) == self.b.key(j) {
             return;
@@ -370,7 +368,7 @@ impl<'s, 't, 'b, 'c> Differ<'s, 't, 'b, 'c> {
             _ => self.children(i, j),
         }
         if self.out.len() == before {
-            self.format(i, j, details(old), details(new));
+            self.format(i, j, shell_and_identifier(old), shell_and_identifier(new));
         }
     }
 
@@ -442,7 +440,6 @@ impl<'s, 't, 'b, 'c> Differ<'s, 't, 'b, 'c> {
         });
     }
 
-    /// Compares the captions, and then the bodies, of two containers.
     pub(super) fn block_slots(&mut self, a: &[(Slot, Vec<u32>)], b: &[(Slot, Vec<u32>)]) {
         for slot in [Slot::Caption, Slot::Blocks] {
             let of = |slots: &[(Slot, Vec<u32>)]| {
@@ -496,7 +493,7 @@ impl<'s, 't, 'b, 'c> Differ<'s, 't, 'b, 'c> {
                 });
             }
         }
-        self.targets(i, j);
+        self.report_new_targets(i, j);
         let notes = |side: &Side<'_>, index: u32| -> Vec<Part> {
             let address = side.address(index);
             let part = |(slot, members)| {
@@ -514,8 +511,7 @@ impl<'s, 't, 'b, 'c> Differ<'s, 't, 'b, 'c> {
         });
     }
 
-    /// Reports each link or picture with a new target.
-    fn targets(&mut self, i: u32, j: u32) {
+    fn report_new_targets(&mut self, i: u32, j: u32) {
         let (old, new) = (targets(self.a.node(i)), targets(self.b.node(j)));
         let keys = |targets: &[String]| -> Vec<u64> {
             targets.iter().map(|t| stable_hash(t.as_bytes())).collect()
@@ -618,8 +614,7 @@ fn shell(node: &TreeNode<'_>) -> String {
     }
 }
 
-/// The markup that no other record of the node shows.
-fn details(node: &TreeNode<'_>) -> String {
+fn shell_and_identifier(node: &TreeNode<'_>) -> String {
     let id = |attr: &Attr| (!attr.id.is_empty()).then(|| format!(" #{}", attr.id));
     let id = match node.node {
         NodeRef::Block(Block::Header(b)) => id(&b.1),

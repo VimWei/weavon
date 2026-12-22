@@ -14,6 +14,7 @@ use crate::pairing::pair_sequences;
 
 const ROW_PERCENT: u32 = 34;
 const LONG_CELL: usize = 200;
+const COLUMN_SAMPLE_ROWS: usize = 64;
 
 struct GridCell<'t> {
     cell: &'t Cell,
@@ -227,10 +228,9 @@ impl Differ<'_, '_, '_, '_> {
             }
             out
         };
-        // The first rows are enough to tell two columns apart.
         let sample: Vec<_> = rows
             .iter()
-            .take(64)
+            .take(COLUMN_SAMPLE_ROWS)
             .map(|&(i, j)| (cells(old, i as usize), cells(new, j as usize)))
             .collect();
         let same_width = old.columns == new.columns;
@@ -258,7 +258,6 @@ impl Differ<'_, '_, '_, '_> {
         pair_sequences(&keys(a), &keys(b), &mut score, self.budget)
     }
 
-    /// Compares the cells of two rows that pair.
     fn cells(
         &mut self,
         old: &[GridCell<'_>],

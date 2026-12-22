@@ -72,7 +72,6 @@ impl<'t> Grid<'t> {
     }
 }
 
-/// The keys, the words and the title of each row or column.
 #[derive(Default)]
 struct Lanes {
     keys: Vec<u64>,
@@ -144,7 +143,6 @@ fn column_lanes(grid: &Grid<'_>, budget: &mut Budget<'_>) -> Lanes {
     lanes
 }
 
-/// The rows with only the cells of `columns`, in that order.
 fn row_lanes(rows: &[Row], columns: &[u32], budget: &mut Budget<'_>) -> Lanes {
     let mut lanes = Lanes::default();
     for row in rows {
@@ -157,7 +155,6 @@ fn row_lanes(rows: &[Row], columns: &[u32], budget: &mut Budget<'_>) -> Lanes {
     lanes
 }
 
-/// The links of one side: the columns, and the rows of each section.
 struct SideLinks {
     columns: Links,
     rows: Vec<Links>,
@@ -191,7 +188,7 @@ impl SideLinks {
             .collect();
         let mut changed = vec![false; base.columns];
         for ((base, side), rows) in sections().zip(&mut rows) {
-            rows.compare(|i, j| {
+            rows.mark_equal(|i, j| {
                 let (old, new) = (base.at(i as usize), side.at(j as usize));
                 let mut equal = old.attr == new.attr;
                 for &(a, b) in &linked {
@@ -203,7 +200,7 @@ impl SideLinks {
                 equal
             });
         }
-        columns.compare(|i, j| {
+        columns.mark_equal(|i, j| {
             let specs = (&base.table.col_specs, &side.table.col_specs);
             !changed.copy_at(i as usize) && specs.0.get(i as usize) == specs.1.get(j as usize)
         });
@@ -211,7 +208,6 @@ impl SideLinks {
     }
 }
 
-/// One of the three tables, with the links of the side.
 struct Plan<'t> {
     grids: Three<Grid<'t>>,
     columns: Vec<Triple>,
@@ -219,8 +215,8 @@ struct Plan<'t> {
 }
 
 impl Merger<'_, '_> {
-    /// Merges three tables. `None` means that the tables have different
-    /// shapes that do not merge.
+    /// Merges three tables. `None` means that the changes have no common
+    /// result.
     pub(super) fn table(&mut self, base: &Table, ours: &Table, theirs: &Table) -> Option<Table> {
         let grids = Three { base, ours, theirs }.map(Grid::new);
         let bodies = base.bodies.len();
@@ -448,7 +444,6 @@ impl Merger<'_, '_> {
         );
         if let (Some(attr), Some(align)) = frame {
             let contents = parts.map(|cell| cell.content.as_slice());
-            // One paragraph in a cell is the same paragraph with any text.
             let content = match (contents.base, contents.ours, contents.theirs) {
                 ([base], [ours], [theirs]) => self.part(Three { base, ours, theirs }),
                 (base, ours, theirs) => self.blocks(base, ours, theirs),

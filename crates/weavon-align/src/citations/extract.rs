@@ -16,12 +16,14 @@ const NEAR: usize = 40;
 
 /// The quotes and the references of a document, in order.
 ///
-/// A quote is a text in double quotation marks or a block quote. Its sources
-/// are the citations that follow it, or else the last citation before it in
-/// the paragraph. The page comes from the text after the citation key, for
+/// A quote is a text in double quotation marks or a block quote. The sources
+/// of a text in quotation marks are the citations that follow it, or else the
+/// last citation before it in the paragraph. The sources of a block quote are
+/// the citations inside it, or else the last citation of the paragraph before
+/// it. The page comes from the text after the citation key, for
 /// example `p. 12`. A citation with no quote is a [`Quote`] with an empty
-/// text. A quote with no citation is in the result when it has five or more
-/// words, and each source can have it.
+/// text. A text in quotation marks with no citation is in the result when it
+/// has five or more words, and each source can have it.
 pub fn quotes_of(doc: &Pandoc) -> Vec<Quote> {
     let mut out = Vec::new();
     let nodes = tree::nodes(doc);

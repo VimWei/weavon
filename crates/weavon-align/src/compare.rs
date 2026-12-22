@@ -17,9 +17,11 @@ use weavon_scene::tree::{self, TreeNode};
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompareLimits {
-    /// The most blocks, terms and meta values of one document.
+    /// The most blocks, terms and meta values of one document. In a matrix,
+    /// the cap applies to all documents together.
     pub max_nodes: usize,
-    /// The most bytes of text of one document or one source.
+    /// The most bytes of text of one document. In a matrix and in a citation
+    /// check, the cap applies to all documents, sources or quotes together.
     pub max_text_bytes: usize,
     /// The deepest nesting of blocks.
     pub max_depth: usize,
@@ -93,7 +95,7 @@ pub(crate) fn not_cancelled(budget: &mut Budget<'_>) -> Result<(), CompareError>
     }
 }
 
-/// The nodes of a document that is inside the caps.
+/// The nodes of a document, after the checks of their number and depth.
 pub(crate) fn checked_nodes<'t>(
     doc: &'t Pandoc,
     limits: &CompareLimits,

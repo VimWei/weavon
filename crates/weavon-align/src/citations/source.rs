@@ -21,7 +21,6 @@ pub(super) struct Token {
 pub(super) struct Index<'s> {
     sources: &'s [Source],
     pub(super) tokens: Vec<Token>,
-    /// The tokens of each source.
     ranges: Vec<Range<usize>>,
     /// The source and the segment of each segment number.
     segments: Vec<(u32, u32)>,
@@ -119,7 +118,6 @@ impl<'s> Index<'s> {
         self.starts.copy_at(form + 1) - self.starts.copy_at(form) == 1
     }
 
-    /// The tokens with one form inside `range`, in order.
     pub(super) fn places(&self, form: u32, range: &Range<usize>) -> &[u32] {
         let (from, to) = (form as usize, form as usize + 1);
         let all = self
@@ -165,7 +163,6 @@ impl<'s> Index<'s> {
                 let (source, segment) = self.segments.copy_at(first.segment as usize);
                 let source = self.sources.at(source as usize);
                 let text = source.segments.at(segment as usize).text.as_str();
-                // Only the ends of the range cut a segment.
                 let start = if at == 0 { first.start as usize } else { 0 };
                 let end = if at + 1 == count {
                     last.end as usize
@@ -177,7 +174,6 @@ impl<'s> Index<'s> {
             .collect()
     }
 
-    /// The places of the segments of a range of tokens.
     pub(super) fn segment_places(&self, range: &Range<usize>) -> impl Iterator<Item = &'s Place> {
         let tokens = self.tokens.at(range.clone());
         let runs = tokens.chunk_by(|a, b| a.segment == b.segment);
@@ -190,7 +186,6 @@ impl<'s> Index<'s> {
     }
 }
 
-/// A word of a quote.
 #[derive(Debug, Clone)]
 pub(super) struct QuoteWord {
     pub(super) norm: String,
@@ -203,7 +198,6 @@ pub(super) struct QuoteWord {
     pub(super) shown: String,
 }
 
-/// The parts of a quote between its ellipses.
 pub(super) fn quote_parts(text: &str, index: &Index<'_>) -> Vec<Vec<QuoteWord>> {
     let mut parts = Vec::new();
     for part in text.split(super::ELLIPSIS) {

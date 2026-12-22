@@ -489,7 +489,9 @@ fn the_records_name_each_random_change() {
         for at in (1..new.items.len()).rev() {
             new.items.swap(at, rng.below(at + 1));
         }
-        let mut found = shown(&boxes(old, new));
+        let diffs = boxes(old.clone(), new.clone());
+        assert_eq!(diffs, boxes(old, new), "seed {seed}");
+        let mut found = shown(&diffs);
         found.sort();
         expected.sort();
         assert_eq!(found, expected, "seed {seed}");

@@ -95,8 +95,8 @@ impl LayoutFingerprint {
     }
 
     /// The number of cells, of a grid of 256 cells, that have ink on only
-    /// one of the pages. 0 means that the pages look alike, and 256 is the
-    /// largest value.
+    /// one of the pages. Annotations and boxes that fill most of the page do
+    /// not count as ink.
     pub fn distance(&self, other: &Self) -> u32 {
         let rows = self.ink.iter().zip(&other.ink);
         rows.map(|(a, b)| (a ^ b).count_ones()).sum()

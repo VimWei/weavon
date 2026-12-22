@@ -16,8 +16,7 @@ use crate::pairing::{Stretch, stretches};
 pub(super) struct Words {
     leaf: LeafTokens,
     pub(super) keys: Vec<u64>,
-    /// The character before each token, and the end of the text.
-    chars: Vec<u32>,
+    char_offsets: Vec<u32>,
 }
 
 impl Words {
@@ -39,12 +38,16 @@ impl Words {
             })
             .collect();
         let mut at = 0;
-        let mut chars = vec![0];
-        chars.extend(leaf.tokens().iter().map(|token| {
+        let mut char_offsets = vec![0];
+        char_offsets.extend(leaf.tokens().iter().map(|token| {
             at += leaf.token_text(token).chars().count() as u32;
             at
         }));
-        Self { leaf, keys, chars }
+        Self {
+            leaf,
+            keys,
+            char_offsets,
+        }
     }
 
     pub(super) fn token(&self, index: usize) -> &Token {
@@ -76,7 +79,7 @@ impl Words {
     }
 
     pub(super) fn span(&self, range: &Range<usize>) -> Range<u32> {
-        self.chars.copy_at(range.start)..self.chars.copy_at(range.end)
+        self.char_offsets.copy_at(range.start)..self.char_offsets.copy_at(range.end)
     }
 
     pub(super) fn markup(&self, index: usize) -> String {
@@ -115,7 +118,6 @@ pub(super) struct TextDiff {
     pub(super) hunks: Vec<Ranges>,
     /// The ranges with equal words and different markup.
     pub(super) restyled: Vec<Ranges>,
-    /// The part of the words that both sides share, in percent.
     pub(super) kept_percent: usize,
 }
 
@@ -157,7 +159,6 @@ pub(super) fn text_diff(a: &Words, b: &Words, budget: &mut Budget<'_>) -> TextDi
                     rb.start as usize..rb.end as usize,
                 );
                 match hunks.last_mut() {
-                    // Only spaces are equal between the two hunks.
                     Some(last) if !last_word_pair => {
                         (last.a.end, last.b.end) = (ra.end, rb.end);
                     }

@@ -33,7 +33,6 @@ pub(crate) struct Clause {
 }
 
 impl Clause {
-    /// The number and the title, for a reader.
     pub(crate) fn label(&self) -> String {
         match (&self.number, self.title.as_str()) {
             (Some(number), "") => number.clone(),

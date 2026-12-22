@@ -69,7 +69,6 @@ pub(super) fn pair_pages(old: &[Prepared], new: &[Prepared]) -> Vec<PagePairInde
         let (gap_a, gap_b) = (next_i - i, next_j - j);
         for step in 0..gap_a.max(gap_b) {
             let at = |start: usize, step: usize, gap: usize| (step < gap).then_some(start + step);
-            // Pages with new content at the same place are one page.
             let (x, y) = (at(a.start + i, step, gap_a), at(b.start + j, step, gap_b));
             if gap_a == gap_b {
                 out.push((x, y));
@@ -201,7 +200,6 @@ impl Effort {
 struct Matcher<'b> {
     old: &'b [PageBox],
     new: &'b [PageBox],
-    /// The partner of each old box.
     of_old: Vec<Option<usize>>,
     used_new: Vec<bool>,
 }
@@ -232,7 +230,6 @@ impl Matcher<'_> {
             .collect()
     }
 
-    /// Boxes with equal content at the same place.
     fn link_unmoved(&mut self, tolerance: f32) {
         let step = f64::from(tolerance.max(0.05)) * 2.0;
         let cell = |rect: Rect| {
@@ -265,7 +262,6 @@ impl Matcher<'_> {
         }
     }
 
-    /// Boxes with equal content at any place, the nearest first.
     fn link_moved(&mut self) {
         let mut by_content: HashMap<u64, (Vec<usize>, Vec<usize>)> = HashMap::new();
         for (at, item) in self.free_old() {
@@ -346,7 +342,6 @@ fn distance(a: Rect, b: Rect) -> f32 {
     edges.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
-/// The differences between the boxes of two pages.
 pub(super) fn pair_boxes(
     old: &[PageBox],
     new: &[PageBox],

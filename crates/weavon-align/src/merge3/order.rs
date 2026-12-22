@@ -27,7 +27,6 @@ pub(super) struct Links {
 }
 
 impl Links {
-    /// The link from each item to the item with the same index.
     pub(super) fn identity(len: usize) -> Self {
         let link = |at| {
             Some(Link {
@@ -111,8 +110,7 @@ impl Links {
         }
     }
 
-    /// Sets [`Link::equal`] of each link.
-    pub(super) fn compare(&mut self, mut equal: impl FnMut(u32, u32) -> bool) {
+    pub(super) fn mark_equal(&mut self, mut equal: impl FnMut(u32, u32) -> bool) {
         for (base, link) in self.of.iter_mut().enumerate() {
             if let Some(link) = link {
                 link.equal = equal(base as u32, link.at);
@@ -129,7 +127,6 @@ impl Links {
     }
 }
 
-/// The indices of one item of the merged sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Triple {
     pub(super) base: Option<u32>,

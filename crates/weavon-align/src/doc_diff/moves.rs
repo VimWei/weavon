@@ -186,7 +186,6 @@ impl Differ<'_, '_, '_, '_> {
         }
     }
 
-    /// The changes inside a part that moved.
     fn edits(&mut self, a: &Part, b: &Part) -> Vec<Change> {
         let records = std::mem::take(&mut self.out);
         match a.unit {

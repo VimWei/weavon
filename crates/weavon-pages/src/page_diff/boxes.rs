@@ -26,12 +26,11 @@ pub(super) struct PageBox {
     pub(super) items: Vec<u32>,
     pub(super) content: u64,
     pub(super) style: u64,
-    /// `true` when the whole text has one style.
     pub(super) one_style: bool,
-    /// The sorted hashes of the words of the text.
+    /// The [`LINE_WORDS`] smallest hashes of the words of the text, sorted.
     pub(super) words: Vec<u64>,
-    /// One bit for each word. Two texts with no common bit have no common
-    /// word.
+    /// One bit for each hash in `words`. Two boxes with no common bit have no
+    /// common hash.
     pub(super) word_bits: u64,
 }
 

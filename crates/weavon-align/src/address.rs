@@ -19,7 +19,7 @@ pub enum Step {
     Row(u32),
     /// A grid column of a table.
     Column(u32),
-    /// A cell of a table. `cell` is the index in the cells of the row.
+    /// A cell of a table.
     Cell {
         /// The row, in the order head, bodies, foot.
         row: u32,
@@ -76,7 +76,7 @@ impl Address {
         self.span.clone()
     }
 
-    /// The top-level block that holds the place.
+    /// The index of the top-level block that holds the place, from 0.
     pub fn top_block(&self) -> Option<u32> {
         match self.steps.first() {
             Some(Step::Block(index)) => Some(*index),
@@ -131,7 +131,6 @@ pub(crate) fn meta_names<'t>(doc: &'t Pandoc, nodes: &[TreeNode<'t>]) -> Vec<Opt
     names
 }
 
-/// The steps from the document to the node at `index`.
 pub(crate) fn node_address(nodes: &[TreeNode<'_>], names: &[Option<&Text>], index: u32) -> Address {
     let mut steps = Vec::new();
     let mut at = Some(index);
