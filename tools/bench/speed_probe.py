@@ -207,7 +207,6 @@ def _p95(samples: list[float]) -> float:
 
 
 def _meets_start_target(samples_ms: dict[str, list[float]]) -> bool:
-    """Compare the medians with the target in decimal, before any number of the report is rounded."""
     weavon, empty = (statistics.median(Decimal(str(x)) for x in samples_ms[name]) for name in ("weavon", "empty"))
     return weavon - empty < Decimal(str(START_TARGET_ABOVE_EMPTY_MS))
 

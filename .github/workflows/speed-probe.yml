@@ -178,8 +178,6 @@ jobs:
           if [ "$EXE_EXT" = ".exe" ]; then PY="python"; else PY="python3"; fi
           "$PY" -B tools/bench/speed_probe.py build-empty --out "$RUNNER_TEMP/bench-tools/bin/empty${EXE_EXT}"
 
-      # The recipe comes from the measured commit, so the probe measures the
-      # program that a release of that commit gives.
       - name: Build the measured Weavon dist binary
         shell: bash
         run: |

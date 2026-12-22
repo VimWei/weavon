@@ -3,15 +3,9 @@
 
     dist_build.py build --target TARGET [--features next]
 
-The release, benchmark, size and speed workflows run this command.
-`scripts/gate.py` and `size_ledger.py` use `build_env` and `cargo_command` of
-this file. So the published program and each measured program have one recipe.
-
 The recipe builds the standard library again, which needs the `rust-src`
 component and options that the pinned compiler accepts only with
-`RUSTC_BOOTSTRAP=1`. `build_env` sets that variable for this program only. The
-libraries and the tests use the released standard library, and a plain
-`cargo build --profile dist` needs no such option.
+`RUSTC_BOOTSTRAP=1`.
 """
 
 from __future__ import annotations
@@ -105,12 +99,10 @@ APPLE_ARCHS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
 DEPLOYMENT_TARGETS = {"aarch64-apple-darwin": "12.0", "x86_64-apple-darwin": "13.0"}
 
 
-# `panic_abort` keeps the panic message and the exit code 62. The empty feature
-# list leaves out the stack-trace code and the unwind tables of the library.
+# `panic_abort` still runs the panic hook, which prints the message and exits with
+# the code 62. The empty feature list leaves out the stack-trace code.
 BUILD_STD = ("-Zbuild-std=std,panic_abort", "-Zbuild-std-features=")
 STD_LEVELS = {"core": 3, "alloc": 3, "std": "s"}
-# The crates on the paths of the speed workloads. Without these flags the small
-# functions of `Vec` and `String` stay calls into the rebuilt library.
 HOT_CRATES = (
     "weavon-ast-core",
     "weavon-layout-core",
@@ -128,6 +120,8 @@ HOT_CRATES = (
     "std",
     "hashbrown",
 )
+# Without these flags the small functions of `Vec` and `String` stay calls into
+# the rebuilt library.
 HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
@@ -163,7 +157,6 @@ def host_triple() -> str | None:
 
 
 def musl_env(target: str, environ: Mapping[str, str]) -> dict[str, str]:
-    """`musl-gcc` compiles the C code of Lua and links the program, unless `environ` names other tools."""
     name = target.replace("-", "_")
     tools = (f"CC_{name}", f"CARGO_TARGET_{name.upper()}_LINKER")
     return {tool: environ.get(tool, "musl-gcc") for tool in tools}
@@ -174,7 +167,7 @@ def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
     if target.endswith("-linux-musl"):
         flags.append("-Ctarget-feature=+crt-static")
     if target == "aarch64-unknown-linux-musl":
-        # `musl-gcc` asks for a dynamic loader also in a static program.
+        # `musl-gcc` asks for a dynamic loader also in this static program.
         flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
     if target.endswith("-windows-msvc"):
         flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
@@ -184,7 +177,6 @@ def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
 
 
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
-    """The variables of the dist build of `target` on this host."""
     env = {"WEAVON_ZOPFLI": "1", "RUSTC_BOOTSTRAP": "1"}
     if target in DEPLOYMENT_TARGETS:
         env["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGETS[target]
@@ -206,7 +198,6 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
 
 
 def std_args() -> list[str]:
-    """The cargo options that build the standard library again and inline it into the hot crates."""
     levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in STD_LEVELS.items()]
     hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(HOT_FLAGS)}" for crate in HOT_CRATES]
     return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]
@@ -235,7 +226,6 @@ def cargo_command(target: str | None, features: str = "default", link_map: Path 
 
 
 def load_alignments(program: bytes) -> list[int]:
-    """The alignment of each LOAD segment of a 64-bit little-endian ELF program."""
     if program[:6] != b"\x7fELF\x02\x01":
         raise ValueError("not a 64-bit little-endian ELF program")
     table, = struct.unpack_from("<Q", program, 32)

@@ -249,9 +249,7 @@ opt-level = 3
 # optimizes the merged code with its level. `panic = "abort"` removes the
 # unwind tables and landing pads (about 2.2 MB). The program installs a panic
 # hook that keeps the exit code 62 of Pandoc. Lua errors do not unwind Rust
-# frames, so Lua filters work unchanged. The released program also has the
-# options of `tools/measure/dist_build.py`. This profile needs no option that
-# stable Rust refuses.
+# frames, so Lua filters work unchanged.
 [profile.dist]
 inherits = "release"
 opt-level = "z"

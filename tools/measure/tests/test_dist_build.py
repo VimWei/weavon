@@ -43,7 +43,6 @@ def stub(folder: Path, name: str, body: str) -> None:
 
 
 def elf(*alignments: int) -> bytes:
-    """An ELF64 header and its program headers: one PT_NOTE of 4 bytes, then a PT_LOAD of each alignment."""
     headers = [struct.pack("<IIQQQQQQ", kind, 0, 0, 0, 0, 0, 0, align) for kind, align in [(4, 4), *((1, a) for a in alignments)]]
     head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 183, 1, 0, 64, 0, 0, 64, 56, len(headers), 0, 0, 0)
     return head + b"".join(headers)
@@ -156,7 +155,6 @@ class Published:
 
 
 def published(run: str, target: str, program: bytes = elf(65536, 65536)) -> Published:
-    """Run a workflow build step with a cargo that records its call and writes `program` for Linux on arm64."""
     bash = shutil.which("bash")
     if bash is None:
         raise AssertionError("bash must be available to run workflow build steps")
@@ -213,8 +211,6 @@ def published(run: str, target: str, program: bytes = elf(65536, 65536)) -> Publ
 
 
 class PublishedBuild(unittest.TestCase):
-    """The release, benchmark and speed probe builds are the build that CI measures."""
-
     def published(self, run: str, target: str) -> Published:
         build = published(run, target)
         self.assertEqual(build.code, 0, build.stderr)
@@ -305,8 +301,6 @@ class PublishedBuild(unittest.TestCase):
 
 
 class Arm64LinuxPages(unittest.TestCase):
-    """The kernel of a Linux system with 64 KiB pages starts the arm64 programs."""
-
     TARGETS = ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl")
 
     def test_a_program_with_smaller_pages_fails_the_build(self) -> None:

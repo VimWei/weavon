@@ -101,8 +101,6 @@ jobs:
         run: |
           rustup show
           rustup target add "$TARGET"
-      # tools/measure/dist_build.py holds the one recipe of the stripped program.
-      # The CI size gate, the benchmarks and the speed probe use the same recipe.
       - name: Build the stripped binary
         shell: bash
         run: |
