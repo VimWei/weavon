@@ -26,6 +26,7 @@ mod face;
 mod facedata;
 mod fallback;
 mod line_break;
+mod math;
 mod nfc;
 mod otl;
 mod reader;
@@ -43,6 +44,10 @@ pub use face::{
 pub use facedata::FaceData;
 pub use fallback::{
     FallbackChain, FallbackEntry, FallbackTier, ScriptId, grapheme_clusters, is_cluster_visible,
+};
+pub use math::{
+    MathAssembly, MathConstants, MathConstruction, MathCorner, MathKern, MathPart, MathStretch,
+    MathTable, MathVariant,
 };
 pub use nfc::normalize_nfc;
 pub use shape::{FontStack, ShapedGlyph, ShapedRun, mirror_bidi_char, shape};
