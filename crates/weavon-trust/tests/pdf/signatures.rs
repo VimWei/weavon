@@ -385,9 +385,9 @@ fn a_key_that_does_not_fit_is_refused() {
     assert_eq!(refusal(p256, &["p256.der"], allows_p256), wrong_key);
     let ed25519 = SignatureAlgorithm::Ed25519;
     let policy = SigningPolicy::default();
-    for certificate in ["stamper.der", "rsa.der", "p384.der"] {
-        let reason = refusal(ed25519, &[certificate], policy);
-        assert_eq!(reason, wrong_key, "{certificate}");
+    for fixture in ["stamper.der", "rsa.der", "p384.der"] {
+        let reason = refusal(ed25519, &[fixture], policy);
+        assert_eq!(reason, wrong_key, "{fixture}");
     }
     let rsa = SignatureAlgorithm::RsaPkcs1(HashAlgorithm::Sha256);
     assert_eq!(refusal(rsa, &["signer.der"], policy), wrong_key);
