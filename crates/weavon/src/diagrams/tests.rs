@@ -182,6 +182,88 @@ fn opposite_edges_run_side_by_side_and_keep_their_labels() {
     );
 }
 
+fn assert_edges_axis_aligned_and_apart(svg: &str) {
+    let segments = arrow_segments(svg);
+    assert!(!segments.is_empty(), "{svg}");
+    for &(a, b) in &segments {
+        let straight = (a.0 - b.0).abs() < 0.05 || (a.1 - b.1).abs() < 0.05;
+        assert!(straight, "a segment is diagonal: {a:?} to {b:?}\n{svg}");
+    }
+    for (index, &(a, b)) in segments.iter().enumerate() {
+        for &(c, d) in segments.iter().skip(index + 1) {
+            let vertical =
+                (a.0 - b.0).abs() < 0.05 && (c.0 - d.0).abs() < 0.05 && (a.0 - c.0).abs() < 0.5;
+            let horizontal =
+                (a.1 - b.1).abs() < 0.05 && (c.1 - d.1).abs() < 0.05 && (a.1 - c.1).abs() < 0.5;
+            if vertical {
+                let overlap = a.1.max(b.1).min(c.1.max(d.1)) - a.1.min(b.1).max(c.1.min(d.1));
+                assert!(
+                    overlap <= 0.5,
+                    "two edges overlap on x={}: {a:?} {b:?} {c:?} {d:?}\n{svg}",
+                    a.0
+                );
+            }
+            if horizontal {
+                let overlap = a.0.max(b.0).min(c.0.max(d.0)) - a.0.min(b.0).max(c.0.min(d.0));
+                assert!(
+                    overlap <= 0.5,
+                    "two edges overlap on y={}: {a:?} {b:?} {c:?} {d:?}\n{svg}",
+                    a.1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mermaid_edges_take_their_own_ports_and_do_not_overlap() {
+    let crossing = "flowchart TB\n\
+                    n0 --> n1\n\
+                    n1 --> n2\n\
+                    n2 --> n3\n\
+                    n0 --> n2\n\
+                    n1 --> n3\n\
+                    n0 --> n3\n";
+    let grouped = "flowchart TD\n\
+                   hub[Build hub] --> deps\n\
+                   hub --> docs\n\
+                   subgraph deps [Dependency jobs]\n\
+                     fetch[Fetch sources] --> compile[Compile]\n\
+                   end\n\
+                   subgraph docs [Documentation jobs]\n\
+                     write[Write pages]\n\
+                   end\n\
+                   compile --> hub\n\
+                   write --> hub\n";
+    let parallel = "flowchart TD\nA --> B\nA --> B\nA --> C\n";
+    for source in [crossing, grouped, parallel] {
+        let svg = render("mermaid", source);
+        assert_edges_axis_aligned_and_apart(&svg);
+    }
+}
+
+#[test]
+fn a_long_mermaid_edge_keeps_one_straight_lane() {
+    let svg = render("mermaid", "flowchart TB\nA --> B --> C --> D\nA --> D\n");
+    assert_edges_axis_aligned_and_apart(&svg);
+    let path = svg
+        .split("<path d=\"")
+        .skip(1)
+        .filter(|part| part.contains("marker-end="))
+        .filter_map(|part| part.split('"').next())
+        .last()
+        .unwrap_or_else(|| panic!("no edge path\n{svg}"));
+    let segments = arrow_segments(&format!("</defs><path d=\"{path}\"/></svg>"));
+    let longest = segments
+        .iter()
+        .map(|&(a, b)| (a.1 - b.1).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        longest > 100.0,
+        "the long edge has no straight lane longer than 100 pixels: {longest}\n{svg}"
+    );
+}
+
 #[test]
 fn flowchart_chains_lists_and_subgraphs() {
     let svg = render(

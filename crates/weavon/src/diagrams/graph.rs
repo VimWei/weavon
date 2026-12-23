@@ -56,7 +56,7 @@ impl Direction {
         )
     }
 
-    fn horizontal(self) -> bool {
+    pub(crate) fn horizontal(self) -> bool {
         matches!(self, Direction::LeftRight | Direction::RightLeft)
     }
 }
@@ -427,8 +427,23 @@ pub(crate) fn render(
         } else {
             let first_toward = middle.first().copied().unwrap_or(to.center);
             let last_from = middle.last().copied().unwrap_or(from.center);
-            let start = boundary(from.shape, from.size, from.center, first_toward);
-            let end = boundary(to.shape, to.size, to.center, last_from);
+            let (start, end) = if metrics.orthogonal_edges {
+                (
+                    orthogonal_boundary(
+                        from.shape,
+                        from.size,
+                        from.center,
+                        first_toward,
+                        graph.direction,
+                    ),
+                    orthogonal_boundary(to.shape, to.size, to.center, last_from, graph.direction),
+                )
+            } else {
+                (
+                    boundary(from.shape, from.size, from.center, first_toward),
+                    boundary(to.shape, to.size, to.center, last_from),
+                )
+            };
             let mut points = vec![start];
             points.extend_from_slice(middle);
             points.push(end);
@@ -604,6 +619,66 @@ fn boundary(
         }
     };
     (center.0 + dx * scale, center.1 + dy * scale)
+}
+
+/// Returns the point where a rectangular box meets a straight line along
+/// `direction` at the lateral coordinate of `toward`.
+pub(crate) fn orthogonal_rect_boundary(
+    (width, height): (f64, f64),
+    center: (f64, f64),
+    toward: (f64, f64),
+    direction: Direction,
+) -> (f64, f64) {
+    let (half_w, half_h) = (width / 2.0, height / 2.0);
+    if direction.horizontal() {
+        let lateral = (toward.1 - center.1).clamp(-half_h, half_h);
+        let sign = if toward.0 >= center.0 { 1.0 } else { -1.0 };
+        (center.0 + sign * half_w, center.1 + lateral)
+    } else {
+        let lateral = (toward.0 - center.0).clamp(-half_w, half_w);
+        let sign = if toward.1 >= center.1 { 1.0 } else { -1.0 };
+        (center.0 + lateral, center.1 + sign * half_h)
+    }
+}
+
+/// Returns the point where the outline of a node shape meets a straight
+/// line along `direction` at the lateral coordinate of `toward`.
+fn orthogonal_boundary(
+    shape: Shape,
+    size: (f64, f64),
+    center: (f64, f64),
+    toward: (f64, f64),
+    direction: Direction,
+) -> (f64, f64) {
+    let (width, height) = size;
+    let (half_lateral, half_rank, lateral, sign) = if direction.horizontal() {
+        (
+            height / 2.0,
+            width / 2.0,
+            toward.1 - center.1,
+            if toward.0 >= center.0 { 1.0 } else { -1.0 },
+        )
+    } else {
+        (
+            width / 2.0,
+            height / 2.0,
+            toward.0 - center.0,
+            if toward.1 >= center.1 { 1.0 } else { -1.0 },
+        )
+    };
+    let lateral = lateral.clamp(-half_lateral, half_lateral);
+    let depth = match shape {
+        Shape::Diamond => half_rank * (1.0 - (lateral / half_lateral).abs()).max(0.0),
+        Shape::Circle | Shape::Ellipse => {
+            half_rank * (1.0 - (lateral / half_lateral).powi(2)).max(0.0).sqrt()
+        }
+        _ => half_rank,
+    };
+    if direction.horizontal() {
+        (center.0 + sign * depth, center.1 + lateral)
+    } else {
+        (center.0 + lateral, center.1 + sign * depth)
+    }
 }
 
 /// A label of an edge and the points of that edge.

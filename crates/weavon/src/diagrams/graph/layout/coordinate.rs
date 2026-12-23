@@ -15,17 +15,32 @@ pub(super) struct Grid {
     layer_starts: Vec<f64>,
     /// The thickness of each rank along the rank axis.
     layer_thickness: Vec<f64>,
-    /// The space between two ranks.
-    rank_gap: f64,
+    /// The gap after each rank along the rank axis.
+    layer_gaps: Vec<f64>,
 }
 
 impl Grid {
-    /// The middle of the space after a rank along the rank axis.
-    pub(super) fn channel(&self, layer: usize) -> Option<f64> {
+    /// The bounds of the space after a rank along the rank axis.
+    pub(super) fn channel_bounds(&self, layer: usize) -> Option<(f64, f64)> {
         let start = *self.layer_starts.get(layer)?;
         let thickness = *self.layer_thickness.get(layer)?;
+        let gap = *self.layer_gaps.get(layer)?;
         self.layer_thickness.get(layer + 1)?;
-        Some(start + thickness + self.rank_gap / 2.0)
+        Some((start + thickness, start + thickness + gap))
+    }
+
+    /// The middle of the space after a rank along the rank axis.
+    pub(super) fn channel(&self, layer: usize) -> Option<f64> {
+        let (low, high) = self.channel_bounds(layer)?;
+        Some((low + high) / 2.0)
+    }
+
+    /// Converts a final coordinate on the rank axis back to its internal value.
+    pub(super) fn rank_of(&self, value: f64) -> f64 {
+        match self.direction {
+            Direction::TopBottom | Direction::LeftRight => value,
+            Direction::BottomTop | Direction::RightLeft => self.total_across - value,
+        }
     }
 
     pub(super) fn to_xy(&self, (along, across): (f64, f64)) -> (f64, f64) {
@@ -69,6 +84,7 @@ pub(super) fn assign_coordinates(
     };
     let mut starts = Vec::with_capacity(layers.len());
     let mut thicknesses = Vec::with_capacity(layers.len());
+    let mut gaps = Vec::with_capacity(layers.len());
     let mut centers = Vec::with_capacity(layers.len());
     let mut start = 0.0;
     let mut widest = 0.0_f64;
@@ -80,12 +96,17 @@ pub(super) fn assign_coordinates(
         starts.push(start);
         thicknesses.push(thickness);
         let middle = start + thickness / 2.0;
-        let mut gap = rank_gap;
+        let mut gap = if index + 1 < layers.len() {
+            rank_gap
+        } else {
+            0.0
+        };
         if metrics.group_rank_extra > 0.0
             && layers.get(index..=index + 1).is_some_and(group_boundary)
         {
             gap += metrics.group_rank_extra;
         }
+        gaps.push(gap);
         start += thickness + gap;
         let mut slots: Vec<usize> = (0..layer.len()).collect();
         let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
@@ -120,10 +141,10 @@ pub(super) fn assign_coordinates(
     Grid {
         direction,
         centers,
-        total_across: start - rank_gap,
+        total_across: start - gaps.last().copied().unwrap_or(0.0),
         layer_starts: starts,
         layer_thickness: thicknesses,
-        rank_gap,
+        layer_gaps: gaps,
     }
 }
 

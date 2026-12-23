@@ -136,9 +136,25 @@ pub(super) fn collapse(
         }
     }
     let roots = outermost(&targets, groups, budget)?;
+    let member_of = |group: usize, node: usize| {
+        groups
+            .get(group)
+            .is_some_and(|group| group.members.contains(&node))
+    };
     let mut blocks = Vec::with_capacity(roots.len());
     for &group in &roots {
         budget.step()?;
+        let crosses = metrics.orthogonal_edges
+            && edges.iter().any(|&(from, to)| {
+                matches!(
+                    (from, to),
+                    (Endpoint::Node(a), Endpoint::Node(b))
+                        if member_of(group, a) != member_of(group, b)
+                )
+            });
+        if crosses {
+            continue;
+        }
         blocks.push(layout_members(
             direction, sizes, edges, groups, group, has_labels, limits, metrics, budget,
         )?);

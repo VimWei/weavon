@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::budget::Budget;
 use super::graph::{
     Direction, Endpoint, Limits, check_label, compute_layout, draw_edge_label, node_boxes,
-    place_edge_labels, rect_boundary, self_loop_points,
+    orthogonal_rect_boundary, place_edge_labels, self_loop_points,
 };
 use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
@@ -524,8 +524,9 @@ fn layout_and_draw(
             let middle = layout.edge_middle.get(idx).map_or(&[][..], Vec::as_slice);
             let first_toward = middle.first().copied().unwrap_or(to_center);
             let last_from = middle.last().copied().unwrap_or(from_center);
-            let start = rect_boundary(from_size, from_center, first_toward);
-            let end = rect_boundary(to_size, to_center, last_from);
+            let start =
+                orthogonal_rect_boundary(from_size, from_center, first_toward, diagram.direction);
+            let end = orthogonal_rect_boundary(to_size, to_center, last_from, diagram.direction);
             let mut pts = vec![start];
             pts.extend_from_slice(middle);
             pts.push(end);
