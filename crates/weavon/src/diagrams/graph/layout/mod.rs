@@ -46,6 +46,9 @@ struct Item {
     across: f64,
     /// The group key that keeps group members together.
     group: Option<usize>,
+    /// The initial order key of the item: the node index for a node, or the
+    /// index of the target node of the edge for a virtual point.
+    order: usize,
 }
 
 /// A size of a node: width and height.
@@ -269,6 +272,7 @@ fn insert_virtual_points(
                 along,
                 across,
                 group,
+                order: node,
             });
         }
     }
@@ -297,6 +301,7 @@ fn insert_virtual_points(
                 along: metrics.virtual_width,
                 across: 0.0,
                 group: shared,
+                order: to,
             });
             chain.push((layer_index, layer.len() - 1));
         }

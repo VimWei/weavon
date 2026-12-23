@@ -4,7 +4,10 @@
 //! holds each shape. The numbers have at most one decimal place, so the
 //! output bytes are the same on each platform.
 
+mod path;
 mod text;
+
+use path::{push_path_data, push_point_list};
 
 use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
@@ -480,7 +483,7 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.turn_polyline_painted(points, 0.0, paint, stroke, start, end);
+        self.turn_polyline_painted(points, 0.0, &[], 0.0, paint, stroke, start, end);
     }
 
     /// Adds an open polyline whose corners turn with a radius.
@@ -492,7 +495,16 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.turn_polyline_painted(points, radius, Paint::default(), stroke, start, end);
+        self.turn_polyline_painted(
+            points,
+            radius,
+            &[],
+            0.0,
+            Paint::default(),
+            stroke,
+            start,
+            end,
+        );
     }
 
     pub(crate) fn rounded_polyline_painted(
@@ -504,13 +516,48 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.turn_polyline_painted(points, radius, paint, stroke, start, end);
+        self.turn_polyline_painted(points, radius, &[], 0.0, paint, stroke, start, end);
     }
 
+    /// Adds an orthogonal polyline whose corners turn with `radius` and
+    /// whose horizontal runs jump over the vertical edges at `bridges`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the bridged edge takes the path, its corner and bridge radii, crossings and paint"
+    )]
+    pub(crate) fn bridged_polyline_painted(
+        &mut self,
+        points: &[(f64, f64)],
+        radius: f64,
+        bridges: &[(f64, f64)],
+        bridge_radius: f64,
+        paint: Paint<'_>,
+        stroke: Stroke,
+        start: Option<Marker>,
+        end: Option<Marker>,
+    ) {
+        self.turn_polyline_painted(
+            points,
+            radius,
+            bridges,
+            bridge_radius,
+            paint,
+            stroke,
+            start,
+            end,
+        );
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the path builder takes the points, radii, crossings and markers"
+    )]
     fn turn_polyline_painted(
         &mut self,
         points: &[(f64, f64)],
         radius: f64,
+        bridges: &[(f64, f64)],
+        bridge_radius: f64,
         paint: Paint<'_>,
         stroke: Stroke,
         start: Option<Marker>,
@@ -523,7 +570,7 @@ impl Svg {
             self.include(x, y);
         }
         self.body.push_str("<path d=\"");
-        push_path_data(&mut self.body, points, radius);
+        push_path_data(&mut self.body, points, radius, bridges, bridge_radius);
         self.body.push_str("\" fill=\"none\"");
         paint.push(&mut self.body, self.theme.ink);
         match stroke {
@@ -924,75 +971,6 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
         ),
     }
     out
-}
-
-/// Adds the path data of an open polyline. A positive radius turns each
-/// corner with a quadratic curve, limited to half of the two segments.
-fn push_path_data(out: &mut String, points: &[(f64, f64)], radius: f64) {
-    let Some(&(first_x, first_y)) = points.first() else {
-        return;
-    };
-    out.push('M');
-    push_num(out, first_x);
-    out.push(' ');
-    push_num(out, first_y);
-    let mut drawn = (first_x, first_y);
-    for index in 1..points.len().saturating_sub(1) {
-        let previous = points[index - 1];
-        let corner = points[index];
-        let next = points[index + 1];
-        let (in_x, in_y) = (corner.0 - previous.0, corner.1 - previous.1);
-        let (out_x, out_y) = (next.0 - corner.0, next.1 - corner.1);
-        let in_len = in_x.hypot(in_y);
-        let out_len = out_x.hypot(out_y);
-        if radius <= 0.0 || in_len < 1e-9 || out_len < 1e-9 {
-            continue;
-        }
-        // A nearly straight corner has no visible turn, so keep the line.
-        if (in_x * out_y - in_y * out_x).abs() / (in_len * out_len) < 0.01 {
-            continue;
-        }
-        let turn = radius.min(in_len / 2.0).min(out_len / 2.0);
-        let before = (
-            corner.0 - in_x / in_len * turn,
-            corner.1 - in_y / in_len * turn,
-        );
-        let after = (
-            corner.0 + out_x / out_len * turn,
-            corner.1 + out_y / out_len * turn,
-        );
-        out.push_str(" L");
-        push_num(out, before.0);
-        out.push(' ');
-        push_num(out, before.1);
-        out.push_str(" Q");
-        push_num(out, corner.0);
-        out.push(' ');
-        push_num(out, corner.1);
-        out.push(' ');
-        push_num(out, after.0);
-        out.push(' ');
-        push_num(out, after.1);
-        drawn = after;
-    }
-    let (last_x, last_y) = points[points.len() - 1];
-    if (last_x - drawn.0).abs() > 1e-9 || (last_y - drawn.1).abs() > 1e-9 {
-        out.push_str(" L");
-        push_num(out, last_x);
-        out.push(' ');
-        push_num(out, last_y);
-    }
-}
-
-fn push_point_list(out: &mut String, points: &[(f64, f64)]) {
-    for (i, &(x, y)) in points.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        push_num(out, x);
-        out.push(',');
-        push_num(out, y);
-    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,8 @@
 //! 120 by 21 pixels with 16 and 12 pixels of padding. The ranks are 40 pixels
 //! apart, the canvas keeps 8 pixels around the drawing and an edge turns
 //! with a radius of 7 pixels. Each edge takes its own port on a node side,
-//! and a long edge keeps one straight lane through the intermediate ranks.
+//! a long edge keeps one straight lane through the intermediate ranks, and an
+//! edge bridges over another edge with a radius of 6 pixels at a crossing.
 
 /// The sizes and spacing of one diagram language.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +38,12 @@ pub(crate) struct Metrics {
     pub(crate) bend_radius: f64,
     /// The base spacing between the ports of edges on one node side.
     pub(crate) port_spacing: f64,
+    /// The radius of the bend of a horizontal edge over a vertical edge
+    /// at a crossing.
+    pub(crate) bridge_radius: f64,
+    /// The smallest distance between the lanes of one channel when many
+    /// edges cross the same rank boundary.
+    pub(crate) lane_spacing: f64,
     /// Whether an edge turns with a rounded corner and runs along the ranks.
     pub(crate) orthogonal_edges: bool,
 }
@@ -58,6 +65,8 @@ impl Metrics {
             node_min_width: 120.0,
             bend_radius: 7.0,
             port_spacing: 22.0,
+            bridge_radius: 6.0,
+            lane_spacing: 14.0,
             orthogonal_edges: true,
         }
     }
@@ -78,6 +87,8 @@ impl Metrics {
             node_min_width: 24.0,
             bend_radius: 0.0,
             port_spacing: 0.0,
+            bridge_radius: 0.0,
+            lane_spacing: 0.0,
             orthogonal_edges: false,
         }
     }

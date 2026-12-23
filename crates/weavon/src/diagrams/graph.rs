@@ -14,7 +14,10 @@
 //!    edge becomes a straight line or a polyline through its virtual points,
 //!    with a rounded corner at each turn for a language with orthogonal edges.
 
+mod geometry;
 mod layout;
+use geometry::{boundary, edge_bridges, end_geometry, orthogonal_boundary};
+pub(crate) use geometry::{orthogonal_rect_boundary, rect_boundary};
 pub(crate) use layout::{BoxLayout, compute_layout};
 
 use std::collections::HashMap;
@@ -413,13 +416,15 @@ pub(crate) fn render(
         }
     }
     // Edges.
-    let mut labels = Vec::new();
-    for (index, (edge, middle)) in graph.edges.iter().zip(&layout.edge_middle).enumerate() {
+    let mut routes: Vec<Option<Vec<(f64, f64)>>> = Vec::with_capacity(graph.edges.len());
+    for (edge, middle) in graph.edges.iter().zip(&layout.edge_middle) {
         budget.step()?;
         let Some(from) = end_geometry(edge.from, graph, &layout, &sizes) else {
+            routes.push(None);
             continue;
         };
         let Some(to) = end_geometry(edge.to, graph, &layout, &sizes) else {
+            routes.push(None);
             continue;
         };
         let mut points: Vec<(f64, f64)> = if edge.from == edge.to {
@@ -450,6 +455,18 @@ pub(crate) fn render(
             points
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
+        routes.push(Some(points));
+    }
+    let bridges = if metrics.orthogonal_edges && metrics.bridge_radius > 0.0 {
+        edge_bridges(&routes, budget)?
+    } else {
+        vec![Vec::new(); routes.len()]
+    };
+    let mut labels = Vec::new();
+    for (index, (edge, route)) in graph.edges.iter().zip(&routes).enumerate() {
+        let Some(points) = route else {
+            continue;
+        };
         let head = edge.head;
         let tail = edge.tail;
         let style = graph.styles.edge(index);
@@ -460,19 +477,32 @@ pub(crate) fn render(
             opacity: style.get(Property::Opacity),
         };
         if metrics.orthogonal_edges {
-            svg.rounded_polyline_painted(
-                &points,
-                metrics.bend_radius,
-                paint,
-                edge.stroke,
-                tail,
-                head,
-            );
+            if metrics.bridge_radius > 0.0 {
+                svg.bridged_polyline_painted(
+                    points,
+                    metrics.bend_radius,
+                    bridges.get(index).map_or(&[], Vec::as_slice),
+                    metrics.bridge_radius,
+                    paint,
+                    edge.stroke,
+                    tail,
+                    head,
+                );
+            } else {
+                svg.rounded_polyline_painted(
+                    points,
+                    metrics.bend_radius,
+                    paint,
+                    edge.stroke,
+                    tail,
+                    head,
+                );
+            }
         } else {
-            svg.polyline_painted(&points, paint, edge.stroke, tail, head);
+            svg.polyline_painted(points, paint, edge.stroke, tail, head);
         }
         if let Some(label) = &edge.label {
-            labels.push((points, label.clone()));
+            labels.push((points.clone(), label.clone()));
         }
     }
     // Nodes.
@@ -529,156 +559,6 @@ pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
         false,
     );
     svg.text(x, y, &lines, Anchor::Middle, false);
-}
-
-/// Returns the point where the line from `center` toward `toward` leaves
-/// a rectangular box of `(width, height)`.
-pub(crate) fn rect_boundary(
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let (dx, dy) = (toward.0 - center.0, toward.1 - center.1);
-    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
-        return center;
-    }
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let sx = if dx.abs() < 1e-9 {
-        f64::INFINITY
-    } else {
-        half_w / dx.abs()
-    };
-    let sy = if dy.abs() < 1e-9 {
-        f64::INFINITY
-    } else {
-        half_h / dy.abs()
-    };
-    let scale = sx.min(sy);
-    (center.0 + dx * scale, center.1 + dy * scale)
-}
-
-struct EndGeometry {
-    center: (f64, f64),
-    size: (f64, f64),
-    shape: Shape,
-}
-
-fn end_geometry(
-    end: Endpoint,
-    graph: &Graph,
-    layout: &BoxLayout,
-    sizes: &[(f64, f64)],
-) -> Option<EndGeometry> {
-    match end {
-        Endpoint::Node(index) => Some(EndGeometry {
-            center: *layout.node_center.get(index)?,
-            size: *sizes.get(index)?,
-            shape: graph.nodes.get(index)?.shape,
-        }),
-        Endpoint::Group(group) => {
-            let (x0, y0, x1, y1) = layout.group_boxes.get(group).copied().flatten()?;
-            Some(EndGeometry {
-                center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
-                size: (x1 - x0, y1 - y0),
-                shape: Shape::Box,
-            })
-        }
-    }
-}
-
-/// Returns the point where the line from `center` toward `toward` leaves
-/// the outline of a node shape.
-fn boundary(
-    shape: Shape,
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-) -> (f64, f64) {
-    let (dx, dy) = (toward.0 - center.0, toward.1 - center.1);
-    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
-        return center;
-    }
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    let scale = match shape {
-        Shape::Diamond => 1.0 / (dx.abs() / half_w + dy.abs() / half_h),
-        Shape::Circle | Shape::Ellipse => {
-            1.0 / ((dx / half_w).powi(2) + (dy / half_h).powi(2)).sqrt()
-        }
-        _ => {
-            let sx = if dx.abs() < 1e-9 {
-                f64::INFINITY
-            } else {
-                half_w / dx.abs()
-            };
-            let sy = if dy.abs() < 1e-9 {
-                f64::INFINITY
-            } else {
-                half_h / dy.abs()
-            };
-            sx.min(sy)
-        }
-    };
-    (center.0 + dx * scale, center.1 + dy * scale)
-}
-
-/// Returns the point where a rectangular box meets a straight line along
-/// `direction` at the lateral coordinate of `toward`.
-pub(crate) fn orthogonal_rect_boundary(
-    (width, height): (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-    direction: Direction,
-) -> (f64, f64) {
-    let (half_w, half_h) = (width / 2.0, height / 2.0);
-    if direction.horizontal() {
-        let lateral = (toward.1 - center.1).clamp(-half_h, half_h);
-        let sign = if toward.0 >= center.0 { 1.0 } else { -1.0 };
-        (center.0 + sign * half_w, center.1 + lateral)
-    } else {
-        let lateral = (toward.0 - center.0).clamp(-half_w, half_w);
-        let sign = if toward.1 >= center.1 { 1.0 } else { -1.0 };
-        (center.0 + lateral, center.1 + sign * half_h)
-    }
-}
-
-/// Returns the point where the outline of a node shape meets a straight
-/// line along `direction` at the lateral coordinate of `toward`.
-fn orthogonal_boundary(
-    shape: Shape,
-    size: (f64, f64),
-    center: (f64, f64),
-    toward: (f64, f64),
-    direction: Direction,
-) -> (f64, f64) {
-    let (width, height) = size;
-    let (half_lateral, half_rank, lateral, sign) = if direction.horizontal() {
-        (
-            height / 2.0,
-            width / 2.0,
-            toward.1 - center.1,
-            if toward.0 >= center.0 { 1.0 } else { -1.0 },
-        )
-    } else {
-        (
-            width / 2.0,
-            height / 2.0,
-            toward.0 - center.0,
-            if toward.1 >= center.1 { 1.0 } else { -1.0 },
-        )
-    };
-    let lateral = lateral.clamp(-half_lateral, half_lateral);
-    let depth = match shape {
-        Shape::Diamond => half_rank * (1.0 - (lateral / half_lateral).abs()).max(0.0),
-        Shape::Circle | Shape::Ellipse => {
-            half_rank * (1.0 - (lateral / half_lateral).powi(2)).max(0.0).sqrt()
-        }
-        _ => half_rank,
-    };
-    if direction.horizontal() {
-        (center.0 + sign * depth, center.1 + lateral)
-    } else {
-        (center.0 + lateral, center.1 + sign * depth)
-    }
 }
 
 /// A label of an edge and the points of that edge.

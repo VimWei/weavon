@@ -82,6 +82,31 @@ pub(super) fn assign_coordinates(
     } else {
         metrics.rank_gap
     };
+    let mut lane_count = vec![0usize; layers.len().saturating_sub(1)];
+    for chain in chains {
+        if budget.spent() {
+            break;
+        }
+        let (Some(&(first_layer, _)), Some(&(last_layer, _))) = (chain.first(), chain.last())
+        else {
+            continue;
+        };
+        if first_layer >= last_layer {
+            continue;
+        }
+        if last_layer == first_layer + 1 {
+            if let Some(count) = lane_count.get_mut(first_layer) {
+                *count += 1;
+            }
+        } else {
+            if let Some(count) = lane_count.get_mut(first_layer) {
+                *count += 1;
+            }
+            if let Some(count) = lane_count.get_mut(last_layer - 1) {
+                *count += 1;
+            }
+        }
+    }
     let mut starts = Vec::with_capacity(layers.len());
     let mut thicknesses = Vec::with_capacity(layers.len());
     let mut gaps = Vec::with_capacity(layers.len());
@@ -105,6 +130,13 @@ pub(super) fn assign_coordinates(
             && layers.get(index..=index + 1).is_some_and(group_boundary)
         {
             gap += metrics.group_rank_extra;
+        }
+        if metrics.lane_spacing > 0.0 {
+            let lanes = lane_count.get(index).copied().unwrap_or(0);
+            if lanes > 1 {
+                let needed = 12.0 + metrics.lane_spacing * (lanes - 1) as f64;
+                gap = gap.max(needed);
+            }
         }
         gaps.push(gap);
         start += thickness + gap;
@@ -137,6 +169,10 @@ pub(super) fn assign_coordinates(
         centers.push(points);
     }
     align_layers(chains, widest, &mut centers, budget);
+    if metrics.orthogonal_edges {
+        let chained = straighten_chains(layers, chains, &mut centers, budget);
+        recenter_single_nodes(&chained, chains, layers, &mut centers, budget);
+    }
     normalize(&mut centers);
     Grid {
         direction,
@@ -234,6 +270,253 @@ fn relax(
         && let Some(slot) = offset.get_mut(layer)
     {
         *slot = targets.iter().sum::<f64>() / targets.len() as f64;
+    }
+}
+
+/// Shifts single-node layers so that a chain of one neighbor per rank stays
+/// in one column, which removes the bends between the ranks of that chain.
+fn straighten_chains(
+    layers: &[Vec<Item>],
+    chains: &[Vec<(usize, usize)>],
+    centers: &mut [Vec<(f64, f64)>],
+    budget: &Budget,
+) -> Vec<bool> {
+    let mut chained = Vec::new();
+    let mut count = 0usize;
+    for layer in layers {
+        for item in layer {
+            if let Some(node) = item.node {
+                count = count.max(node + 1);
+            }
+        }
+    }
+    chained.resize(count, false);
+    if count == 0 {
+        return chained;
+    }
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for chain in chains {
+        if budget.spent() {
+            return chained;
+        }
+        let (Some(&(first_layer, first_slot)), Some(&(last_layer, last_slot))) =
+            (chain.first(), chain.last())
+        else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (
+            layers
+                .get(first_layer)
+                .and_then(|layer| layer.get(first_slot))
+                .and_then(|item| item.node),
+            layers
+                .get(last_layer)
+                .and_then(|layer| layer.get(last_slot))
+                .and_then(|item| item.node),
+        ) else {
+            continue;
+        };
+        if from == to || out.get(from).is_some_and(|list| list.contains(&to)) {
+            continue;
+        }
+        if let Some(list) = out.get_mut(from) {
+            list.push(to);
+        }
+        if let Some(list) = incoming.get_mut(to) {
+            list.push(from);
+        }
+    }
+    let mut position: Vec<Option<(usize, usize)>> = vec![None; count];
+    let mut real_count: Vec<usize> = vec![0; layers.len()];
+    for (layer_index, layer) in layers.iter().enumerate() {
+        for (slot, item) in layer.iter().enumerate() {
+            if let Some(node) = item.node
+                && let Some(slot_ref) = position.get_mut(node)
+            {
+                *slot_ref = Some((layer_index, slot));
+                if let Some(real) = real_count.get_mut(layer_index) {
+                    *real += 1;
+                }
+            }
+        }
+    }
+    let unique_next = |node: usize| -> Option<usize> {
+        let list = out.get(node)?;
+        (list.len() == 1).then(|| list[0])
+    };
+    let starts = |node: usize| -> bool {
+        if out.get(node).map_or(0, Vec::len) != 1 {
+            return false;
+        }
+        match incoming.get(node).map(Vec::as_slice).unwrap_or(&[]) {
+            [] => true,
+            [previous] => out.get(*previous).map_or(0, Vec::len) != 1,
+            _ => false,
+        }
+    };
+    for start in 0..count {
+        if budget.spent() {
+            return chained;
+        }
+        if !starts(start) {
+            continue;
+        }
+        let mut chain = vec![start];
+        let mut current = start;
+        while !budget.spent() {
+            let Some(next) = unique_next(current) else {
+                break;
+            };
+            if incoming.get(next).map_or(0, Vec::len) != 1 || chain.contains(&next) {
+                break;
+            }
+            chain.push(next);
+            current = next;
+        }
+        if budget.spent() {
+            return chained;
+        }
+        if chain.len() < 2 {
+            continue;
+        }
+        for &node in &chain {
+            if let Some(slot) = chained.get_mut(node) {
+                *slot = true;
+            }
+        }
+        let Some(&(last_layer, last_slot)) = chain
+            .last()
+            .and_then(|node| position.get(*node))
+            .and_then(Option::as_ref)
+        else {
+            continue;
+        };
+        let Some(&target) = centers
+            .get(last_layer)
+            .and_then(|points| points.get(last_slot))
+            .map(|point| &point.0)
+        else {
+            continue;
+        };
+        for &node in &chain[..chain.len() - 1] {
+            let _ = budget.step();
+            let Some(&(layer, slot)) = position.get(node).and_then(Option::as_ref) else {
+                continue;
+            };
+            if real_count.get(layer).copied().unwrap_or(0) != 1 {
+                continue;
+            }
+            let Some(current_x) = centers
+                .get(layer)
+                .and_then(|points| points.get(slot))
+                .map(|point| point.0)
+            else {
+                continue;
+            };
+            let delta = target - current_x;
+            if let Some(points) = centers.get_mut(layer) {
+                for point in points {
+                    point.0 += delta;
+                }
+            }
+        }
+    }
+    chained
+}
+
+/// Moves a layer that holds one node to the mean lateral position of its
+/// connected nodes, so its edges go out to both sides in balance.
+fn recenter_single_nodes(
+    chained: &[bool],
+    chains: &[Vec<(usize, usize)>],
+    layers: &[Vec<Item>],
+    centers: &mut [Vec<(f64, f64)>],
+    budget: &Budget,
+) {
+    let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
+    for chain in chains {
+        let _ = budget.step();
+        let (Some(&(first_layer, first_slot)), Some(&(last_layer, last_slot))) =
+            (chain.first(), chain.last())
+        else {
+            continue;
+        };
+        let from = layers
+            .get(first_layer)
+            .and_then(|layer| layer.get(first_slot))
+            .and_then(|item| item.node);
+        let to = layers
+            .get(last_layer)
+            .and_then(|layer| layer.get(last_slot))
+            .and_then(|item| item.node);
+        if let (Some(from), Some(to)) = (from, to)
+            && from != to
+        {
+            edges.push(((first_layer, first_slot), (last_layer, last_slot)));
+        }
+    }
+    for (layer_index, layer) in layers.iter().enumerate() {
+        if budget.spent() {
+            return;
+        }
+        let real: Vec<(usize, (usize, usize))> = layer
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, item)| item.node.map(|node| (node, (layer_index, slot))))
+            .collect();
+        if real.len() != 1 {
+            continue;
+        }
+        let (node, own) = real[0];
+        if chained.get(node).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(&current) = centers
+            .get(layer_index)
+            .and_then(|points| points.get(own.1))
+            .map(|point| &point.0)
+        else {
+            continue;
+        };
+        let mut left = false;
+        let mut right = false;
+        let mut sum = 0.0;
+        let mut ready = 0usize;
+        for &(from, to) in &edges {
+            let _ = budget.step();
+            let other = if from == own {
+                to
+            } else if to == own {
+                from
+            } else {
+                continue;
+            };
+            let Some(&value) = centers
+                .get(other.0)
+                .and_then(|points| points.get(other.1))
+                .map(|point| &point.0)
+            else {
+                continue;
+            };
+            sum += value;
+            ready += 1;
+            if value < current - 16.0 {
+                left = true;
+            } else if value > current + 16.0 {
+                right = true;
+            }
+        }
+        if ready != 2 || !left || !right {
+            continue;
+        }
+        let target = sum / ready as f64;
+        let delta = target - current;
+        if let Some(points) = centers.get_mut(layer_index) {
+            for point in points {
+                point.0 += delta;
+            }
+        }
     }
 }
 

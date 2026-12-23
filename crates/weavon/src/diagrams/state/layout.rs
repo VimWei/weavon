@@ -343,7 +343,21 @@ pub(super) fn draw_scope(
         }
     }
 
-    // Draw transitions in this scope.
+    draw_scope_edges(scope, sl, offset, svg, edge_labels, budget)?;
+
+    draw_notes(scope, sl, offset, svg);
+    Ok(())
+}
+
+fn draw_scope_edges(
+    scope: &StateScope,
+    sl: &ScopeLayout,
+    offset: (f64, f64),
+    svg: &mut Svg,
+    edge_labels: &mut Vec<EdgeLabel>,
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    let shift = |(x, y): (f64, f64)| (x + offset.0, y + offset.1);
     for (edge, edge_mid) in scope.edges.iter().zip(&sl.layout.edge_middle) {
         budget.step()?;
         let (Some(&fc), Some(&tc), Some(&fs), Some(&ts), Some(fn_node), Some(tn_node)) = (
@@ -392,8 +406,6 @@ pub(super) fn draw_scope(
             edge_labels.push((points, label.clone()));
         }
     }
-
-    draw_notes(scope, sl, offset, svg);
     Ok(())
 }
 
