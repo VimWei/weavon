@@ -34,6 +34,9 @@ pub(crate) struct Metrics {
     pub(crate) node_min_width: f64,
     /// The radius of an edge corner.
     pub(crate) bend_radius: f64,
+    /// The side offset of an edge that has an opposite edge between the
+    /// same two ends.
+    pub(crate) parallel_edge_offset: f64,
     /// Whether an edge turns with a rounded corner and runs along the ranks.
     pub(crate) orthogonal_edges: bool,
 }
@@ -54,6 +57,7 @@ impl Metrics {
             node_pad_y: 12.0,
             node_min_width: 120.0,
             bend_radius: 7.0,
+            parallel_edge_offset: 22.0,
             orthogonal_edges: true,
         }
     }
@@ -73,6 +77,7 @@ impl Metrics {
             node_pad_y: 9.0,
             node_min_width: 24.0,
             bend_radius: 0.0,
+            parallel_edge_offset: 0.0,
             orthogonal_edges: false,
         }
     }

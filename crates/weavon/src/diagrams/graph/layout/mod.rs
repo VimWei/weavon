@@ -115,6 +115,7 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
+    let offsets = parallel_offsets(edges, metrics);
     let collapsed = collapse(
         direction, sizes, edges, groups, has_labels, limits, metrics, budget,
     )?;
@@ -175,7 +176,7 @@ pub(crate) fn compute_layout(
     let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes, metrics);
 
     let mut edge_middle = if metrics.orthogonal_edges {
-        route::orthogonal_edge_middle(&ranks.chains, &reversed, &grid)
+        route::orthogonal_edge_middle(&ranks.chains, &reversed, &offsets, &grid)
     } else {
         route::edge_middle(&ranks.chains, &reversed, &grid)
     };
@@ -200,6 +201,38 @@ pub(crate) fn compute_layout(
         group_order,
         bounds: overall.unwrap_or((0.0, 0.0, 0.0, 0.0)),
     })
+}
+
+/// Returns the side offset of each edge. An edge that has an opposite edge
+/// between the same two ends moves to one side, so the two edges become two
+/// parallel lines and each keeps its own label.
+fn parallel_offsets(edges: &[(Endpoint, Endpoint)], metrics: &Metrics) -> Vec<f64> {
+    let offset = metrics.parallel_edge_offset;
+    if offset == 0.0 {
+        return vec![0.0; edges.len()];
+    }
+    let key = |end: Endpoint| -> (u8, usize) {
+        match end {
+            Endpoint::Node(index) => (0, index),
+            Endpoint::Group(index) => (1, index),
+        }
+    };
+    edges
+        .iter()
+        .enumerate()
+        .map(|(index, &(from, to))| {
+            let opposite = edges.iter().enumerate().any(|(other, &(back, forth))| {
+                other != index && from != to && back == to && forth == from
+            });
+            if !opposite {
+                0.0
+            } else if key(from) <= key(to) {
+                -offset
+            } else {
+                offset
+            }
+        })
+        .collect()
 }
 
 struct Ranks {

@@ -34,13 +34,16 @@ pub(super) fn edge_middle(
 pub(super) fn orthogonal_edge_middle(
     chains: &[Vec<(usize, usize)>],
     reversed: &[bool],
+    offsets: &[f64],
     grid: &Grid,
 ) -> Vec<Vec<(f64, f64)>> {
     chains
         .iter()
-        .zip(reversed)
-        .map(|(chain, &backward)| {
-            let mut middle = orthogonal_chain(chain, grid);
+        .enumerate()
+        .map(|(index, chain)| {
+            let backward = reversed.get(index).copied().unwrap_or(false);
+            let offset = offsets.get(index).copied().unwrap_or(0.0);
+            let mut middle = orthogonal_chain(chain, grid, offset);
             if backward {
                 middle.reverse();
             }
@@ -52,7 +55,7 @@ pub(super) fn orthogonal_edge_middle(
 /// The waypoints of one chain from its first rank to its last, in the
 /// coordinates of [`Grid`]. An edge between two items of one rank keeps no
 /// bend point, so it stays a straight line.
-fn orthogonal_chain(chain: &[(usize, usize)], grid: &Grid) -> Vec<(f64, f64)> {
+fn orthogonal_chain(chain: &[(usize, usize)], grid: &Grid, offset: f64) -> Vec<(f64, f64)> {
     let (Some(&(first_layer, first_slot)), Some(&(last_layer, last_slot))) =
         (chain.first(), chain.last())
     else {
@@ -85,7 +88,7 @@ fn orthogonal_chain(chain: &[(usize, usize)], grid: &Grid) -> Vec<(f64, f64)> {
         return Vec::new();
     };
     let mut points = Vec::with_capacity(chain.len() * 2);
-    points.push((first_at.0, first_channel));
+    points.push((first_at.0 + offset, first_channel));
     for &(layer, slot) in chain.iter().skip(1).take(chain.len().saturating_sub(2)) {
         let Some(at) = grid.centers.get(layer).and_then(|row| row.get(slot)) else {
             continue;
@@ -96,9 +99,9 @@ fn orthogonal_chain(chain: &[(usize, usize)], grid: &Grid) -> Vec<(f64, f64)> {
         let Some(after) = grid.channel(layer) else {
             continue;
         };
-        points.push((at.0, before));
-        points.push((at.0, after));
+        points.push((at.0 + offset, before));
+        points.push((at.0 + offset, after));
     }
-    points.push((last_at.0, last_channel));
+    points.push((last_at.0 + offset, last_channel));
     points.into_iter().map(|point| grid.to_xy(point)).collect()
 }

@@ -159,6 +159,30 @@ fn mermaid_flowchart_routes_edges_orthogonally_with_rounded_corners() {
 }
 
 #[test]
+fn opposite_edges_run_side_by_side_and_keep_their_labels() {
+    let svg = render("mermaid", "flowchart TD\nA -->|there| B\nB -->|back| A");
+    assert_svg(&svg);
+    let edges: Vec<&str> = svg
+        .split("<path d=\"")
+        .skip(1)
+        .filter(|part| part.contains("marker-end="))
+        .filter_map(|part| part.split('"').next())
+        .collect();
+    assert_eq!(edges.len(), 2, "{svg}");
+    assert_ne!(
+        edges[0], edges[1],
+        "the two opposite edges share one path: {svg}"
+    );
+    let there = text_point(&svg, "there");
+    let back = text_point(&svg, "back");
+    assert_ne!(there.0, back.0, "the labels overlap: {svg}");
+    assert!(
+        there.0.abs() < 76.0 && back.0.abs() < 76.0,
+        "a label is pushed outside the nodes: {svg}"
+    );
+}
+
+#[test]
 fn flowchart_chains_lists_and_subgraphs() {
     let svg = render(
         "mermaid",

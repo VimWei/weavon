@@ -611,8 +611,10 @@ pub(crate) type EdgeLabel = (Vec<(f64, f64)>, String);
 
 /// The fractions of an edge that a label tries, nearest to the middle first.
 const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
-/// The number of steps across an edge that a label tries.
-const LABEL_ACROSS_STEPS: i32 = 4;
+/// The distances across an edge that a label tries, as fractions of one
+/// label width. A small step lets two labels of opposite edges sit beside
+/// their own parallel lines before the search moves a whole width away.
+const LABEL_ACROSS_FACTORS: [f64; 9] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
 
 /// Places each edge label near the middle of its edge so that no two label
 /// boxes overlap and no label box covers a box in `obstacles` (the nodes).
@@ -693,7 +695,7 @@ fn free_anchor(
                 .any(|other| boxes_overlap(&candidate, other))
     };
     let margin = ((size.1 + 8.0) / path.total).min(0.25);
-    for ring in 0..=LABEL_ACROSS_STEPS {
+    for &factor in &LABEL_ACROSS_FACTORS {
         if budget.spent() {
             break;
         }
@@ -701,12 +703,16 @@ fn free_anchor(
             let (point, direction) = path.at(fraction.clamp(margin, 1.0 - margin));
             let normal = (-direction.1, direction.0);
             let step = size.0 * normal.0.abs() + size.1 * normal.1.abs() + 8.0;
-            let sides = [ring, -ring];
-            let sides = if ring == 0 { &sides[..1] } else { &sides[..] };
+            let sides = [factor, -factor];
+            let sides = if factor == 0.0 {
+                &sides[..1]
+            } else {
+                &sides[..]
+            };
             for &side in sides {
                 let anchor = (
-                    point.0 + normal.0 * step * f64::from(side),
-                    point.1 + normal.1 * step * f64::from(side),
+                    point.0 + normal.0 * step * side,
+                    point.1 + normal.1 * step * side,
                 );
                 if free(anchor) {
                     return anchor;
