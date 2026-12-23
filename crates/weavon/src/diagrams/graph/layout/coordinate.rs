@@ -3,7 +3,8 @@
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::Direction;
 
-use super::{GROUP_PAD, Item, NODE_GAP, RANK_GAP};
+use super::Item;
+use crate::diagrams::metrics::Metrics;
 use weavon_ast::SortCold as _;
 
 pub(super) struct Grid {
@@ -24,29 +25,50 @@ impl Grid {
     }
 }
 
+/// Whether two neighbouring ranks belong to different groups, so a group
+/// title and border need room between them.
+fn group_boundary(ranks: &[Vec<Item>]) -> bool {
+    let mut group: Option<Option<usize>> = None;
+    for item in ranks.iter().flatten() {
+        match group {
+            None => group = Some(item.group),
+            Some(first) if first != item.group => return true,
+            Some(_) => {}
+        }
+    }
+    false
+}
+
 pub(super) fn assign_coordinates(
     direction: Direction,
     has_labels: bool,
     layers: &[Vec<Item>],
     place: &[Vec<f64>],
     chains: &[Vec<(usize, usize)>],
+    metrics: &Metrics,
     budget: &Budget,
 ) -> Grid {
     let rank_gap = if has_labels {
-        RANK_GAP + 24.0
+        metrics.rank_gap + 24.0
     } else {
-        RANK_GAP
+        metrics.rank_gap
     };
     let mut centers = Vec::with_capacity(layers.len());
     let mut start = 0.0;
     let mut widest = 0.0_f64;
-    for (layer, layer_place) in layers.iter().zip(place) {
+    for (index, (layer, layer_place)) in layers.iter().zip(place).enumerate() {
         if budget.spent() {
             break;
         }
         let thickness = layer.iter().map(|item| item.across).fold(0.0, f64::max);
         let middle = start + thickness / 2.0;
-        start += thickness + rank_gap;
+        let mut gap = rank_gap;
+        if metrics.group_rank_extra > 0.0
+            && layers.get(index..=index + 1).is_some_and(group_boundary)
+        {
+            gap += metrics.group_rank_extra;
+        }
+        start += thickness + gap;
         let mut slots: Vec<usize> = (0..layer.len()).collect();
         let p_of = |i: usize| layer_place.get(i).copied().unwrap_or(0.0);
         slots.sort_cold_by(|a, b| p_of(*a).total_cmp(&p_of(*b)));
@@ -61,9 +83,9 @@ pub(super) fn assign_coordinates(
                 continue;
             };
             if let Some(previous) = previous_group {
-                cursor += NODE_GAP;
+                cursor += metrics.node_gap;
                 if previous != item.group {
-                    cursor += GROUP_PAD * 2.0;
+                    cursor += metrics.group_pad * 2.0;
                 }
             }
             if let Some(point) = points.get_mut(slot) {

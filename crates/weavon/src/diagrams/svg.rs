@@ -17,7 +17,7 @@ use super::theme::Theme;
 /// The font size of the text, in pixels.
 pub(crate) const FONT_SIZE: f64 = 14.0;
 /// The height of one line of text, in pixels.
-pub(crate) const LINE_HEIGHT: f64 = 18.0;
+pub(crate) const LINE_HEIGHT: f64 = 21.0;
 /// The space around the drawing, in pixels.
 const MARGIN: f64 = 16.0;
 /// The largest width and height of a drawing, in pixels.
@@ -245,6 +245,8 @@ pub(crate) struct Svg {
     ids: String,
     /// The colors of the drawing.
     theme: Theme,
+    /// The space between the drawing and the edge of the canvas.
+    margin: f64,
 }
 
 impl Svg {
@@ -258,7 +260,14 @@ impl Svg {
             markers: [false; Marker::COUNT],
             ids: ids.to_owned(),
             theme,
+            margin: MARGIN,
         }
+    }
+
+    /// Sets the space between the drawing and the edge of the canvas.
+    pub(crate) fn with_margin(mut self, margin: f64) -> Svg {
+        self.margin = margin;
+        self
     }
 
     /// Returns the colors of the drawing.
@@ -726,10 +735,10 @@ impl Svg {
         } else {
             ((0.0, 0.0), (0.0, 0.0))
         };
-        let x = (min.0 - MARGIN).floor();
-        let y = (min.1 - MARGIN).floor();
-        let width = (max.0 + MARGIN).ceil() - x;
-        let height = (max.1 + MARGIN).ceil() - y;
+        let x = (min.0 - self.margin).floor();
+        let y = (min.1 - self.margin).floor();
+        let width = (max.0 + self.margin).ceil() - x;
+        let height = (max.1 + self.margin).ceil() - y;
         if !(width <= MAX_CANVAS && height <= MAX_CANVAS) {
             return Err("the drawing is larger than 16384 pixels (the size limit)".into());
         }

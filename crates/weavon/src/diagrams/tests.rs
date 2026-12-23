@@ -110,10 +110,12 @@ fn flowchart_directions_change_the_axis() {
             .collect();
         (parts[2], parts[3])
     };
-    let (down_w, down_h) = view(&down);
-    let (right_w, right_h) = view(&right);
-    assert!(down_h > down_w, "{down}");
-    assert!(right_w > right_h, "{right}");
+    let (down_a, down_b) = (text_point(&down, "A"), text_point(&down, "B"));
+    let (right_a, right_b) = (text_point(&right, "A"), text_point(&right, "B"));
+    assert!(down_b.1 > down_a.1 && down_b.0 == down_a.0, "{down}");
+    assert!(right_b.0 > right_a.0 && right_b.1 == right_a.1, "{right}");
+    assert!(view(&down).1 > 0.0);
+    assert!(view(&right).0 > 0.0);
     for direction in ["TB", "BT", "RL"] {
         assert_svg(&render(
             "mermaid",
@@ -122,6 +124,19 @@ fn flowchart_directions_change_the_axis() {
     }
     assert!(
         render_diagram_svg("mermaid", "flowchart XY\nA-->B", &DiagramOptions::default()).is_err()
+    );
+}
+
+#[test]
+fn mermaid_flowchart_uses_wide_nodes_and_canvas_margin() {
+    let svg = render("mermaid", "flowchart TD\nA --> B");
+    assert!(
+        svg.contains("viewBox=\"-84 -8 168 146\""),
+        "the canvas keeps 8 pixels around the drawing: {svg}"
+    );
+    assert!(
+        svg.contains("<rect x=\"-76\" y=\"0\" width=\"152\" height=\"45\""),
+        "a one-line node is 152 by 45 pixels: {svg}"
     );
 }
 

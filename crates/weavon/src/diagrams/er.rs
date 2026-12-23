@@ -12,6 +12,7 @@ use super::graph::{
     Direction, Endpoint, Limits, check_label, compute_layout, draw_edge_label, node_boxes,
     place_edge_labels, rect_boundary, self_loop_points,
 };
+use super::metrics::Metrics;
 use super::source::strip_comment as strip_inline_comment;
 use super::svg::{Anchor, Marker, Stroke, Svg, text_width};
 use super::theme::Theme;
@@ -499,10 +500,11 @@ fn layout_and_draw(
         &[],
         has_labels,
         diagram.limits,
+        &Metrics::mermaid(),
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::new(ids, *theme).with_margin(Metrics::mermaid().canvas_margin);
     let mut labels = Vec::new();
 
     // Draw relationship lines first (behind entity boxes).

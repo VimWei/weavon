@@ -15,6 +15,7 @@ use super::graph::{
     Direction, Endpoint, Group, Limits, MAX_GROUPS, check_label, compute_layout, draw_edge_label,
     node_boxes, one_line, place_edge_labels, rect_boundary, self_loop_points,
 };
+use super::metrics::Metrics;
 use super::source::strip_comment;
 use super::style::{Style, StyleMap};
 use super::svg::{
@@ -746,10 +747,11 @@ fn layout_and_draw(
         &diagram.groups,
         has_labels,
         diagram.limits,
+        &Metrics::mermaid(),
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::new(ids, *theme).with_margin(Metrics::mermaid().canvas_margin);
 
     // Namespace boxes behind classes.
     for &idx in &layout.group_order {

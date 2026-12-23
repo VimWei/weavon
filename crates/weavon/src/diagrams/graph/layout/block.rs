@@ -4,7 +4,8 @@ use crate::diagrams::svg::LINE_HEIGHT;
 use weavon_ast::SortCold as _;
 
 use super::super::{Direction, Endpoint, Group, Limits, one_line};
-use super::{BoxLayout, GROUP_PAD, compute_layout, group_title_extent};
+use super::{BoxLayout, compute_layout, group_title_extent};
+use crate::diagrams::metrics::Metrics;
 
 struct Laid {
     group: usize,
@@ -101,6 +102,10 @@ impl Collapsed {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the collapse step takes the inputs of compute_layout and the metrics"
+)]
 pub(super) fn collapse(
     direction: Direction,
     sizes: &[(f64, f64)],
@@ -108,6 +113,7 @@ pub(super) fn collapse(
     groups: &[Group],
     has_labels: bool,
     limits: Limits,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> StrResult<Collapsed> {
     let mut targeted = vec![false; groups.len()];
@@ -134,7 +140,7 @@ pub(super) fn collapse(
     for &group in &roots {
         budget.step()?;
         blocks.push(layout_members(
-            direction, sizes, edges, groups, group, has_labels, limits, budget,
+            direction, sizes, edges, groups, group, has_labels, limits, metrics, budget,
         )?);
     }
     let mut item_of = vec![usize::MAX; sizes.len()];
@@ -264,6 +270,7 @@ fn layout_members(
     group: usize,
     has_labels: bool,
     limits: Limits,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> StrResult<Laid> {
     let members = groups
@@ -325,24 +332,26 @@ fn layout_members(
         &local_groups,
         has_labels,
         limits,
+        metrics,
         budget,
     )?;
 
     let (min_x, min_y, max_x, max_y) = inner.bounds;
     let (inner_w, inner_h) = ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0));
     let title = groups.get(group).map_or("", |group| group.title.as_str());
-    let title_extent = group_title_extent(title);
+    let title_extent = group_title_extent(title, metrics);
     let title_band = if one_line(title).is_empty() {
         0.0
     } else {
         LINE_HEIGHT + 6.0
     };
+    let group_pad = metrics.group_pad;
     let size = (
-        (inner_w + 2.0 * GROUP_PAD).max(title_extent),
-        inner_h + 2.0 * GROUP_PAD + title_band,
+        (inner_w + 2.0 * group_pad).max(title_extent),
+        inner_h + 2.0 * group_pad + title_band,
     );
-    let left = -size.0 / 2.0 + GROUP_PAD;
-    let top = -size.1 / 2.0 + GROUP_PAD + title_band;
+    let left = -size.0 / 2.0 + group_pad;
+    let top = -size.1 / 2.0 + group_pad + title_band;
     let offset = |(x, y): (f64, f64)| (left + (x - min_x), top + (y - min_y));
     let mut members_from_center = Vec::with_capacity(members.len());
     for (&member, &center) in members.iter().zip(&inner.node_center) {
@@ -390,6 +399,7 @@ mod tests {
             &[],
             false,
             Limits::new(CHECK_EVERY, 10),
+            &Metrics::weavon(),
             &ending_at(past()),
         );
         assert_eq!(
@@ -413,6 +423,7 @@ mod tests {
             &groups,
             false,
             Limits::new(10, 10),
+            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -440,6 +451,7 @@ mod tests {
             &groups,
             false,
             Limits::new(10, 10),
+            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -461,6 +473,7 @@ mod tests {
             &groups,
             false,
             Limits::new(10, 10),
+            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();
@@ -487,6 +500,7 @@ mod tests {
             &[],
             false,
             Limits::new(10, 10),
+            &Metrics::weavon(),
             &Budget::none(),
         )
         .unwrap();

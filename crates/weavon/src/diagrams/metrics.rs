@@ -1,0 +1,70 @@
+//! The measured sizes and spacing of the diagram layouts.
+//!
+//! A Mermaid theme is a fact about one version of the oracle, read from the
+//! reference SVGs of the visual oracle. The values here follow the same rule.
+//! Mermaid 12.4.1 draws a plain one-line node 152 by 45 pixels: a label of
+//! 120 by 21 pixels with 16 and 12 pixels of padding. The ranks are 40 pixels
+//! apart and the canvas keeps 8 pixels around the drawing.
+
+/// The sizes and spacing of one diagram language.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Metrics {
+    /// The space between the drawing and the edge of the canvas.
+    pub(crate) canvas_margin: f64,
+    /// The space between two ranks.
+    pub(crate) rank_gap: f64,
+    /// The space between two nodes of one rank.
+    pub(crate) node_gap: f64,
+    /// The width of the virtual point of a long edge in one rank.
+    pub(crate) virtual_width: f64,
+    /// The space between a group border and its members.
+    pub(crate) group_pad: f64,
+    /// The space between two sibling group borders.
+    pub(crate) group_gap: f64,
+    /// The extra rank gap where a group border has a title line.
+    pub(crate) group_rank_extra: f64,
+    /// The horizontal padding before and after a group title.
+    pub(crate) group_title_pad: f64,
+    /// The horizontal padding of a node label.
+    pub(crate) node_pad_x: f64,
+    /// The vertical padding of a node label.
+    pub(crate) node_pad_y: f64,
+    /// The narrowest label of a plain box node.
+    pub(crate) node_min_width: f64,
+}
+
+impl Metrics {
+    /// The values of the default Mermaid 12.4.1 look.
+    pub(crate) const fn mermaid() -> Metrics {
+        Metrics {
+            canvas_margin: 8.0,
+            rank_gap: 40.0,
+            node_gap: 40.0,
+            virtual_width: 12.0,
+            group_pad: 24.0,
+            group_gap: 24.0,
+            group_rank_extra: 45.0,
+            group_title_pad: 8.0,
+            node_pad_x: 16.0,
+            node_pad_y: 12.0,
+            node_min_width: 120.0,
+        }
+    }
+
+    /// The values that DOT and D2 used before the Mermaid alignment.
+    pub(crate) const fn weavon() -> Metrics {
+        Metrics {
+            canvas_margin: 16.0,
+            rank_gap: 60.0,
+            node_gap: 36.0,
+            virtual_width: 12.0,
+            group_pad: 14.0,
+            group_gap: 12.0,
+            group_rank_extra: 0.0,
+            group_title_pad: 8.0,
+            node_pad_x: 14.0,
+            node_pad_y: 9.0,
+            node_min_width: 24.0,
+        }
+    }
+}

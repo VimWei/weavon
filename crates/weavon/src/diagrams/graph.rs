@@ -19,12 +19,13 @@ pub(crate) use layout::{BoxLayout, compute_layout};
 use std::collections::HashMap;
 
 use super::budget::Budget;
+use super::metrics::Metrics;
 use super::style::{Property, Style, StyleMap};
 use super::svg::{
     Anchor, LINE_HEIGHT, Marker, Paint, Stroke, Svg, TextPaint, label_lines, label_size,
 };
 use super::theme::Theme;
-use layout::{GROUP_TITLE_PAD, node_size};
+use layout::node_size;
 
 /// The direction of the ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -346,6 +347,7 @@ pub(crate) fn render(
     title: &str,
     ids: &str,
     theme: &Theme,
+    metrics: &Metrics,
     budget: &Budget,
 ) -> crate::StrResult<String> {
     for label in graph
@@ -359,7 +361,11 @@ pub(crate) fn render(
         budget.step()?;
         check_label(label)?;
     }
-    let sizes: Vec<(f64, f64)> = graph.nodes.iter().map(node_size).collect();
+    let sizes: Vec<(f64, f64)> = graph
+        .nodes
+        .iter()
+        .map(|node| node_size(node, metrics))
+        .collect();
     let edge_pairs: Vec<(Endpoint, Endpoint)> =
         graph.edges.iter().map(|e| (e.from, e.to)).collect();
     let has_labels = graph.edges.iter().any(|edge| edge.label.is_some());
@@ -370,10 +376,11 @@ pub(crate) fn render(
         &graph.groups,
         has_labels,
         graph.limits,
+        metrics,
         budget,
     )?;
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::new(ids, *theme).with_margin(metrics.canvas_margin);
     for &index in &layout.group_order {
         if let Some((x0, y0, x1, y1)) = layout.group_boxes.get(index).copied().flatten() {
             let (group_fill, group_stroke) = match theme.neo_color(index) {
@@ -394,7 +401,7 @@ pub(crate) fn render(
                 let title = one_line(&group.title);
                 if !title.is_empty() {
                     svg.text(
-                        x0 + GROUP_TITLE_PAD,
+                        x0 + metrics.group_title_pad,
                         y0 + 4.0 + LINE_HEIGHT / 2.0,
                         &[title],
                         Anchor::Start,

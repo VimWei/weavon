@@ -5,6 +5,7 @@ use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
     BoxLayout, Direction, EdgeLabel, Endpoint, compute_layout, rect_boundary, self_loop_points,
 };
+use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::{
     Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Stroke, Svg, label_lines, label_size, text_width,
 };
@@ -76,6 +77,7 @@ pub(super) fn compute_scope_layout(
             &[],
             has_labels,
             diagram.limits,
+            &Metrics::mermaid(),
             budget,
         )?;
         let extent = part
