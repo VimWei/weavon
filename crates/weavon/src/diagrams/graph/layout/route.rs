@@ -311,15 +311,25 @@ impl<'a, 'b> Router<'a, 'b> {
                 let left = min_low - lane_gap;
                 let right = max_high + lane_gap;
                 let prefer_left = mid < (min_low + max_high) / 2.0;
-                for attempt in 0..=count {
-                    let step = lane_gap * attempt as f64;
-                    let candidates = if prefer_left {
-                        [left - step, right + step]
-                    } else {
-                        [right + step, left - step]
-                    };
-                    if let Some(&x) = candidates.iter().find(|&&x| free(x, &used_lanes)) {
-                        chosen = Some(x);
+                let sides = if prefer_left {
+                    [-1.0, 1.0]
+                } else {
+                    [1.0, -1.0]
+                };
+                for side in sides {
+                    for attempt in 0..=count {
+                        let step = lane_gap * attempt as f64;
+                        let x = if side < 0.0 {
+                            left - step
+                        } else {
+                            right + step
+                        };
+                        if free(x, &used_lanes) {
+                            chosen = Some(x);
+                            break;
+                        }
+                    }
+                    if chosen.is_some() {
                         break;
                     }
                 }
@@ -605,16 +615,6 @@ fn run_crossings(shallow: &BoundaryRun, deep: &BoundaryRun) -> usize {
         + usize::from(run_contains(deep, shallow.target))
 }
 
-fn run_order_cost(list: &[BoundaryRun], order: &[usize]) -> usize {
-    let mut crossings = 0;
-    for (index, &first) in order.iter().enumerate() {
-        for &second in &order[index + 1..] {
-            crossings += run_crossings(&list[first], &list[second]);
-        }
-    }
-    crossings
-}
-
 /// Orders the runs of one channel from the source rank to the target rank
 /// so that the horizontal lanes cross as few vertical edge segments as
 /// possible.
@@ -623,13 +623,30 @@ fn best_run_order(list: &[BoundaryRun]) -> Vec<usize> {
     if count <= 1 {
         return (0..count).collect();
     }
+    let mut crossing = vec![vec![0usize; count]; count];
+    for first in 0..count {
+        for second in 0..count {
+            crossing[first][second] = run_crossings(&list[first], &list[second]);
+        }
+    }
     if count <= 6 {
-        let initial: Vec<usize> = (0..count).collect();
-        let mut best_cost = run_order_cost(list, &initial);
-        let mut best = initial;
+        let mut best_cost = 0usize;
+        for (first, row) in crossing.iter().enumerate() {
+            for &cost in row.iter().skip(first + 1) {
+                best_cost += cost;
+            }
+        }
+        let mut best: Vec<usize> = (0..count).collect();
         let mut chosen = Vec::with_capacity(count);
         let mut used = vec![false; count];
-        search_run_order(list, &mut chosen, &mut used, &mut best_cost, &mut best, 0);
+        search_run_order(
+            &crossing,
+            &mut chosen,
+            &mut used,
+            &mut best_cost,
+            &mut best,
+            0,
+        );
         return best;
     }
     let mut order: Vec<usize> = Vec::with_capacity(count);
@@ -644,7 +661,7 @@ fn best_run_order(list: &[BoundaryRun]) -> Vec<usize> {
                 } else {
                     (candidate, other)
                 };
-                added += run_crossings(&list[shallow], &list[deep]);
+                added += crossing[shallow][deep];
             }
             if added < best_added {
                 best_added = added;
@@ -657,34 +674,31 @@ fn best_run_order(list: &[BoundaryRun]) -> Vec<usize> {
 }
 
 fn search_run_order(
-    list: &[BoundaryRun],
+    crossing: &[Vec<usize>],
     chosen: &mut Vec<usize>,
     used: &mut [bool],
     best_cost: &mut usize,
     best: &mut Vec<usize>,
     partial: usize,
 ) {
-    if chosen.len() == list.len() {
+    if chosen.len() == crossing.len() {
         if partial < *best_cost {
             *best_cost = partial;
             best.clone_from(chosen);
         }
         return;
     }
-    for candidate in 0..list.len() {
+    for candidate in 0..crossing.len() {
         if used[candidate] {
             continue;
         }
-        let added: usize = chosen
-            .iter()
-            .map(|&prior| run_crossings(&list[prior], &list[candidate]))
-            .sum();
+        let added: usize = chosen.iter().map(|&prior| crossing[prior][candidate]).sum();
         if partial + added > *best_cost {
             continue;
         }
         used[candidate] = true;
         chosen.push(candidate);
-        search_run_order(list, chosen, used, best_cost, best, partial + added);
+        search_run_order(crossing, chosen, used, best_cost, best, partial + added);
         chosen.pop();
         used[candidate] = false;
     }

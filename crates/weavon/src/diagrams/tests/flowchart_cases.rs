@@ -194,6 +194,24 @@ fn mermaid_edges_take_their_own_ports_and_do_not_overlap() {
 }
 
 #[test]
+fn mermaid_skip_edges_draw_few_crossings() {
+    let mut source = String::from("flowchart TB\n");
+    for step in [1usize, 3, 5] {
+        for start in 0..(12 - step) {
+            source.push_str(&format!("n{start} --> n{}\n", start + step));
+        }
+    }
+    let svg = render("mermaid", &source);
+    assert_svg(&svg);
+    assert_edges_axis_aligned_and_apart(&svg);
+    let bridges = svg.matches(" A6 6 0 0 ").count();
+    assert!(
+        bridges <= 18,
+        "the skip graph draws {bridges} edge crossings: {svg}"
+    );
+}
+
+#[test]
 fn a_long_mermaid_edge_keeps_one_straight_lane() {
     let svg = render("mermaid", "flowchart TB\nA --> B --> C --> D\nA --> D\n");
     assert_edges_axis_aligned_and_apart(&svg);

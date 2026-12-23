@@ -1,6 +1,7 @@
 //! The layered layout engine that places the nodes, edges and groups of a diagram.
 
 mod block;
+mod column;
 mod coordinate;
 mod cycle;
 mod group;
@@ -173,6 +174,11 @@ pub(crate) fn compute_layout(
         budget,
     );
     budget.check()?;
+    if metrics.orthogonal_edges && groups.is_empty() {
+        column::optimize_columns(
+            &ranks, &reversed, endpoints, sizes, metrics, &mut grid, budget,
+        );
+    }
     let item_centers = node_centers(&grid, &ranks.position);
     let node_center = collapsed.place_members(&item_centers, budget)?;
     let nesting = Nesting::new(groups, sizes.len(), budget)?;
