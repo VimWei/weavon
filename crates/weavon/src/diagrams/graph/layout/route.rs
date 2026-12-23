@@ -65,6 +65,24 @@ struct BoundaryRun {
     target: f64,
 }
 
+/// The lanes of one horizontal run on its source and target sides.
+#[derive(Clone, Copy)]
+struct ChannelLane {
+    source: f64,
+    target: f64,
+    split: Option<f64>,
+}
+
+impl ChannelLane {
+    fn single(at: f64) -> Self {
+        Self {
+            source: at,
+            target: at,
+            split: None,
+        }
+    }
+}
+
 /// The orthogonal waypoints of each edge, in edge direction.
 ///
 /// Each edge leaves its own port on the node side, turns in the channel
@@ -315,7 +333,10 @@ impl<'a, 'b> Router<'a, 'b> {
     }
 
     /// Collects the horizontal runs at each rank boundary and gives each a lane.
-    fn channels(&self, lanes: &[Option<f64>]) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+    fn channels(
+        &self,
+        lanes: &[Option<f64>],
+    ) -> (Vec<Option<ChannelLane>>, Vec<Option<ChannelLane>>) {
         let count = self.input.chains.len();
         let mut runs: HashMap<usize, Vec<BoundaryRun>> = HashMap::new();
         for (index, chain) in self.input.chains.iter().enumerate() {
@@ -326,7 +347,7 @@ impl<'a, 'b> Router<'a, 'b> {
                 continue;
             }
             if last_layer == first_layer + 1 {
-                if (high - low).abs() > 0.01 {
+                if (high - low).abs() > 0.5 {
                     runs.entry(first_layer).or_default().push(BoundaryRun {
                         edge: index,
                         slot: 0,
@@ -335,7 +356,7 @@ impl<'a, 'b> Router<'a, 'b> {
                     });
                 }
             } else if let Some(lane) = lanes[index] {
-                if (lane - low).abs() > 0.01 {
+                if (lane - low).abs() > 0.5 {
                     runs.entry(first_layer).or_default().push(BoundaryRun {
                         edge: index,
                         slot: 0,
@@ -343,7 +364,7 @@ impl<'a, 'b> Router<'a, 'b> {
                         target: lane,
                     });
                 }
-                if (high - lane).abs() > 0.01 {
+                if (high - lane).abs() > 0.5 {
                     runs.entry(last_layer - 1).or_default().push(BoundaryRun {
                         edge: index,
                         slot: 1,
@@ -353,8 +374,8 @@ impl<'a, 'b> Router<'a, 'b> {
                 }
             }
         }
-        let mut first_channel = vec![None; count];
-        let mut last_channel = vec![None; count];
+        let mut first_channel: Vec<Option<ChannelLane>> = vec![None; count];
+        let mut last_channel: Vec<Option<ChannelLane>> = vec![None; count];
         for (&boundary, list) in runs.iter_mut() {
             let Some((low, high)) = free_channel(self.input, boundary) else {
                 continue;
@@ -367,27 +388,96 @@ impl<'a, 'b> Router<'a, 'b> {
                     .then(a.source.total_cmp(&b.source))
                     .then(a.target.total_cmp(&b.target))
             });
-            let count = list.len();
-            let spacing = if count <= 1 {
+            let order = best_run_order(list);
+            let mut order_rank = vec![0usize; list.len()];
+            for (rank, &position) in order.iter().enumerate() {
+                order_rank[position] = rank;
+            }
+            let mut split = vec![false; list.len()];
+            let mut follows: Vec<Vec<usize>> = vec![Vec::new(); list.len()];
+            for first in 0..list.len() {
+                for second in first + 1..list.len() {
+                    if split[first] || split[second] || !runs_swapped(&list[first], &list[second]) {
+                        continue;
+                    }
+                    let (early, late) = if order_rank[first] < order_rank[second] {
+                        (first, second)
+                    } else {
+                        (second, first)
+                    };
+                    split[early] = true;
+                    follows[late].push(early);
+                }
+            }
+            let mut segments: Vec<(usize, Segment)> = Vec::new();
+            for &position in &order {
+                if split[position] {
+                    segments.push((position, Segment::Source));
+                } else {
+                    segments.push((position, Segment::Full));
+                    for &target in &follows[position] {
+                        segments.push((target, Segment::Target));
+                    }
+                }
+            }
+            let mut placed: Vec<((f64, f64), usize)> = Vec::new();
+            let mut source_level = vec![0usize; list.len()];
+            let mut target_level = vec![0usize; list.len()];
+            for (position, part) in segments {
+                let run = &list[position];
+                let mid = (run.source + run.target) / 2.0;
+                let interval = match part {
+                    Segment::Full => interval_of(run.source, run.target),
+                    Segment::Source => interval_of(run.source, mid),
+                    Segment::Target => interval_of(mid, run.target),
+                };
+                let level = placed
+                    .iter()
+                    .filter(|(other, _)| intervals_overlap(interval, *other))
+                    .map(|&(_, level)| level + 1)
+                    .max()
+                    .unwrap_or(0);
+                placed.push((interval, level));
+                match part {
+                    Segment::Full => {
+                        source_level[position] = level;
+                        target_level[position] = level;
+                    }
+                    Segment::Source => source_level[position] = level,
+                    Segment::Target => target_level[position] = level,
+                }
+            }
+            let used = placed
+                .iter()
+                .map(|&(_, level)| level + 1)
+                .max()
+                .unwrap_or(0);
+            let spacing = if used <= 1 {
                 0.0
             } else {
-                ((gap - 12.0) / (count - 1) as f64).clamp(4.0, 18.0)
+                ((gap - 2.0 * CHANNEL_MARGIN) / (used - 1) as f64).clamp(4.0, 18.0)
             };
-            let order = best_run_order(list);
-            for (rank, &position) in order.iter().enumerate() {
-                let run = &list[position];
-                let offset = if count <= 1 {
+            let at = |level: usize| {
+                let offset = if used <= 1 {
                     0.0
                 } else {
-                    (rank as f64 - (count - 1) as f64 / 2.0) * spacing
+                    (level as f64 - (used - 1) as f64 / 2.0) * spacing
                 };
-                let at = (low + high) / 2.0 + offset;
+                (low + high) / 2.0 + offset
+            };
+            for position in 0..list.len() {
+                let run = &list[position];
+                let lane = ChannelLane {
+                    source: at(source_level[position]),
+                    target: at(target_level[position]),
+                    split: split[position].then(|| (run.source + run.target) / 2.0),
+                };
                 let slot = if run.slot == 0 {
                     &mut first_channel[run.edge]
                 } else {
                     &mut last_channel[run.edge]
                 };
-                *slot = Some(at);
+                *slot = Some(lane);
             }
         }
         (first_channel, last_channel)
@@ -397,8 +487,8 @@ impl<'a, 'b> Router<'a, 'b> {
     fn waypoints(
         &self,
         lanes: &[Option<f64>],
-        first_channel: &[Option<f64>],
-        last_channel: &[Option<f64>],
+        first_channel: &[Option<ChannelLane>],
+        last_channel: &[Option<ChannelLane>],
     ) -> Vec<Vec<(f64, f64)>> {
         let count = self.input.chains.len();
         let mut middle = Vec::with_capacity(count);
@@ -414,40 +504,42 @@ impl<'a, 'b> Router<'a, 'b> {
             }
             let mut points: Vec<Point> = Vec::new();
             if last_layer == first_layer + 1 {
-                let Some(at) =
-                    first_channel[index].or_else(|| self.input.grid.channel(first_layer))
-                else {
+                let Some(lane) = first_channel[index].or_else(|| {
+                    self.input
+                        .grid
+                        .channel(first_layer)
+                        .map(ChannelLane::single)
+                }) else {
                     middle.push(Vec::new());
                     continue;
                 };
-                points.push((low, at));
-                if (high - low).abs() > 0.01 {
-                    points.push((high, at));
-                }
+                push_channel_run(&mut points, low, high, lane);
             } else {
-                let Some(lane) = lanes[index] else {
+                let Some(long_lane) = lanes[index] else {
                     middle.push(Vec::new());
                     continue;
                 };
-                let Some(at) =
-                    first_channel[index].or_else(|| self.input.grid.channel(first_layer))
-                else {
+                let Some(lane) = first_channel[index].or_else(|| {
+                    self.input
+                        .grid
+                        .channel(first_layer)
+                        .map(ChannelLane::single)
+                }) else {
                     middle.push(Vec::new());
                     continue;
                 };
-                points.push((low, at));
-                if (lane - low).abs() > 0.01 {
-                    points.push((lane, at));
-                }
-                if (high - lane).abs() > 0.01 {
-                    let Some(at) =
-                        last_channel[index].or_else(|| self.input.grid.channel(last_layer - 1))
-                    else {
+                push_channel_run(&mut points, low, long_lane, lane);
+                if (high - long_lane).abs() > 0.5 {
+                    let Some(lane) = last_channel[index].or_else(|| {
+                        self.input
+                            .grid
+                            .channel(last_layer - 1)
+                            .map(ChannelLane::single)
+                    }) else {
                         middle.push(Vec::new());
                         continue;
                     };
-                    points.push((lane, at));
-                    points.push((high, at));
+                    push_channel_run(&mut points, long_lane, high, lane);
                 }
             }
             let mut converted: Vec<(f64, f64)> = points
@@ -461,6 +553,43 @@ impl<'a, 'b> Router<'a, 'b> {
         }
         middle
     }
+}
+
+/// The smallest margin between a channel lane and the edge of the channel.
+const CHANNEL_MARGIN: f64 = 19.0;
+
+#[derive(Clone, Copy)]
+enum Segment {
+    Full,
+    Source,
+    Target,
+}
+
+fn interval_of(first: f64, second: f64) -> (f64, f64) {
+    (first.min(second), first.max(second))
+}
+
+fn intervals_overlap(first: (f64, f64), second: (f64, f64)) -> bool {
+    first.0 <= second.1 + 0.5 && second.0 <= first.1 + 0.5
+}
+
+fn runs_swapped(first: &BoundaryRun, second: &BoundaryRun) -> bool {
+    (first.source - second.target).abs() < 0.5
+        && (first.target - second.source).abs() < 0.5
+        && (first.source - first.target).abs() > 0.5
+}
+
+fn push_channel_run(points: &mut Vec<Point>, from: f64, to: f64, lane: ChannelLane) {
+    if (to - from).abs() <= 0.5 && lane.split.is_none() {
+        points.push(((from + to) / 2.0, lane.source));
+        return;
+    }
+    points.push((from, lane.source));
+    if let Some(mid) = lane.split {
+        points.push((mid, lane.source));
+        points.push((mid, lane.target));
+    }
+    points.push((to, lane.target));
 }
 
 fn run_contains(run: &BoundaryRun, lateral: f64) -> bool {

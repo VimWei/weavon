@@ -185,7 +185,7 @@ pub(super) fn assign_coordinates(
 }
 
 /// How many sweeps the rank alignment does.
-const ALIGN_SWEEPS: usize = 4;
+const ALIGN_SWEEPS: usize = 12;
 
 /// Shifts each rank to the median position that its neighbours prefer, without
 /// making the drawing wider than the widest rank.

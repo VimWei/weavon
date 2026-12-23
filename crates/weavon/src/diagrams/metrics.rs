@@ -66,7 +66,7 @@ impl Metrics {
             bend_radius: 7.0,
             port_spacing: 22.0,
             bridge_radius: 6.0,
-            lane_spacing: 14.0,
+            lane_spacing: 16.0,
             orthogonal_edges: true,
         }
     }

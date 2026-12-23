@@ -256,6 +256,44 @@ fn mermaid_fanout_aligns_the_chain_and_bridges_each_crossing() {
 }
 
 #[test]
+fn mermaid_tighten_gives_arrows_a_stem_and_separates_swapped_edges() {
+    let svg = render(
+        "mermaid",
+        "flowchart TB\n\
+         p[Start] --> v[Fan]\n\
+         p --> m1[Step 1]\n\
+         m1 --> m2[Step 2]\n\
+         m2 --> m3[Step 3]\n\
+         m3 --> m4[Step 4]\n\
+         m4 --> s1[End A]\n\
+         m4 --> s2[End B]\n\
+         v --> s1\n\
+         v --> s2\n",
+    );
+    assert_svg(&svg);
+    assert_edges_axis_aligned_and_apart(&svg);
+    let paths: Vec<&str> = svg
+        .split("<path d=\"")
+        .skip(1)
+        .filter(|part| part.contains("marker-end="))
+        .filter_map(|part| part.split('"').next())
+        .collect();
+    assert_eq!(paths.len(), 9, "{svg}");
+    for path in paths {
+        let segments = arrow_segments(&format!("</defs><path d=\"{path}\"/></svg>"));
+        let &(a, b) = segments.last().expect("an arrow has a final segment");
+        assert!(
+            (a.0 - b.0).abs() < 0.05 && (b.1 - a.1).abs() >= 10.0,
+            "the arrow has no straight stem: {path}\n{svg}"
+        );
+    }
+    assert!(
+        svg.contains(" A6 6 0 0 "),
+        "the swapped horizontal lane bridges the vertical run: {svg}"
+    );
+}
+
+#[test]
 fn flowchart_chains_lists_and_subgraphs() {
     let svg = render(
         "mermaid",
