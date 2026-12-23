@@ -4,7 +4,8 @@
 //! reference SVGs of the visual oracle. The values here follow the same rule.
 //! Mermaid 12.4.1 draws a plain one-line node 152 by 45 pixels: a label of
 //! 120 by 21 pixels with 16 and 12 pixels of padding. The ranks are 40 pixels
-//! apart and the canvas keeps 8 pixels around the drawing.
+//! apart, the canvas keeps 8 pixels around the drawing and an edge turns
+//! with a radius of 7 pixels.
 
 /// The sizes and spacing of one diagram language.
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +32,10 @@ pub(crate) struct Metrics {
     pub(crate) node_pad_y: f64,
     /// The narrowest label of a plain box node.
     pub(crate) node_min_width: f64,
+    /// The radius of an edge corner.
+    pub(crate) bend_radius: f64,
+    /// Whether an edge turns with a rounded corner and runs along the ranks.
+    pub(crate) orthogonal_edges: bool,
 }
 
 impl Metrics {
@@ -48,6 +53,8 @@ impl Metrics {
             node_pad_x: 16.0,
             node_pad_y: 12.0,
             node_min_width: 120.0,
+            bend_radius: 7.0,
+            orthogonal_edges: true,
         }
     }
 
@@ -65,6 +72,8 @@ impl Metrics {
             node_pad_x: 14.0,
             node_pad_y: 9.0,
             node_min_width: 24.0,
+            bend_radius: 0.0,
+            orthogonal_edges: false,
         }
     }
 }

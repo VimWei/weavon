@@ -174,7 +174,11 @@ pub(crate) fn compute_layout(
     let nesting = Nesting::new(groups, sizes.len(), budget)?;
     let group_boxes = group_boxes(groups, &group_order, &nesting, &node_center, sizes, metrics);
 
-    let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    let mut edge_middle = if metrics.orthogonal_edges {
+        route::orthogonal_edge_middle(&ranks.chains, &reversed, &grid)
+    } else {
+        route::edge_middle(&ranks.chains, &reversed, &grid)
+    };
     collapsed.place_edges(&item_centers, &mut edge_middle, budget)?;
     budget.check()?;
 

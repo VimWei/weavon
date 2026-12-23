@@ -11,7 +11,8 @@
 //! 4. Sweeps down and up order each rank by the barycenter (the mean
 //!    position) of the neighbours. Members of one group stay together.
 //! 5. The ranks become rows (`TB`, `BT`) or columns (`LR`, `RL`), and each
-//!    edge becomes a straight line or a polyline through its virtual points.
+//!    edge becomes a straight line or a polyline through its virtual points,
+//!    with a rounded corner at each turn for a language with orthogonal edges.
 
 mod layout;
 pub(crate) use layout::{BoxLayout, compute_layout};
@@ -443,7 +444,18 @@ pub(crate) fn render(
             dasharray: style.get(Property::Dasharray),
             opacity: style.get(Property::Opacity),
         };
-        svg.polyline_painted(&points, paint, edge.stroke, tail, head);
+        if metrics.orthogonal_edges {
+            svg.rounded_polyline_painted(
+                &points,
+                metrics.bend_radius,
+                paint,
+                edge.stroke,
+                tail,
+                head,
+            );
+        } else {
+            svg.polyline_painted(&points, paint, edge.stroke, tail, head);
+        }
         if let Some(label) = &edge.label {
             labels.push((points, label.clone()));
         }

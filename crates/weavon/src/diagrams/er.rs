@@ -532,8 +532,9 @@ fn layout_and_draw(
             pts
         };
         points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05);
-        svg.polyline(
+        svg.rounded_polyline(
             &points,
+            Metrics::mermaid().bend_radius,
             rel.stroke,
             Some(rel.left.marker()),
             Some(rel.right.marker()),

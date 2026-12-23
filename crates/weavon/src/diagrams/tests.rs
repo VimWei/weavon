@@ -141,6 +141,24 @@ fn mermaid_flowchart_uses_wide_nodes_and_canvas_margin() {
 }
 
 #[test]
+fn mermaid_flowchart_routes_edges_orthogonally_with_rounded_corners() {
+    let bent = render("mermaid", "flowchart TD\nA --> B\nB --> C\nA --> C");
+    assert!(
+        bent.contains(" Q"),
+        "a bent edge turns with a rounded corner: {bent}"
+    );
+    assert!(
+        !bent.contains(" L0 45 L0 85"),
+        "the straight edge does not turn: {bent}"
+    );
+    let dot = render("dot", "digraph { a -> b }");
+    assert!(
+        !dot.contains(" Q"),
+        "a DOT edge keeps its sharp polyline: {dot}"
+    );
+}
+
+#[test]
 fn flowchart_chains_lists_and_subgraphs() {
     let svg = render(
         "mermaid",
@@ -1718,12 +1736,41 @@ pub(super) fn arrow_segments(svg: &str) -> Vec<Segment> {
     let body = svg.split_once("</defs>").map_or(svg, |(_, body)| body);
     let mut segments = Vec::new();
     for part in body.split("<path d=\"").skip(1) {
-        let numbers: Vec<f64> = part[..part.find('"').unwrap_or(0)]
-            .split(['M', 'L', ' '])
-            .filter(|token| !token.is_empty())
-            .map(|token| token.parse().unwrap())
-            .collect();
-        let points: Vec<(f64, f64)> = numbers.chunks(2).map(|p| (p[0], p[1])).collect();
+        let data = &part[..part.find('"').unwrap_or(0)];
+        let mut spaced = String::with_capacity(data.len() + 8);
+        for c in data.chars() {
+            if c.is_ascii_alphabetic() {
+                spaced.push(' ');
+                spaced.push(c);
+                spaced.push(' ');
+            } else {
+                spaced.push(c);
+            }
+        }
+        let mut tokens = spaced.split_whitespace();
+        let mut points = Vec::new();
+        let mut command = "M";
+        while let Some(token) = tokens.next() {
+            if matches!(token, "M" | "L" | "Q") {
+                command = token;
+                continue;
+            }
+            let (Ok(x), Some(Ok(y))) = (token.parse::<f64>(), tokens.next().map(str::parse::<f64>))
+            else {
+                continue;
+            };
+            if command == "Q" {
+                points.push((x, y));
+                if let (Some(Ok(end_x)), Some(Ok(end_y))) = (
+                    tokens.next().map(str::parse::<f64>),
+                    tokens.next().map(str::parse::<f64>),
+                ) {
+                    points.push((end_x, end_y));
+                }
+            } else {
+                points.push((x, y));
+            }
+        }
         segments.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
     }
     segments

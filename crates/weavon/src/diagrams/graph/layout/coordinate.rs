@@ -11,9 +11,23 @@ pub(super) struct Grid {
     pub(super) direction: Direction,
     pub(super) centers: Vec<Vec<(f64, f64)>>,
     total_across: f64,
+    /// The start of each rank along the rank axis.
+    layer_starts: Vec<f64>,
+    /// The thickness of each rank along the rank axis.
+    layer_thickness: Vec<f64>,
+    /// The space between two ranks.
+    rank_gap: f64,
 }
 
 impl Grid {
+    /// The middle of the space after a rank along the rank axis.
+    pub(super) fn channel(&self, layer: usize) -> Option<f64> {
+        let start = *self.layer_starts.get(layer)?;
+        let thickness = *self.layer_thickness.get(layer)?;
+        self.layer_thickness.get(layer + 1)?;
+        Some(start + thickness + self.rank_gap / 2.0)
+    }
+
     pub(super) fn to_xy(&self, (along, across): (f64, f64)) -> (f64, f64) {
         let total_across = self.total_across;
         match self.direction {
@@ -53,6 +67,8 @@ pub(super) fn assign_coordinates(
     } else {
         metrics.rank_gap
     };
+    let mut starts = Vec::with_capacity(layers.len());
+    let mut thicknesses = Vec::with_capacity(layers.len());
     let mut centers = Vec::with_capacity(layers.len());
     let mut start = 0.0;
     let mut widest = 0.0_f64;
@@ -61,6 +77,8 @@ pub(super) fn assign_coordinates(
             break;
         }
         let thickness = layer.iter().map(|item| item.across).fold(0.0, f64::max);
+        starts.push(start);
+        thicknesses.push(thickness);
         let middle = start + thickness / 2.0;
         let mut gap = rank_gap;
         if metrics.group_rank_extra > 0.0
@@ -103,6 +121,9 @@ pub(super) fn assign_coordinates(
         direction,
         centers,
         total_across: start - rank_gap,
+        layer_starts: starts,
+        layer_thickness: thicknesses,
+        rank_gap,
     }
 }
 
