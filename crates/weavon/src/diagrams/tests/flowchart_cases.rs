@@ -187,9 +187,20 @@ fn mermaid_edges_take_their_own_ports_and_do_not_overlap() {
                    compile --> hub\n\
                    write --> hub\n";
     let parallel = "flowchart TD\nA --> B\nA --> B\nA --> C\n";
-    for source in [crossing, grouped, parallel] {
+    for (name, source) in [
+        ("crossing", crossing),
+        ("grouped", grouped),
+        ("parallel", parallel),
+    ] {
         let svg = render("mermaid", source);
         assert_edges_axis_aligned_and_apart(&svg);
+        if name == "grouped" {
+            assert_eq!(
+                svg.matches(" A6 6 0 0 ").count(),
+                0,
+                "a group endpoint edge crosses a return edge: {svg}"
+            );
+        }
     }
 }
 

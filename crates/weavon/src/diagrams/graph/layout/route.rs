@@ -54,6 +54,8 @@ struct PortEntry {
     edge: usize,
     from: bool,
     other: f64,
+    other_group: bool,
+    other_side: (u8, usize, bool),
     extent: f64,
 }
 
@@ -158,6 +160,7 @@ impl<'a, 'b> Router<'a, 'b> {
                 (kind, id)
             };
             let (kind, id) = low_key(from, endpoint_id(from));
+            let (other_kind, other_id) = low_key(to, endpoint_id(to));
             sides
                 .entry((kind, id, !backward))
                 .or_default()
@@ -165,9 +168,12 @@ impl<'a, 'b> Router<'a, 'b> {
                     edge: index,
                     from: true,
                     other: to_lat,
+                    other_group: matches!(to, Endpoint::Group(_)),
+                    other_side: (other_kind, other_id, backward),
                     extent: from_extent,
                 });
             let (kind, id) = low_key(to, endpoint_id(to));
+            let (other_kind, other_id) = low_key(from, endpoint_id(from));
             sides
                 .entry((kind, id, backward))
                 .or_default()
@@ -175,13 +181,24 @@ impl<'a, 'b> Router<'a, 'b> {
                     edge: index,
                     from: false,
                     other: from_lat,
+                    other_group: matches!(from, Endpoint::Group(_)),
+                    other_side: (other_kind, other_id, !backward),
                     extent: to_extent,
                 });
         }
         let mut from_port = vec![0.0; count];
         let mut to_port = vec![0.0; count];
         let base = input.metrics.port_spacing;
+        let side_counts: HashMap<(u8, usize, bool), usize> = sides
+            .iter()
+            .map(|(&key, entries)| (key, entries.len()))
+            .collect();
         for (&(kind, _, _), entries) in sides.iter_mut() {
+            for entry in entries.iter_mut() {
+                if entry.other_group && side_counts.get(&entry.other_side).copied() == Some(1) {
+                    entry.other += base / 2.0;
+                }
+            }
             entries.sort_by(|a, b| {
                 a.other
                     .total_cmp(&b.other)
