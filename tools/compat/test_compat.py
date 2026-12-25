@@ -11,9 +11,11 @@ import os
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -570,6 +572,318 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(results, [True] * 64)
 
 
+def _raw_http(host: str, port: int, payload: bytes, timeout: float = 5.0) -> bytes:
+    received = b""
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        sock.sendall(payload)
+        with contextlib.suppress(TimeoutError, OSError):
+            while chunk := sock.recv(1 << 16):
+                received += chunk
+    return received
+
+
+def _status_code(raw_reply: bytes) -> int:
+    head = raw_reply.split(b"\r\n", 1)[0].decode("ascii", "replace")
+    parts = head.split(" ")
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else -1
+
+
+def _many_entry_zip(count: int, spoof_eocd_count: int | None = None) -> bytes:
+    local = bytearray()
+    central = bytearray()
+    for index in range(count):
+        name = f"e{index}.txt".encode("ascii")
+        offset = len(local)
+        local += struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0, 0, 0, 0, len(name), 0) + name
+        central += struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50, 20, 20, 0, 0, 0, 0, 0, 0, 0, len(name), 0, 0, 0, 0, 0, offset,
+        ) + name
+    reported = count if spoof_eocd_count is None else spoof_eocd_count
+    eocd = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, reported & 0xFFFF, reported & 0xFFFF, len(central), len(local), 0)
+    return bytes(local + central + eocd)
+
+
+class SecurityLimitTests(unittest.TestCase):
+    def _fake_handler(self, headers: dict[str, str], body: bytes):
+        class FakeHandler:
+            def __init__(self) -> None:
+                self.headers = headers
+                self.rfile = io.BytesIO(body)
+        return FakeHandler()
+
+    def test_box17_chunked_negative_and_malformed_sizes_are_400_without_overreading(self):
+        big_tail = b"A" * (2 << 20)
+        bad_lines = [
+            b"-1\r\n" + big_tail,
+            b"-5\r\n" + big_tail,
+            b"-ff\r\n" + big_tail,
+            b"+5\r\nhello\r\n0\r\n\r\n",
+            b"0x5\r\nhello\r\n0\r\n\r\n",
+            b"1_0\r\n" + b"A" * 16 + b"\r\n0\r\n\r\n",
+            b" 5\r\nhello\r\n0\r\n\r\n",
+            b"\t5\r\nhello\r\n0\r\n\r\n",
+            b"5 \r\nhello\r\n0\r\n\r\n",
+            b"0" * 17 + b"\r\n",
+            b"1" + b"0" * 16 + b"\r\n",
+            b"5\nhello\n0\n\n",
+            b"5\r\nhello\n0\r\n\r\n",
+            b"5\r\nhelloXX0\r\n\r\n",
+            b"5\r\nhel",
+        ]
+        for payload in bad_lines:
+            with self.subTest(prefix=payload[:24]):
+                handler = self._fake_handler({"Transfer-Encoding": "chunked"}, payload)
+                with self.assertRaises(HttpError) as caught:
+                    core._read_body(handler, 1024)
+                self.assertEqual(caught.exception.status, 400)
+                self.assertLessEqual(handler.rfile.tell(), 1024)
+
+        with core.running(tika.SERVICE, backend.MockBackend(), limit=1024) as srv:
+            host, port = srv.server.server_address[:2]
+            for line in (b"-1", b"-ff", b"+5", b"0x5", b"1_0", b"0" * 17):
+                with self.subTest(http_chunk=line):
+                    req = (
+                        b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                        b"Transfer-Encoding: chunked\r\n\r\n" + line + b"\r\n" + b"A" * 4096
+                    )
+                    self.assertEqual(_status_code(_raw_http(host, port, req)), 400)
+
+    def test_box17_chunked_oversized_and_extension_tricks_are_rejected(self):
+        oversized = [
+            b"401\r\n" + b"A" * 4096,
+            b"ffffffffffffffff\r\n" + b"A" * 4096,
+            b"200\r\n" + b"A" * 512 + b"\r\n201\r\n" + b"B" * 4096,
+        ]
+        for payload in oversized:
+            with self.subTest(prefix=payload[:20]):
+                handler = self._fake_handler({"Transfer-Encoding": "chunked"}, payload)
+                with self.assertRaises(HttpError) as caught:
+                    core._read_body(handler, 1024)
+                self.assertEqual(caught.exception.status, 413)
+                self.assertLessEqual(handler.rfile.tell(), 600)
+
+        bad_extensions = [
+            b"5;" + b"a" * 2048 + b"\r\nhello\r\n0\r\n\r\n",
+            b"5;\r\nhello\r\n0\r\n\r\n",
+            b"5 ;ext=1\r\nhello\r\n0\r\n\r\n",
+            b"5;ext=1\r0\r\n\r\n",
+            b"5;ext=\x001\r\nhello\r\n0\r\n\r\n",
+            b'5;ext="unclosed\r\nhello\r\n0\r\n\r\n',
+            b"5\r\nhello\r\n0\r\n" + (b"X-Pad: " + b"z" * 200 + b"\r\n") * 50 + b"\r\n",
+            b"5\r\nhello\r\n0\r\n" + (b"X-Pad: 1\r\n" * 80) + b"\r\n",
+            b"5\r\nhello\r\n0\r\n",
+        ]
+        for payload in bad_extensions:
+            with self.subTest(ext=payload[:24]):
+                handler = self._fake_handler({"Transfer-Encoding": "chunked"}, payload)
+                with self.assertRaises(HttpError) as caught:
+                    core._read_body(handler, 1024)
+                self.assertEqual(caught.exception.status, 400)
+
+        valid_cases = [
+            b"5;ext=val;flag\r\nhello\r\n0\r\n\r\n",
+            b'5;k="v\\"1"\r\nhello\r\n0\r\nX-Checksum: ok\r\n\r\n',
+        ]
+        for payload in valid_cases:
+            with self.subTest(valid=payload[:24]):
+                handler = self._fake_handler({"Transfer-Encoding": "chunked"}, payload)
+                self.assertEqual(core._read_body(handler, 1024), b"hello")
+
+    def test_box17_content_length_and_transfer_encoding_validation(self):
+        for raw_len in ("\u00b2", "-1", "+5", "1_0", ""):
+            with self.subTest(content_length=raw_len):
+                handler = self._fake_handler({"Content-Length": raw_len}, b"hello")
+                with self.assertRaises(HttpError) as caught:
+                    core._read_body(handler, 1024)
+                self.assertEqual(caught.exception.status, 400)
+
+        huge = self._fake_handler({"Content-Length": "9" * 5000}, b"")
+        with self.assertRaises(HttpError) as caught:
+            core._read_body(huge, 1024)
+        self.assertEqual(caught.exception.status, 413)
+
+        truncated = self._fake_handler({"Content-Length": "100"}, b"short")
+        with self.assertRaises(HttpError) as caught:
+            core._read_body(truncated, 1024)
+        self.assertEqual(caught.exception.status, 400)
+
+        with core.running(tika.SERVICE, backend.MockBackend(), limit=1024) as srv:
+            host, port = srv.server.server_address[:2]
+            te_and_cl = (
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                b"Transfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+            )
+            self.assertEqual(_status_code(_raw_http(host, port, te_and_cl)), 400)
+
+            dup_cl = (
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: 5\r\nContent-Length: 5\r\n\r\nhello"
+            )
+            self.assertEqual(_status_code(_raw_http(host, port, dup_cl)), 400)
+
+            bad_te = (
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                b"Transfer-Encoding: gzip\r\n\r\nhello"
+            )
+            self.assertEqual(_status_code(_raw_http(host, port, bad_te)), 400)
+
+            superscript_cl = (
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: \xb2\r\n\r\nhi"
+            )
+            self.assertEqual(_status_code(_raw_http(host, port, superscript_cl)), 400)
+
+            huge_headers = (
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\n"
+                + (b"X-Pad: " + b"a" * 4000 + b"\r\n") * 20
+                + b"\r\n"
+            )
+            self.assertEqual(_status_code(_raw_http(host, port, huge_headers)), 431)
+
+        with core.running(unstructured.SERVICE, backend.MockBackend()) as srv:
+            reply = Client(srv.url).multipart(
+                unstructured.GENERAL,
+                [("files", "a.md", "text/markdown", b"# Hi\n")],
+                [("chunking_strategy", "basic"), ("max_characters", "\u00b2")],
+            )
+            self.assertEqual(reply.status, 422)
+
+    def test_box18_slow_headers_and_slow_body_time_out_with_408(self):
+        with core.running(tika.SERVICE, backend.MockBackend(), read_timeout=0.3) as srv:
+            host, port = srv.server.server_address[:2]
+
+            started = time.monotonic()
+            slow_headers = _raw_http(host, port, b"PUT /tika HTTP/1.1\r\nHost: x\r\n", timeout=2.0)
+            self.assertEqual(_status_code(slow_headers), 408)
+            self.assertLess(time.monotonic() - started, 1.5)
+
+            started = time.monotonic()
+            slow_body = _raw_http(
+                host, port,
+                b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\nabc",
+                timeout=2.0,
+            )
+            self.assertEqual(_status_code(slow_body), 408)
+            self.assertLess(time.monotonic() - started, 1.5)
+
+            started = time.monotonic()
+            reply = b""
+            with socket.create_connection((host, port), timeout=2.0) as sock:
+                sock.settimeout(2.0)
+                sock.sendall(
+                    b"PUT /tika HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: 50\r\n\r\n"
+                )
+                for _ in range(20):
+                    try:
+                        sock.sendall(b"a")
+                    except OSError:
+                        break
+                    time.sleep(0.05)
+                with contextlib.suppress(TimeoutError, OSError):
+                    while chunk := sock.recv(4096):
+                        reply += chunk
+            self.assertEqual(_status_code(reply), 408)
+            self.assertLess(time.monotonic() - started, 2.0)
+
+            normal = Client(srv.url).request("PUT", "/tika", b"hello", {"Content-Type": "text/plain"})
+            self.assertEqual(normal.status, 200)
+
+    def test_box18_connection_cap_returns_503_and_recovers(self):
+        with core.running(tika.SERVICE, backend.MockBackend(), max_connections=4, read_timeout=0.4) as srv:
+            host, port = srv.server.server_address[:2]
+            held = []
+            try:
+                for _ in range(4):
+                    sock = socket.create_connection((host, port), timeout=2.0)
+                    sock.sendall(b"PUT /tika HTTP/1.1\r\nHost: x\r\n")
+                    held.append(sock)
+                time.sleep(0.05)
+
+                started = time.monotonic()
+                overflow_statuses = []
+                for _ in range(12):
+                    reply = _raw_http(host, port, b"GET /tika HTTP/1.1\r\nHost: x\r\n\r\n", timeout=1.0)
+                    overflow_statuses.append(_status_code(reply))
+                self.assertLess(time.monotonic() - started, 0.35)
+                self.assertTrue(all(code == 503 for code in overflow_statuses), overflow_statuses)
+
+                held_statuses = []
+                for sock in held:
+                    sock.settimeout(1.5)
+                    raw = b""
+                    with contextlib.suppress(TimeoutError, OSError):
+                        while chunk := sock.recv(4096):
+                            raw += chunk
+                    held_statuses.append(_status_code(raw))
+                self.assertTrue(all(code == 408 for code in held_statuses), held_statuses)
+            finally:
+                for sock in held:
+                    sock.close()
+
+            normal = Client(srv.url).request("GET", "/tika")
+            self.assertEqual(normal.status, 200)
+
+    def test_box18_output_cap_rejects_oversized_stdout_file_and_response(self):
+        folder = temporary_folder(self)
+        bomb = stub_program(
+            folder,
+            "if '-o' in args:\n"
+            "    open(args[args.index('-o') + 1], 'wb').write(b'X' * 65536)\n"
+            "else:\n"
+            "    sys.stdout.buffer.write(b'Y' * 65536)\n"
+            "    sys.stdout.buffer.flush()\n",
+        )
+        cli = backend.CliBackend(bomb, max_output=4096)
+        upload = Upload("files", "a.md", "text/markdown", b"# Hi\n")
+        with self.assertRaises(backend.OutputTooLarge):
+            cli.read(upload, backend.BY_MIME["text/markdown"])
+        with self.assertRaises(backend.OutputTooLarge):
+            cli.convert([upload], backend.BY_MIME["text/markdown"], "pdf")
+
+        with core.running(tika.SERVICE, cli, max_output=4096) as srv:
+            reply = Client(srv.url).request("PUT", "/tika", b"# Hi\n", {"Content-Type": "text/markdown"})
+            self.assertEqual(reply.status, 413)
+
+        with core.running(tika.SERVICE, backend.MockBackend(), max_output=64) as srv:
+            reply = Client(srv.url).request("PUT", "/tika", b"word " * 40, {"Content-Type": "text/plain"})
+            self.assertEqual(reply.status, 413)
+
+        with core.running(gotenberg.SERVICE, backend.MockBackend(), limit=2048) as srv:
+            html_doc = (b"<html><body>" + b'<img src="dot.png">' * 200 + b"</body></html>")
+            reply = Client(srv.url).multipart(
+                gotenberg.HTML_PAGE,
+                [("files", "index.html", "text/html", html_doc), ("files", "dot.png", "image/png", fixtures.PNG)],
+            )
+            self.assertEqual(reply.status, 413)
+
+    def test_box18_zip_entry_cap_blocks_many_entry_archives(self):
+        big_zip = _many_entry_zip(backend.MAX_ZIP_ENTRIES + 1)
+        spoofed_zip = _many_entry_zip(backend.MAX_ZIP_ENTRIES + 1, spoof_eocd_count=1)
+        for label, archive in (("honest-eocd", big_zip), ("spoofed-eocd", spoofed_zip)):
+            with self.subTest(label):
+                self.assertEqual(backend.sniff(archive), "application/zip")
+                self.assertFalse(backend._zip_within_limits(archive))
+
+        folder = temporary_folder(self)
+        cli = backend.CliBackend(stub_program(folder, WRITE_OUTPUT))
+        with core.running(tika.SERVICE, cli) as srv:
+            reply = Client(srv.url).request(
+                "PUT", "/tika", big_zip,
+                {"Content-Type": DOCX, "Content-Disposition": 'attachment; filename="bomb.docx"'},
+            )
+            self.assertEqual(reply.status, 422)
+        self.assertFalse((folder / "calls.jsonl").exists())
+
+        with core.running(tika.SERVICE, backend.MockBackend()) as srv:
+            reply = Client(srv.url).request(
+                "PUT", "/tika", big_zip,
+                {"Content-Type": DOCX, "Content-Disposition": 'attachment; filename="bomb.docx"'},
+            )
+            self.assertEqual(reply.status, 422)
+
+
 
 def temporary_folder(test: unittest.TestCase) -> Path:
     folder = Path(tempfile.mkdtemp(prefix="compat-test-"))
@@ -629,6 +943,12 @@ class ServerTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
             server.main(["--mode", "tika"])
         self.assertEqual(caught.exception.code, 2)
+
+    def test_invalid_limit_flags_exit_2(self):
+        for flag in ("--max-body-bytes", "--max-output-bytes", "--max-connections", "--read-timeout"):
+            with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                server.main(["--selftest", flag, "0"])
+            self.assertEqual(caught.exception.code, 2)
 
 
 REPORT = {

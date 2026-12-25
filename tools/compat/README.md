@@ -15,6 +15,9 @@ python3 -B tools/compat/server.py --mode all --weavon target/release/weavon
 | `--host HOST` | The address to listen on. Use `0.0.0.0` in a container. |
 | `--port P` | The port of the shim. With `--mode all`, the shims use P, P+1, P+2 and P+3 in the order of the routes table. Port 0 gives each shim a free port. |
 | `--max-body-bytes N` | The largest request body. The default is `67108864`. A larger body gets status 413. |
+| `--max-output-bytes N` | The largest output from `weavon` or in an HTTP response. The default is `67108864`. A larger output gets status 413. |
+| `--max-connections N` | The largest number of concurrent open connections per shim. The default is `64`. Extra connections get status 503. |
+| `--read-timeout SECONDS` | The time limit to read request headers and body. The default is `15`. Slow requests get status 408. |
 | `--timeout SECONDS` | The time limit of one `weavon` run. The default is 120. When a run passes the limit, the shim answers 503. |
 
 ## Run the contract suites
@@ -56,7 +59,7 @@ The exit code is 0 when each receipt and each scorecard conforms. It is 1 when o
 - Every conversion and AST run passes `--sandbox`. For a PDF upload, the shim runs `--sandbox -f pdf -t json` first to parse the PDF and read metadata. It then runs `weavon extract --stream -f pdf --timeout SECONDS -- ./FILE` with `WEAVON_OFFLINE=1` to read page boxes and block locators. `weavon extract` does not accept `--sandbox` yet. Adding `weavon extract --sandbox` is a v0.4 prerequisite. The `extract --stream` path disables network access, loads no config or Lua filters, and enforces `--timeout`. It also rejects URLs, `--allow-network`, and `--ocr`, and opens only the input regular file without following symbolic links.
 - The Gotenberg HTML and Markdown routes put each uploaded asset into the page as a `data:` URI. So `weavon` reads no file other than its input.
 - Each reply has `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: no-store`.
-- The shim reads the request body before it runs a route. When it answers before it reads the body, for example with 404, 405 or 413, it closes the connection.
+- The shim reads the request body before it runs a route. When it answers before it reads the body, for example with 400, 404, 405, 408, 413 or 431, it closes the connection. Chunked requests accept only hexadecimal chunk sizes up to 16 digits with CRLF framing, reject oversized chunks before reading chunk data, and cap chunk header lines, trailers, header bytes, response outputs, open connections and ZIP archive entries.
 - The type of an input comes from its magic bytes first, then from its file name, then from its declared type.
 - A `weavon` run that fails gets 400 from Gotenberg and 422 from Tika and Unstructured. docling-serve answers 200 with `"status": "failure"` and an entry in `errors`. A missing program or a run over the time limit gets 503 from each shim.
 - Gotenberg and Tika answer errors as plain text. docling-serve and Unstructured answer errors as JSON with a `detail` string.

@@ -42,7 +42,7 @@ def _options(form: Form) -> Options:
     if chunking not in (None, *CHUNKING):
         raise HttpError(422, f"chunking_strategy must be one of {', '.join(CHUNKING)}")
     raw = (form.value("max_characters") or "500").strip()
-    if not raw.isdigit() or int(raw) < 1:
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 19 or int(raw) < 1:
         raise HttpError(422, "max_characters must be a whole number of 1 or more")
     return Options(coordinates == "true", chunking, int(raw))
 
