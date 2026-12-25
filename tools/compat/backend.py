@@ -198,36 +198,89 @@ def _table_rows(content: list) -> tuple[tuple[str, ...], ...]:
     return tuple(tuple(_text(cell[4]).strip() for cell in row[1]) for row in rows)
 
 
-def _blocks(nodes: list, pointer: str) -> Iterator[Block]:
+def _metadata(ast: Mapping[str, object]) -> dict[str, str]:
+    meta = ast.get("meta", {})
+    raw = {key: _meta_text(value) for key, value in meta.items()} if isinstance(meta, dict) else {}
+    return {key: value for key, value in raw.items() if value}
+
+
+def _block_from_node(node: object, where: str, box: Box | None = None, ast_pointer: bool = True) -> Iterator[Block]:
+    if not isinstance(node, dict):
+        return
+    kind, content = node.get("t"), node.get("c")
+    if kind == "Header":
+        yield Block(Kind.TITLE, _text(content[2]).strip(), where, level=content[0], box=box)
+    elif kind in ("Para", "Plain", "LineBlock", "CodeBlock", "DefinitionList"):
+        if text := _text(content).strip():
+            yield Block(Kind.NARRATIVE, text, where, box=box)
+    elif kind in ("BulletList", "OrderedList"):
+        items = content if kind == "BulletList" else content[1]
+        base = (f"{where}/c" if kind == "BulletList" else f"{where}/c/1") if ast_pointer else where
+        for number, item in enumerate(items):
+            if text := " ".join(_text(block).strip() for block in item).strip():
+                yield Block(Kind.LIST_ITEM, text, f"{base}/{number}", box=box)
+    elif kind == "Table":
+        rows = _table_rows(content)
+        yield Block(Kind.TABLE, "\n".join(" ".join(row) for row in rows), where, rows=rows, box=box)
+    elif kind == "BlockQuote":
+        yield from _blocks(content, f"{where}/c" if ast_pointer else where, box, ast_pointer)
+    elif kind == "Div":
+        yield from _blocks(content[1], f"{where}/c/1" if ast_pointer else where, box, ast_pointer)
+    elif kind == "Figure":
+        yield from _blocks(content[2], f"{where}/c/2" if ast_pointer else where, box, ast_pointer)
+
+
+def _blocks(nodes: list, pointer: str, box: Box | None = None, ast_pointer: bool = True) -> Iterator[Block]:
     for index, node in enumerate(nodes):
-        where = f"{pointer}/{index}"
-        kind, content = node.get("t"), node.get("c")
-        if kind == "Header":
-            yield Block(Kind.TITLE, _text(content[2]).strip(), where, level=content[0])
-        elif kind in ("Para", "Plain", "LineBlock", "CodeBlock", "DefinitionList"):
-            if text := _text(content).strip():
-                yield Block(Kind.NARRATIVE, text, where)
-        elif kind in ("BulletList", "OrderedList"):
-            items, base = (content, f"{where}/c") if kind == "BulletList" else (content[1], f"{where}/c/1")
-            for number, item in enumerate(items):
-                if text := " ".join(_text(block).strip() for block in item).strip():
-                    yield Block(Kind.LIST_ITEM, text, f"{base}/{number}")
-        elif kind == "Table":
-            rows = _table_rows(content)
-            yield Block(Kind.TABLE, "\n".join(" ".join(row) for row in rows), where, rows=rows)
-        elif kind == "BlockQuote":
-            yield from _blocks(content, f"{where}/c")
-        elif kind == "Div":
-            yield from _blocks(content[1], f"{where}/c/1")
-        elif kind == "Figure":
-            yield from _blocks(content[2], f"{where}/c/2")
+        where = f"{pointer}/{index}" if ast_pointer or len(nodes) > 1 else pointer
+        yield from _block_from_node(node, where, box, ast_pointer)
+
+
+def _stream_box(record: Mapping[str, object]) -> Box | None:
+    bbox = record.get("bbox")
+    if not isinstance(bbox, dict):
+        return None
+    try:
+        page = int(record.get("original_page") or record.get("page") or 0)
+        page_w = float(record["page_w"])
+        page_h = float(record["page_h"])
+        left = float(bbox["l"])
+        top = float(bbox["t"])
+        right = float(bbox["r"])
+        bottom = float(bbox["b"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if page < 1 or page_w <= 0 or page_h <= 0:
+        return None
+    origin = str(record.get("coord_origin", "top-left")).strip().lower()
+    if origin == "bottom-left":
+        top, bottom = page_h - top, page_h - bottom
+    return Box(page, min(left, right), min(top, bottom), max(left, right), max(top, bottom), page_w, page_h)
+
+
+def stream_document(raw: str, mime: str, digest: str, metadata: Mapping[str, str] | None = None) -> Document:
+    blocks: list[Block] = []
+    for line in raw.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            record = json.loads(text)
+        except ValueError:
+            raise ConversionFailed("weavon wrote a JSON line that does not parse") from None
+        if not isinstance(record, dict) or record.get("record") != "block" or record.get("furniture"):
+            continue
+        node = record.get("block")
+        if not isinstance(node, dict):
+            continue
+        locator = str(record.get("locator") or "").removeprefix("./") or f"/blocks/{len(blocks)}"
+        blocks.extend(_block_from_node(node, locator, _stream_box(record), ast_pointer=False))
+    return Document(mime, digest, dict(metadata or {}), tuple(blocks))
 
 
 def ast_document(ast: Mapping[str, object], mime: str, digest: str) -> Document:
-    meta = ast.get("meta", {})
-    metadata = {key: _meta_text(value) for key, value in meta.items()} if isinstance(meta, dict) else {}
     blocks = ast.get("blocks", [])
-    return Document(mime, digest, {key: value for key, value in metadata.items() if value},
+    return Document(mime, digest, _metadata(ast),
                     tuple(_blocks(blocks if isinstance(blocks, list) else [], "/blocks")))
 
 
@@ -283,6 +336,15 @@ class CliBackend:
         with tempfile.TemporaryDirectory(prefix="weavon-compat-") as tmp:
             work = Path(tmp)
             names = self._inputs(work, [upload])
+            if source is PDF:
+                stream_raw = self._run(["extract", "--stream", *names], work / "in")
+                ast_raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
+                try:
+                    ast = json.loads(ast_raw)
+                except ValueError:
+                    raise ConversionFailed("weavon wrote JSON that does not parse") from None
+                return stream_document(stream_raw.decode("utf-8", "replace"), source.mime,
+                                       revision(upload.data), _metadata(ast))
             raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
         try:
             ast = json.loads(raw)

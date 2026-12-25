@@ -7,6 +7,7 @@ import dataclasses
 import http.client
 import io
 import json
+import os
 import shutil
 import socket
 import stat
@@ -170,6 +171,40 @@ class AstTests(unittest.TestCase):
             with self.subTest(block.locator):
                 self.assertIsInstance(node, (dict, list))
 
+    def test_stream_document_extracts_boxes_and_skips_furniture(self):
+        lines = "\n".join(json.dumps(item) for item in [
+            {"record": "page", "page": 1, "original_page": 1, "page_w": 612, "page_h": 792},
+            {"record": "block", "coord_origin": "top-left", "page": 1, "original_page": 2,
+             "bbox": {"l": 72, "t": 100, "r": 240, "b": 124}, "page_w": 612, "page_h": 792,
+             "locator": "./report.pdf#p2/b1", "furniture": False,
+             "block": {"t": "Header", "c": [1, ["", [], []], [{"t": "Str", "c": "Overview"}]]}},
+            {"record": "block", "coord_origin": "bottom-left", "page": 1, "original_page": 2,
+             "bbox": {"l": 72, "t": 650, "r": 300, "b": 630}, "page_w": 612, "page_h": 792,
+             "locator": "./report.pdf#p2/b2", "furniture": False,
+             "block": {"t": "BulletList", "c": [
+                 [{"t": "Plain", "c": [{"t": "Str", "c": "alpha"}]}],
+                 [{"t": "Plain", "c": [{"t": "Str", "c": "beta"}]}],
+             ]}},
+            {"record": "block", "coord_origin": "top-left", "page": 1, "original_page": 2,
+             "bbox": {"l": 300, "t": 750, "r": 312, "b": 762}, "page_w": 612, "page_h": 792,
+             "locator": "./report.pdf#p2", "furniture": True,
+             "block": {"t": "Div", "c": [["", ["running-footer"], []], [{"t": "Plain", "c": [{"t": "Str", "c": "2"}]}]]}},
+        ])
+        doc = backend.stream_document(lines, "application/pdf", "sha256:aa", {"title": "Report"})
+        self.assertEqual(doc.metadata, {"title": "Report"})
+        self.assertEqual([(b.kind, b.text, b.locator) for b in doc.blocks], [
+            (Kind.TITLE, "Overview", "report.pdf#p2/b1"),
+            (Kind.LIST_ITEM, "alpha", "report.pdf#p2/b2/0"),
+            (Kind.LIST_ITEM, "beta", "report.pdf#p2/b2/1"),
+        ])
+        self.assertEqual(doc.blocks[0].box, backend.Box(2, 72.0, 100.0, 240.0, 124.0, 612.0, 792.0))
+        self.assertEqual(doc.blocks[1].box, backend.Box(2, 72.0, 142.0, 300.0, 162.0, 612.0, 792.0))
+        self.assertEqual(doc.blocks[2].box, doc.blocks[1].box)
+
+    def test_stream_document_rejects_bad_json(self):
+        with self.assertRaises(ConversionFailed):
+            backend.stream_document("not-json\n", "application/pdf", "sha256:aa")
+
 
 class CliBackendTests(unittest.TestCase):
     def setUp(self):
@@ -189,6 +224,28 @@ class CliBackendTests(unittest.TestCase):
         for call in (first, second):
             self.assertEqual(call["files"], ["-o.md"])
             self.assertFalse(Path(call["cwd"]).exists())
+
+    def test_pdf_read_uses_extract_stream_and_keeps_metadata(self):
+        body = (
+            "if args[:2] == ['extract', '--stream']:\n"
+            "    print(json.dumps({'record': 'block', 'coord_origin': 'top-left', 'page': 1, 'original_page': 1,\n"
+            "                      'bbox': {'l': 72, 't': 62, 'r': 220, 'b': 80}, 'page_w': 612, 'page_h': 792,\n"
+            "                      'locator': './probe.pdf#p1/b1', 'furniture': False,\n"
+            "                      'block': {'t': 'Para', 'c': [{'t': 'Str', 'c': 'pdf-body'}]}}))\n"
+            "else:\n"
+            "    print(json.dumps({'meta': {'title': {'t': 'MetaString', 'c': 'PDF Title'}}, 'blocks': []}))\n"
+        )
+        cli = backend.CliBackend(stub_program(self.folder, body))
+        upload = Upload("files", "probe.pdf", "application/pdf", fixtures.pdf())
+        doc = cli.read(upload, backend.PDF)
+        self.assertEqual(doc.metadata, {"title": "PDF Title"})
+        self.assertEqual(len(doc.blocks), 1)
+        self.assertEqual(doc.blocks[0].text, "pdf-body")
+        self.assertEqual(doc.blocks[0].locator, "probe.pdf#p1/b1")
+        self.assertEqual(doc.blocks[0].box, backend.Box(1, 72.0, 62.0, 220.0, 80.0, 612.0, 792.0))
+        first, second = calls(self.folder)
+        self.assertEqual(first["args"], ["extract", "--stream", "./probe.pdf"])
+        self.assertEqual(second["args"], ["--sandbox", "-f", "pdf", "-t", "json", "./probe.pdf"])
 
     def test_a_failed_run_is_a_conversion_failure(self):
         cli = backend.CliBackend(stub_program(self.folder, "sys.stderr.write('error: bad input\\n'); sys.exit(3)\n"))
@@ -264,11 +321,11 @@ class ContractTests(unittest.TestCase):
                      "docx-to-text", "odt-to-text", "pdf-to-text", "type-from-content-disposition", "meta-json",
                      "rmeta-text", "rmeta-json", "untrusted-content-headers", "broken-docx-422"},
             "docling": {"file-markdown-by-default", "file-all-formats", "file-docx-to-md", "file-odt-to-html",
-                        "file-pdf-to-text", "source-base64-file", "source-legacy-file-sources",
-                        "broken-docx-is-a-failure-result"},
+                        "file-pdf-to-text", "file-pdf-json-provenance", "source-base64-file",
+                        "source-legacy-file-sources", "broken-docx-is-a-failure-result"},
             "unstructured": {"element-types", "element-fields-and-provenance", "element-ids-stable",
-                             "coordinates-when-present", "no-coordinates-by-default", "chunking-by-title",
-                             "chunking-basic", "docx-elements", "odt-elements", "pdf-elements",
+                             "coordinates-when-present", "pdf-coordinates", "no-coordinates-by-default",
+                             "chunking-by-title", "chunking-basic", "docx-elements", "odt-elements", "pdf-elements",
                              "many-files-give-many-lists", "untrusted-content-headers", "broken-docx-422"},
         }
         for service in SERVICES:
@@ -374,6 +431,53 @@ class ServiceTests(unittest.TestCase):
                 reply = client.request("POST", docling_serve.SOURCE, body, {"Content-Type": "application/json"})
                 self.assertIn(reply.status, (400, 403))
         self.assertEqual(recorder.calls, [])
+
+    def test_cli_backend_wires_pdf_boxes_and_keeps_non_pdf_boxless(self):
+        folder = temporary_folder(self)
+        body = (
+            "if args[:2] == ['extract', '--stream']:\n"
+            "    print(json.dumps({'record': 'block', 'coord_origin': 'top-left', 'page': 1, 'original_page': 2,\n"
+            "                      'bbox': {'l': 72, 't': 100, 'r': 280, 'b': 120}, 'page_w': 612, 'page_h': 792,\n"
+            "                      'locator': './probe.pdf#p2/b1', 'furniture': False,\n"
+            "                      'block': {'t': 'Para', 'c': [{'t': 'Str', 'c': 'boxed'}]}}))\n"
+            "else:\n"
+            "    print(json.dumps({'blocks': [{'t': 'Para', 'c': [{'t': 'Str', 'c': 'plain'}]}]}))\n"
+        )
+        engine = backend.CliBackend(stub_program(folder, body))
+        u_client = self.serve(unstructured.SERVICE, engine)
+        d_client = self.serve(docling_serve.SERVICE, engine)
+
+        u_pdf = u_client.multipart(unstructured.GENERAL, [("files", "probe.pdf", "application/pdf", fixtures.pdf())],
+                                   [("coordinates", "true")])
+        self.assertEqual(u_pdf.status, 200)
+        meta = u_pdf.json()[0]["metadata"]
+        self.assertEqual(meta["page_number"], 2)
+        self.assertEqual(meta["weavon_locator"], "probe.pdf#p2/b1")
+        self.assertEqual(meta["coordinates"], {
+            "points": [[72.0, 100.0], [72.0, 120.0], [280.0, 120.0], [280.0, 100.0]],
+            "system": "PixelSpace", "layout_width": 612.0, "layout_height": 792.0,
+        })
+
+        d_pdf = d_client.multipart(docling_serve.FILE, [("files", "probe.pdf", "application/pdf", fixtures.pdf())],
+                                   [("to_formats", "json")])
+        tree = d_pdf.json()["document"]["json_content"]
+        self.assertEqual(tree["pages"], {"2": {"page_no": 2, "size": {"width": 612.0, "height": 792.0}}})
+        self.assertEqual(tree["texts"][0]["prov"], [{
+            "page_no": 2,
+            "bbox": {"l": 72.0, "t": 100.0, "r": 280.0, "b": 120.0, "coord_origin": "TOPLEFT"},
+            "charspan": [0, 5],
+        }])
+
+        u_md = u_client.multipart(unstructured.GENERAL, [("files", "a.md", "text/markdown", b"# A\n")],
+                                  [("coordinates", "true")])
+        self.assertNotIn("coordinates", u_md.json()[0]["metadata"])
+        self.assertNotIn("page_number", u_md.json()[0]["metadata"])
+
+        d_md = d_client.multipart(docling_serve.FILE, [("files", "a.md", "text/markdown", b"# A\n")],
+                                  [("to_formats", "json")])
+        md_tree = d_md.json()["document"]["json_content"]
+        self.assertEqual(md_tree["pages"], {})
+        self.assertEqual(md_tree["texts"][0]["prov"], [])
 
     def test_upload_names_with_folders_stay_in_the_work_folder(self):
         folder = Path(tempfile.mkdtemp(prefix="compat-test-"))
@@ -562,6 +666,91 @@ class ProofCollectorTests(unittest.TestCase):
         for path in (folder / "missing.json", folder / "no-suites.json"):
             with self.subTest(path.name), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(quiet(proof_collector.main, ["--report", str(path), "--scorecards"])[0], 2)
+
+
+WEAVON_BIN = os.environ.get("WEAVON_BIN")
+
+
+@unittest.skipUnless(WEAVON_BIN and Path(WEAVON_BIN).is_file(), "set WEAVON_BIN to run live PDF provenance tests")
+class LivePdfProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = backend.CliBackend(WEAVON_BIN)
+
+    def _build_pdf(self, markdown: str) -> bytes:
+        upload = Upload("files", "multi.md", "text/markdown", markdown.encode("utf-8"))
+        return self.engine.convert([upload], backend.BY_MIME["text/markdown"], "pdf")
+
+    def test_pdf_emits_real_unstructured_coordinates_and_docling_provenance(self):
+        sections = "\n\n".join(
+            f"## Section {n}\n\nParagraph {n} carries enough words to push later sections onto a second page."
+            for n in range(1, 28)
+        )
+        pdf_bytes = self._build_pdf(f"---\ntitle: Live Probe\nauthor: Alice\n---\n\n{sections}\n")
+        with core.running(unstructured.SERVICE, self.engine) as u_srv:
+            reply = Client(u_srv.url).multipart(
+                unstructured.GENERAL,
+                [("files", "live.pdf", "application/pdf", pdf_bytes)],
+                [("coordinates", "true")],
+            )
+            self.assertEqual(reply.status, 200, reply.text())
+            elements = reply.json()
+            self.assertGreater(len(elements), 10)
+            pages_seen = {item["metadata"]["page_number"] for item in elements}
+            self.assertGreaterEqual(len(pages_seen), 2)
+            for item in elements:
+                box = item["metadata"]["coordinates"]
+                self.assertEqual(box["system"], "PixelSpace")
+                self.assertGreater(box["layout_width"], 0)
+                self.assertGreater(box["layout_height"], 0)
+                pts = box["points"]
+                self.assertEqual(len(pts), 4)
+                self.assertLessEqual(pts[0][0], pts[2][0])
+                self.assertLessEqual(pts[0][1], pts[2][1])
+                self.assertIn("#p", item["metadata"]["weavon_locator"])
+
+        with core.running(docling_serve.SERVICE, self.engine) as d_srv:
+            reply = Client(d_srv.url).multipart(
+                docling_serve.FILE,
+                [("files", "live.pdf", "application/pdf", pdf_bytes)],
+                [("to_formats", "json"), ("page_range", "2"), ("page_range", "2")],
+            )
+            self.assertEqual(reply.status, 200, reply.text())
+            tree = reply.json()["document"]["json_content"]
+            self.assertEqual(list(tree["pages"]), ["2"])
+            self.assertGreater(len(tree["texts"]), 0)
+            for item in tree["texts"]:
+                self.assertEqual(len(item["prov"]), 1)
+                prov = item["prov"][0]
+                self.assertEqual(prov["page_no"], 2)
+                bbox = prov["bbox"]
+                self.assertEqual(bbox["coord_origin"], "TOPLEFT")
+                self.assertLessEqual(bbox["l"], bbox["r"])
+                self.assertLessEqual(bbox["t"], bbox["b"])
+                self.assertEqual(prov["charspan"], [0, len(item["text"])])
+
+    def test_non_pdf_keeps_clean_boxless_fallback(self):
+        md = fixtures.MARKDOWN.encode("utf-8")
+        with core.running(unstructured.SERVICE, self.engine) as u_srv:
+            reply = Client(u_srv.url).multipart(
+                unstructured.GENERAL,
+                [("files", "probe.md", "text/markdown", md)],
+                [("coordinates", "true")],
+            )
+            self.assertEqual(reply.status, 200)
+            for item in reply.json():
+                self.assertNotIn("coordinates", item["metadata"])
+                self.assertNotIn("page_number", item["metadata"])
+
+        with core.running(docling_serve.SERVICE, self.engine) as d_srv:
+            reply = Client(d_srv.url).multipart(
+                docling_serve.FILE,
+                [("files", "probe.md", "text/markdown", md)],
+                [("to_formats", "json")],
+            )
+            self.assertEqual(reply.status, 200)
+            tree = reply.json()["document"]["json_content"]
+            self.assertEqual(tree["pages"], {})
+            self.assertTrue(all(item["prov"] == [] for item in tree["texts"]))
 
 
 if __name__ == "__main__":

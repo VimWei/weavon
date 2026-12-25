@@ -37,7 +37,7 @@ The output has one line for each suite and one `FAIL` line for each failed check
 python3 -B tools/compat/proof_collector.py --report selftest.json --out receipts
 ```
 
-The collector makes one receipt for each suite of the report. The gate of a receipt is `compat-SERVICE`. The collector checks each receipt against `site/data/proof.schema.json` with the validator of `tools/site/site_proof.py`. Each eval scorecard must match the same schema. The scorecards are the JSON files in `spec/proof/`, or in the paths after `--scorecards`.
+The collector makes one receipt for each suite of the report. The gate of a receipt is `compat-SERVICE`. The collector checks each receipt against `site/data/proof.schema.json` with the validator of `tools/site/site_proof.py`. Pass scorecard JSON files with `--scorecards`, or omit it to check any scorecard files in the default `spec/proof` folder when that folder exists.
 
 The exit code is 0 when each receipt and each scorecard conforms. It is 1 when one does not, and then `--out` writes no file. It is 2 when an input file cannot be read.
 
@@ -69,7 +69,7 @@ The exit code is 0 when each receipt and each scorecard conforms. It is 1 when o
 
 ## Limits
 
-- The `weavon` program gives no page box for a block. So with the `weavon` backend, Unstructured elements have no `coordinates` and no `page_number`, and docling `json_content` items have an empty `prov`. The mock backend gives each block a box.
+- For PDF inputs, the `weavon` backend reads page boxes and block locators from `weavon extract --stream`. Unstructured elements include `page_number` and `coordinates` when requested, and docling `json_content` items include `prov`, `pages`, and `page_range` filtering. Non-paginated formats such as Markdown and DOCX carry no page box under the `weavon` backend, so Unstructured omits `coordinates` and `page_number` and docling emits an empty `prov`. The mock backend assigns synthetic boxes to every block.
 - docling-serve accepts `do_ocr` and ignores it, because Weavon reads the text layer. `page_range` removes the `json_content` items that have a page outside the range. The other outputs hold the whole document.
 - docling-serve takes one file in each request.
 - `PUT /rmeta/json` puts the blocks into `X-TIKA:content` as a JSON list of `type`, `text` and `weavon_locator`. `PUT /rmeta` and `PUT /rmeta/html` give HTML, not the XHTML of Tika.
