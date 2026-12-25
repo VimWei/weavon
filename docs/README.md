@@ -26,7 +26,7 @@ first.
 | --- | --- |
 | [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->71<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
 | [`ADR.md`](ADR.md) | Architecture decision records through ADR 41 |
-| [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, and errors |
+| [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, errors, and revisions and anchors |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
 
 ## Verification, testing, and benchmarks

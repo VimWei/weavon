@@ -1,6 +1,6 @@
 # 0012. Revisions and anchors
 
-Status. Proposed. Recorded on 2026-12-14. It binds the locators of [0002](0002-locators.md) to a revision of the source, and it adds the receipt of an edit. It changes no rule and no test vector of 0002. The owner must accept it before it binds.
+Status. Accepted. Recorded on 2026-12-14, accepted on 2026-12-25. It binds the locators of [0002](0002-locators.md) to a revision of the source, aligns every wire field with `crates/weavon-core/src/revision.rs` and `crates/weavon-core/src/spine.rs`, and separates non-leaking redaction receipts from edit receipts. It changes no rule and no test vector of 0002.
 
 ## Context
 
@@ -14,69 +14,79 @@ An identifier made from the content does not solve this problem. One such identi
 2. A different edit inserts a third copy of the clause above the two clauses.
 3. The program sends its edit for `HASH/2`. `HASH/2` now names the clause that was first. The text matches the hash, so the check passes, and the edit changes the wrong clause with no error.
 
-When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command and no MCP tool that edited a document at a locator. No output held a revision. Each rule below was the target.
+When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command and no MCP tool that edited a document at a locator. No output held a revision. `crates/weavon-core/src/revision.rs` and `crates/weavon-core/src/spine.rs` now implement `Revision`, `AnalysisId`, `Selection`, `AnchorHint`, `NativeAnchor`, `Receipt`, `EditChange`, `AddressMove`, and `Spine::resolve`. Each rule below binds that wire shape.
 
 ## Decision
 
 ### Revision
 
-1. A revision names one state of one source file as Weavon analyzed it. It has three parts.
+1. A revision names one state of one source file as Weavon analyzed it. It has three fields, defined in `crates/weavon-core/src/revision.rs`.
 
    ```rust
    pub struct Revision {
-       pub source: SourcePath,
-       pub digest: Sha256,
+       pub source_id: String,
+       pub digest: Sha256Digest,
        pub analysis: AnalysisId,
+   }
+
+   pub struct AnalysisId {
+       pub segmentation_version: String,
+       pub fingerprint: Option<Sha256Digest>,
    }
    ```
 
-   - `source` is the path of the file, as the user or the tool call gave it.
-   - `digest` is the SHA-256 of the bytes of the file.
-   - `analysis` is an `AnalysisId`. Two runs with the same `digest` and the same `AnalysisId` give the same blocks, the same block numbers and the same pages.
+   - `source_id` is the identifier of the source, for example the path as the user or the tool call gave it.
+   - `digest` is the `Sha256Digest` of the bytes of the file.
+   - `analysis` is an `AnalysisId`. Two runs with the same `digest` and the same `analysis` give the same blocks, the same block numbers, and the same pages.
 
-2. An `AnalysisId` is a text that a program compares as a whole and does not parse. It changes when the `segmentation_version` of [0003](0003-stability.md) changes. On a format whose pages Weavon computes, for example DOCX, it also changes when the layout code, the font set or the page settings change.
-3. In JSON, a revision has the fields `source`, `source_sha256` and `analysis_id`. `source_sha256` holds 64 lower-case hexadecimal digits.
+2. `AnalysisId` holds `segmentation_version`, a string matching [0003](0003-stability.md), and an optional `fingerprint` (`Option<Sha256Digest>`). Live segmentation versions include `"docx-edit-1"` in `crates/weavon-docx/src/edit.rs`, `"office-edit-1"` in `crates/weavon-office/src/edit/types.rs`, and `"understand-3"` in `crates/weavon-understand/src/lib.rs`. On a format whose pages or blocks depend on extra settings, such as fonts, layout code, page settings, or an optical character recognition model, `fingerprint` records the SHA-256 digest of those settings. Programs compare `analysis` as a value and never parse `segmentation_version`.
+3. In JSON (`Revision::json` in `crates/weavon-core/src/revision.rs`), a revision has the fields `source_id`, `digest`, and `analysis`, in that order. `digest` holds 64 lowercase hexadecimal digits. `analysis` is an object with `segmentation_version`, and `fingerprint` only when present.
+
+   ```json
+   {
+     "source_id": "notes.md",
+     "digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+     "analysis": {
+       "segmentation_version": "1"
+     }
+   }
+   ```
 
 ### Selection
 
-4. A selection is a locator of [0002](0002-locators.md) bound to a revision, with an optional anchor hint.
+4. A selection binds a locator of [0002](0002-locators.md) to a `Revision` and an optional expected content digest in `crates/weavon-core/src/revision.rs`. An optional `AnchorHint` in `crates/weavon-core/src/spine.rs` pairs a `NativeAnchor` with the SHA-256 of the anchored text.
 
    ```rust
    pub struct Selection {
-       pub locator: Locator,
        pub revision: Revision,
-       pub anchor: Option<AnchorHint>,
+       pub locator: Locator,
+       pub expected_digest: Option<Sha256Digest>,
    }
 
    pub struct AnchorHint {
        pub anchor: NativeAnchor,
-       pub content_sha256: Sha256,
-   }
-
-   pub enum NativeAnchor {
-       DocxParagraph { para_id: u32 },
-       PptxShape { slide_id: u32, shape_id: u32 },
-       HtmlId { document: Option<String>, id: String },
-       XlsxName { name: String },
+       pub content_sha256: Sha256Digest,
    }
    ```
 
-5. In JSON, a selection has these fields.
+   `NativeAnchor` in `crates/weavon-core/src/spine.rs` constructs the anchors of rule 10 through validated constructors (`docx_paragraph`, `pptx_shape`, `html_id`, `epub_id`, and `xlsx_name`) and rejects empty or malformed values at construction time.
+
+5. In JSON, a selection nests its revision object and carries these fields.
 
    | Field | Required | JSON type | Content |
    | --- | --- | --- | --- |
    | `locator` | Yes | string | A locator of [0002](0002-locators.md) |
-   | `source_sha256` | On each MCP edit tool, and for a DOCX page | string | The `digest` of the revision |
-   | `analysis_id` | On each MCP edit tool, and for a DOCX page | string | The `AnalysisId` of the revision |
-   | `anchor` | No | object | The anchor hint of rules 10 to 13, with the fields `kind`, `value` and `content_sha256` |
+   | `revision` | On structured edit and resolution calls, and for a DOCX page | object | The revision of rule 3 (`source_id`, `digest`, `analysis`) |
+   | `expected_digest` | No | string | Optional 64-character lowercase SHA-256 digest of the selected part's text |
+   | `anchor` | No | object | The `AnchorHint` of rules 10 to 13 (`AnchorHint::to_json` in `crates/weavon-core/src/spine.rs`), with keys `kind` (`"docx_paragraph"`, `"pptx_shape"`, `"html_id"`, or `"xlsx_name"`), `value`, and `content_sha256` |
 
 6. Each output that prints a locator also prints the revision of that locator. A program stores the two together.
 
 ### Positional locators
 
-7. The forms `pN`, `pN/bM`, `bM`, `hNUMBER` and `SHEET/CELL:CELL` are positional. A positional locator is valid only for the revision of its selection.
-8. Before Weavon reads or changes the place of a selection, it computes the revision of the current file. When the `digest` or the `AnalysisId` differs from the selection, the locator is stale. Weavon refuses it with the error `E_ADDRESS_STALE`, by the diagnostics of [0011](0011-errors.md). The diagnostic has the `loc` of the locator, and its message names the expected and the current SHA-256. Rule 12 gives the one exception.
-9. On the command line, `--expect-sha256 HEX` gives the `digest` of each selection, and `--analysis-id ID` gives the `AnalysisId`. When the command line gives no revision, Weavon binds each locator to the revision that it reads at the start of the run. The receipt of rule 21 names that revision. An MCP edit tool has no such default. Each selection of the call must give `source_sha256` and `analysis_id`.
+7. The forms `pN`, `pN/bM`, `bM`, `hNUMBER`, and `SHEET/CELL:CELL` (and single-cell `SHEET/CELL`) are positional. A positional locator is valid only for the revision of its selection.
+8. Before Weavon reads or changes the place of a selection, `Spine::resolve` in `crates/weavon-core/src/spine.rs` compares the selection's revision against the revision of the current file. When `digest` or `analysis` differs from the selection, the locator is stale. Weavon refuses it with the error `E_ADDRESS_STALE`, by the diagnostics of [0011](0011-errors.md). The diagnostic has the `loc` of the locator, and its message names the expected and current SHA-256 digests and analyses. Rule 12 gives the one exception.
+9. On the command line, `--expect-sha256 HEX` supplies the expected `digest` of the source. When the command line gives no expected digest on a copy write, Weavon binds each locator to the revision that it reads at the start of the run, and the receipt of rule 21 names that revision. An MCP edit tool has no silent default for addressed or in-place edits. Block edits on `weavon mcp` require `expect_sha256` and `analysis_id`, and structured resolution tools require the full `revision` object inside each selection.
 
 ### Native anchors
 
@@ -97,8 +107,8 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 ### DOCX pages
 
 15. A DOCX file has no fixed pages. Rule 9 of [0002](0002-locators.md) stays as it is. Weavon refuses the locator text `notes.docx#p2` alone, and the test vector of that input keeps its result.
-16. A DOCX page is valid only in a selection that gives both `source_sha256` and `analysis_id`. The `AnalysisId` then names the layout code, the font set and the page settings that made the pages, by rule 2. A selection with a DOCX page and no revision is an error.
-17. A DOCX block locator `bM` does not depend on pages. Its `AnalysisId` changes with the `segmentation_version`, and it does not change with the fonts or the layout.
+16. A DOCX page is valid only in a selection that gives a `revision` with both `digest` and `analysis`. For DOCX pages, `analysis.fingerprint` names the digest of the layout code, the font set, and the page settings that produced the pages, by rule 2. A selection with a DOCX page and no revision is an error.
+17. A DOCX block locator `bM` does not depend on pages. Its `analysis` uses `segmentation_version: "docx-edit-1"` (`SEGMENTATION_VERSION` in `crates/weavon-docx/src/edit.rs`) with no layout `fingerprint`, so it does not change with the fonts or the layout.
 
 ### Writes
 
@@ -114,18 +124,75 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
     7. Read the source again at the path that the rename uses. A difference from step 1 gives `E_ADDRESS_STALE`.
     8. Rename the temporary file over the source in one atomic step.
     9. On Unix, sync the folder again by the rule of step 6, and release the lock. The undo copy stays. When this sync fails, the source already holds the result, and Weavon reports the error.
-21. Each edit returns a receipt, the root object `"weavon.receipt"` of [0003](0003-stability.md).
+21. Each edit returns a receipt, the root object `"weavon.receipt"` of [0003](0003-stability.md), implemented by `Receipt`, `EditChange`, and `AddressMove` in `crates/weavon-core/src/revision.rs`.
+
+    ```rust
+    pub struct Receipt {
+        pub base: Revision,
+        pub result: Revision,
+        pub changes: Vec<EditChange>,
+        pub moves: Vec<AddressMove>,
+    }
+
+    pub enum EditChange {
+        Replaced { locator: Locator, before: Sha256Digest, after: Sha256Digest },
+        Inserted { locator: Locator, after: Sha256Digest },
+        Removed { locator: Locator, before: Sha256Digest },
+    }
+
+    pub struct AddressMove {
+        pub old: Locator,
+        pub new: Locator,
+    }
+    ```
 
     | Field | Required | JSON type | Content |
     | --- | --- | --- | --- |
     | `schema`, `schema_version` | Yes | string | `"weavon.receipt"` and `"1.0"` |
-    | `input` | Yes | object | The revision of the source before the edit, by rule 3 |
-    | `output` | Yes | object | The revision of the written file, by rule 3 |
-    | `write` | Yes | string | `"copy"` or `"in_place"` |
-    | `mappings` | Yes | array | One object for each address that changes, with the fields `old` and `new` |
+    | `base` | Yes | object | The revision of the source before the edit, by rule 3 (`source_id`, `digest`, `analysis`) |
+    | `result` | Yes | object | The revision of the written file, by rule 3 (`source_id`, `digest`, `analysis`) |
+    | `changes` | Yes | array | One object per changed part in edit order, with `change` (`"replace"`, `"insert"`, or `"remove"`), `address`, and `before`, `after`, or both |
+    | `moves` | Yes | array | One object per unchanged part whose locator shifted, with non-null `old` and `new` locators |
+    | `write` | No | string | `"copy"` or `"in_place"`, omitted when absent |
 
-22. A mapping has the locator `old` in the input revision and the locator `new` in the output revision. A part that the edit deletes has `new` set to `null`. A part that the edit inserts has `old` set to `null`. A part that moves has both. For example, an insert of one block before block 12 of `notes.md` gives the mapping `{"old": "notes.md#b12", "new": "notes.md#b13"}`, and a mapping for each later block. An address that has no mapping names the same part in both revisions.
+    `Receipt::to_json` in `crates/weavon-core/src/revision.rs` serializes `schema`, `schema_version`, `base`, `result`, `changes`, and `moves` in that exact order on one line.
+
+    ```json
+    {
+      "schema": "weavon.receipt",
+      "schema_version": "1.0",
+      "base": {
+        "source_id": "notes.md",
+        "digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "analysis": { "segmentation_version": "1" }
+      },
+      "result": {
+        "source_id": "notes.md",
+        "digest": "2222222222222222222222222222222222222222222222222222222222222222",
+        "analysis": { "segmentation_version": "1" }
+      },
+      "changes": [
+        {
+          "change": "insert",
+          "address": "notes.md#b12",
+          "after": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "moves": [
+        { "old": "notes.md#b12", "new": "notes.md#b13" }
+      ]
+    }
+    ```
+
+22. `changes` records every edited part with its content digests (`before`, `after`, or both), and `moves` records every unchanged part whose positional locator shifted. A deleted part appears as `{"change": "remove", "address": ..., "before": ...}` in `changes`. An inserted part appears as `{"change": "insert", "address": ..., "after": ...}` in `changes`. A replaced part appears as `{"change": "replace", "address": ..., "before": ..., "after": ...}` in `changes`. Each entry in `moves` carries both `old` in `base` and `new` in `result`. For example, inserting one block before block 12 of `notes.md` adds an `"insert"` entry for `notes.md#b12` in `changes` and `{"old": "notes.md#b12", "new": "notes.md#b13"}` in `moves`, plus one entry in `moves` for each later block. An address absent from `changes` and `moves` names the same unchanged part in both revisions.
 23. Rules 19 and 20 bind each edit that takes a selection. `edit --fmt` takes no selection, so rule 15 of [0001](0001-commands.md) stays as it is for `edit --fmt --in-place`.
+
+### Redaction receipts
+
+24. `redact` never emits `"weavon.receipt"`. [0008](0008-storage-modes.md) already forbids `EditOverlay` for `redact`, and `"weavon.receipt"` records `base.digest` and per-part `before` content digests (`EditChange::Removed` and `EditChange::Replaced`). On a known template, a raw input digest or a per-part `before` hash lets an attacker recover a redacted value by hashing candidate strings offline, and comparing raw input and output byte sizes leaks the exact removed byte length.
+25. Redaction emits its own versioned schema, `"weavon.redaction_receipt"` at version `"1.0"`. A shareable `"weavon.redaction_receipt"` must contain zero raw input digests (`base.digest`, `input_digest`, or `input_digest_sha256`), zero raw input byte sizes, and zero removed text or length counts. It must also contain zero per-target `before` or removed-content hashes, zero pre-redaction geometry, and zero free-text check detail strings.
+    - It records only `output` (`format`, `digest_sha256`, `byte_size`, and `page_count` for PDFs), optional opaque `job_id`, optional caller-keyed `input_commitment_hmac_sha256` (whose secret key is never stored in the receipt), `profile`, `policy`, aggregate closed-enum `counts`, and machine-checked `verification`.
+    - `verification` carries a closed three-state `verdict` (`"passed_width_safe"`, `"passed_layout_preserved_width_unsafe"`, or `"failed"`) and check items with closed-enum `detail_code` values and optional integer counts instead of free text.
 
 ## Reasons
 
@@ -140,7 +207,8 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 - A copy by default keeps the source when an edit is wrong. An agent can make a wrong edit, and the MCP default is the same as the command-line default.
 - The two checks of the SHA-256 find a change by a different program before the write and during the write. The read of the temporary file finds a writer error before the rename.
 - The undo copy is complete before the rename. So an edit that stops at any step leaves the source, or the result with its undo copy. This decides the crash case that the later records of [0001](0001-commands.md) name.
-- Explicit mappings let a program update its stored locators with no knowledge of the block rules of each format.
+- Explicit `changes` and `moves` arrays let a program update its stored locators with no knowledge of the block rules of each format. They also keep per-part content digests separate from positional shifts.
+- A separate non-leaking `"weavon.redaction_receipt"` schema keeps `"weavon.receipt"` useful for ordinary edits without leaking redacted inputs through raw `base.digest`, `before` hashes, input byte sizes, or free-text check messages.
 
 ## Rejected options
 
@@ -154,9 +222,10 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 - **`--in-place` with an optional `--expect-sha256` for an edit with a selection.** A locator from an earlier read could name a different part of a changed file.
 - **A rename with no second read.** A writer error would replace the source with a broken file.
 - **A receipt that gives only the edited address.** Each program would need the shift rules of each format to update its stored locators.
+- **Reusing `"weavon.receipt"` for `redact`.** Its `base.digest` and `before` content hashes enable offline dictionary attacks against redacted fields on known templates.
 
 ## Not decided
 
 - **The default name of the copy.** The owner decides the path that an MCP edit tool writes when the call gives no output path.
-- **A range form of mappings.** An insert near the start of a long document gives one mapping for each later block. The owner decides if a later minor version adds a range form.
+- **A range form of `moves`.** An insert near the start of a long document gives one `AddressMove` for each later block. The owner decides if a later minor version adds a range form.
 - **Symbolic links and file modes.** The later records of [0001](0001-commands.md) name these questions for `--in-place`. This record does not decide them.
