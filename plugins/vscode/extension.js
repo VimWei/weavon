@@ -6,6 +6,8 @@ const vscode = require("vscode");
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { LspClient } = require("./lsp");
+const { PreviewManager } = require("./preview");
 
 // The Weavon input format of each VS Code language.
 const INPUT_FORMATS = Object.freeze({
@@ -44,6 +46,8 @@ const DIFF_FORMATS = Object.freeze([
 const BINARY_EXTENSIONS = new Set(["pdf", "docx", "pptx", "xlsx", "odt", "ods", "epub"]);
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const running = new Set();
+const previewManager = new PreviewManager();
+let activeLsp = null;
 
 function runWeavon(args, { cwd, input, token } = {}) {
   const program = vscode.workspace.getConfiguration("weavon").get("binaryPath") || "weavon";
@@ -489,10 +493,159 @@ async function showFindings(check, collection) {
   else vscode.window.showInformationMessage(check.clean);
 }
 
+function lspRangeToVsCode(range) {
+  const start = range?.start ?? { line: 0, character: 0 };
+  const end = range?.end ?? start;
+  return new vscode.Range(start.line ?? 0, start.character ?? 0, end.line ?? 0, end.character ?? 0);
+}
+
+const LSP_SEVERITIES = Object.freeze({
+  1: vscode.DiagnosticSeverity.Error,
+  2: vscode.DiagnosticSeverity.Warning,
+  3: vscode.DiagnosticSeverity.Information,
+  4: vscode.DiagnosticSeverity.Hint,
+});
+
+function lspDiagnosticToVsCode(diag) {
+  const item = new vscode.Diagnostic(
+    lspRangeToVsCode(diag.range),
+    diag.message ?? "",
+    LSP_SEVERITIES[diag.severity] ?? vscode.DiagnosticSeverity.Warning,
+  );
+  item.source = diag.source || "weavon";
+  if (diag.code !== undefined) item.code = diag.code;
+  return item;
+}
+
+function lspHoverToVsCode(hover) {
+  if (!hover?.contents) return undefined;
+  const raw = Array.isArray(hover.contents) ? hover.contents : [hover.contents];
+  const parts = raw
+    .map((entry) => (typeof entry === "string" ? entry : entry.value ?? ""))
+    .filter((text) => text.length > 0);
+  if (parts.length === 0) return undefined;
+  const content = vscode.MarkdownString ? new vscode.MarkdownString(parts.join("\n\n")) : parts.join("\n\n");
+  const range = hover.range ? lspRangeToVsCode(hover.range) : undefined;
+  return vscode.Hover ? new vscode.Hover(content, range) : { contents: [content], range };
+}
+
+function lspCompletionToVsCode(result) {
+  const list = Array.isArray(result) ? result : result?.items;
+  if (!Array.isArray(list)) return [];
+  return list.map((item) => {
+    const out = vscode.CompletionItem
+      ? new vscode.CompletionItem(item.label, item.kind)
+      : { label: item.label, kind: item.kind };
+    if (item.detail) out.detail = item.detail;
+    if (item.documentation) {
+      out.documentation =
+        typeof item.documentation === "string" ? item.documentation : item.documentation.value ?? "";
+    }
+    if (item.insertText) out.insertText = item.insertText;
+    return out;
+  });
+}
+
+function lspLocationToVsCode(result) {
+  if (!result) return undefined;
+  const toLocation = (loc) => {
+    const uriText = loc.targetUri ?? loc.uri;
+    const range = lspRangeToVsCode(loc.targetSelectionRange ?? loc.targetRange ?? loc.range);
+    const uri = vscode.Uri.parse ? vscode.Uri.parse(uriText) : vscode.Uri.file(uriText.replace(/^file:\/\//, ""));
+    return vscode.Location ? new vscode.Location(uri, range) : { uri, range };
+  };
+  return Array.isArray(result) ? result.map(toLocation) : toLocation(result);
+}
+
+function lspSymbolsToVsCode(symbols) {
+  if (!Array.isArray(symbols)) return [];
+  return symbols.map((sym) => {
+    const range = lspRangeToVsCode(sym.range ?? sym.location?.range);
+    const selectionRange = lspRangeToVsCode(sym.selectionRange ?? sym.range ?? sym.location?.range);
+    const out = vscode.DocumentSymbol
+      ? new vscode.DocumentSymbol(sym.name, sym.detail ?? "", sym.kind ?? 15, range, selectionRange)
+      : { name: sym.name, detail: sym.detail ?? "", kind: sym.kind ?? 15, range, selectionRange, children: [] };
+    out.children = lspSymbolsToVsCode(sym.children);
+    return out;
+  });
+}
+
+function lspPosition(position) {
+  return { line: position.line, character: position.character };
+}
+
 function activate(context) {
   const collection = vscode.languages.createDiagnosticCollection("weavon");
   const injections = vscode.languages.createDiagnosticCollection("weavon-injection");
-  context.subscriptions.push(collection, injections);
+  const lspDiagnostics = vscode.languages.createDiagnosticCollection("weavon-lsp");
+  context.subscriptions.push(collection, injections, lspDiagnostics);
+
+  const lspSelector = Object.keys(INPUT_FORMATS).map((language) => ({ language }));
+
+  const stopLsp = async () => {
+    const current = activeLsp;
+    activeLsp = null;
+    lspDiagnostics.clear?.();
+    if (current) await current.stop();
+  };
+
+  const syncOpenDocuments = (client) => {
+    for (const doc of vscode.workspace.textDocuments ?? []) {
+      if (doc.languageId in INPUT_FORMATS) {
+        client.didOpen({
+          uri: doc.uri.toString(),
+          languageId: doc.languageId,
+          version: doc.version ?? 1,
+          text: doc.getText(),
+        });
+      }
+    }
+  };
+
+  const startLsp = async () => {
+    await stopLsp();
+    const config = vscode.workspace.getConfiguration("weavon");
+    const program = config.get("binaryPath") || "weavon";
+    const folder = workspaceFolder();
+    const rootUri = folder ? vscode.Uri.file(folder).toString() : null;
+    const client = new LspClient({
+      command: program,
+      args: ["lsp", "--stdio"],
+      cwd: folder,
+      rootUri,
+      onNotification: (method, params) => {
+        if (method === "textDocument/publishDiagnostics" && params?.uri) {
+          const uri = vscode.Uri.parse
+            ? vscode.Uri.parse(params.uri)
+            : vscode.Uri.file(params.uri.replace(/^file:\/\//, ""));
+          lspDiagnostics.set(uri, (params.diagnostics ?? []).map(lspDiagnosticToVsCode));
+        }
+      },
+      onError: (error) => {
+        console.error(`weavon lsp error: ${error.message}`);
+      },
+      onExit: () => {
+        if (activeLsp === client) activeLsp = null;
+      },
+    });
+    activeLsp = client;
+    try {
+      await client.start();
+      if (activeLsp === client) syncOpenDocuments(client);
+    } catch (error) {
+      if (activeLsp === client) activeLsp = null;
+      throw error;
+    }
+  };
+
+  const syncLspSetting = () => {
+    const enabled = vscode.workspace.getConfiguration("weavon").get("lsp.enable");
+    if (enabled && !activeLsp) {
+      startLsp().catch((error) => vscode.window.showErrorMessage(error.message));
+    } else if (!enabled && activeLsp) {
+      stopLsp().catch(() => {});
+    }
+  };
 
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -537,6 +690,41 @@ function activate(context) {
         const document = vscode.window.activeTextEditor?.document;
         const folder = document && !document.isUntitled ? path.dirname(document.uri.fsPath) : undefined;
         await openAddressedFile(text, workspaceFolder() ?? folder);
+      }),
+    ),
+    vscode.commands.registerCommand(
+      "weavon.preview",
+      command(async () => {
+        const document = activeDocument();
+        if (document.isUntitled) throw new Error("Save the document before opening a live preview.");
+        if (document.isDirty) {
+          vscode.window.showWarningMessage?.(
+            "The document has unsaved changes. Save it to update the live preview.",
+          );
+        }
+        const config = vscode.workspace.getConfiguration("weavon", document.uri);
+        await previewManager.open({
+          file: document.uri.fsPath,
+          format: config.get("preview.format") || "html",
+          port: config.get("preview.port") ?? 0,
+          openIn: config.get("preview.openIn") || "webview",
+          program: config.get("binaryPath") || "weavon",
+          cwd: path.dirname(document.uri.fsPath),
+          vscode,
+        });
+      }),
+    ),
+    vscode.commands.registerCommand(
+      "weavon.previewStop",
+      command(async () => {
+        previewManager.stopAll();
+      }),
+    ),
+    vscode.commands.registerCommand(
+      "weavon.restartLsp",
+      command(async () => {
+        await startLsp();
+        vscode.window.showInformationMessage("Weavon language server started.");
       }),
     ),
     vscode.commands.registerCommand(
@@ -597,6 +785,9 @@ function activate(context) {
       },
     ),
     vscode.workspace.onDidSaveTextDocument((document) => {
+      if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
+        activeLsp.didSave({ uri: document.uri.toString() });
+      }
       const enabled = vscode.workspace.getConfiguration("weavon", document.uri).get("lintOnSave");
       if (!enabled || !(document.languageId in INPUT_FORMATS)) return;
       diagnose(CHECKS.lint, document, collection).catch((error) => {
@@ -608,12 +799,147 @@ function activate(context) {
       markDocumentClosed(document);
       collection.delete(document.uri);
       injections.delete(document.uri);
+      lspDiagnostics.delete(document.uri);
+      if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
+        activeLsp.didClose({ uri: document.uri.toString() });
+      }
+      if (!document.isUntitled && document.uri?.fsPath) {
+        previewManager.stop(document.uri.fsPath);
+      }
     }),
   );
+
+  if (vscode.workspace.onDidOpenTextDocument) {
+    context.subscriptions.push(
+      vscode.workspace.onDidOpenTextDocument((document) => {
+        if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
+          activeLsp.didOpen({
+            uri: document.uri.toString(),
+            languageId: document.languageId,
+            version: document.version ?? 1,
+            text: document.getText(),
+          });
+        }
+      }),
+    );
+  }
+  if (vscode.workspace.onDidChangeTextDocument) {
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        const document = event.document;
+        if (activeLsp?.state === "running" && document.languageId in INPUT_FORMATS) {
+          activeLsp.didChange({
+            uri: document.uri.toString(),
+            version: document.version ?? 1,
+            text: document.getText(),
+          });
+        }
+      }),
+    );
+  }
+  if (vscode.workspace.onDidChangeConfiguration) {
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("weavon.lsp.enable") || event.affectsConfiguration("weavon.binaryPath")) {
+          syncLspSetting();
+        }
+      }),
+    );
+  }
+  if (vscode.languages.registerHoverProvider) {
+    context.subscriptions.push(
+      vscode.languages.registerHoverProvider(lspSelector, {
+        async provideHover(document, position) {
+          if (activeLsp?.state !== "running") return undefined;
+          try {
+            return lspHoverToVsCode(await activeLsp.hover(document.uri.toString(), lspPosition(position)));
+          } catch {
+            return undefined;
+          }
+        },
+      }),
+    );
+  }
+  if (vscode.languages.registerCompletionItemProvider) {
+    context.subscriptions.push(
+      vscode.languages.registerCompletionItemProvider(
+        lspSelector,
+        {
+          async provideCompletionItems(document, position) {
+            if (activeLsp?.state !== "running") return [];
+            try {
+              return lspCompletionToVsCode(await activeLsp.completion(document.uri.toString(), lspPosition(position)));
+            } catch {
+              return [];
+            }
+          },
+        },
+        "@",
+        ":",
+        "_",
+        ".",
+      ),
+    );
+  }
+  if (vscode.languages.registerDefinitionProvider) {
+    context.subscriptions.push(
+      vscode.languages.registerDefinitionProvider(lspSelector, {
+        async provideDefinition(document, position) {
+          if (activeLsp?.state !== "running") return undefined;
+          try {
+            return lspLocationToVsCode(await activeLsp.definition(document.uri.toString(), lspPosition(position)));
+          } catch {
+            return undefined;
+          }
+        },
+      }),
+    );
+  }
+  if (vscode.languages.registerReferenceProvider) {
+    context.subscriptions.push(
+      vscode.languages.registerReferenceProvider(lspSelector, {
+        async provideReferences(document, position, refContext) {
+          if (activeLsp?.state !== "running") return [];
+          try {
+            const locations = await activeLsp.references(
+              document.uri.toString(),
+              lspPosition(position),
+              refContext?.includeDeclaration ?? true,
+            );
+            return lspLocationToVsCode(locations) ?? [];
+          } catch {
+            return [];
+          }
+        },
+      }),
+    );
+  }
+  if (vscode.languages.registerDocumentSymbolProvider) {
+    context.subscriptions.push(
+      vscode.languages.registerDocumentSymbolProvider(lspSelector, {
+        async provideDocumentSymbols(document) {
+          if (activeLsp?.state !== "running") return [];
+          try {
+            return lspSymbolsToVsCode(await activeLsp.documentSymbols(document.uri.toString()));
+          } catch {
+            return [];
+          }
+        },
+      }),
+    );
+  }
+
+  syncLspSetting();
 }
 
 function deactivate() {
   for (const child of running) child.kill();
+  previewManager.stopAll();
+  if (activeLsp) {
+    const client = activeLsp;
+    activeLsp = null;
+    return client.stop();
+  }
 }
 
 module.exports = {
@@ -629,6 +955,12 @@ module.exports = {
   openAddressedFile,
   formatEdits,
   markDocumentClosed,
+  lspDiagnosticToVsCode,
+  lspHoverToVsCode,
+  lspCompletionToVsCode,
+  lspLocationToVsCode,
+  lspSymbolsToVsCode,
+  previewManager,
   OUTPUT_FORMATS,
   DIFF_FORMATS,
 };
