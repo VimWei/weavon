@@ -52,7 +52,8 @@ The exit code is 0 when each receipt and each scorecard conforms. It is 1 when o
 
 ## Behaviour
 
-- Each `weavon` run uses `--sandbox` in a new temporary folder. The shim writes each upload under the last segment of its name, so an upload name cannot point outside that folder.
+- Each `weavon` run works in a new temporary folder. The shim writes each upload under the last segment of its name, so an upload name cannot point outside that folder.
+- Every conversion and AST run passes `--sandbox`. For a PDF upload, the shim runs `--sandbox -f pdf -t json` first to parse the PDF and read metadata. It then runs `weavon extract --stream -f pdf --timeout SECONDS -- ./FILE` with `WEAVON_OFFLINE=1` to read page boxes and block locators. `weavon extract` does not accept `--sandbox` yet. Adding `weavon extract --sandbox` is a v0.4 prerequisite. The `extract --stream` path disables network access, loads no config or Lua filters, and enforces `--timeout`. It also rejects URLs, `--allow-network`, and `--ocr`, and opens only the input regular file without following symbolic links.
 - The Gotenberg HTML and Markdown routes put each uploaded asset into the page as a `data:` URI. So `weavon` reads no file other than its input.
 - Each reply has `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: no-store`.
 - The shim reads the request body before it runs a route. When it answers before it reads the body, for example with 404, 405 or 413, it closes the connection.

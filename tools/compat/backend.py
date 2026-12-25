@@ -4,6 +4,8 @@ import hashlib
 import html
 import io
 import json
+import math
+import os
 import re
 import subprocess
 import tempfile
@@ -301,9 +303,9 @@ class CliBackend:
         self.program = program
         self.timeout = timeout
 
-    def _run(self, args: list[str], cwd: Path | None = None) -> bytes:
+    def _run(self, args: list[str], cwd: Path | None = None, env: Mapping[str, str] | None = None) -> bytes:
         try:
-            done = subprocess.run([self.program, *args], cwd=cwd, stdin=subprocess.DEVNULL,
+            done = subprocess.run([self.program, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, timeout=self.timeout, check=False)
         except subprocess.TimeoutExpired:
             raise BackendUnavailable(f"weavon did not finish within {self.timeout:g} seconds") from None
@@ -336,20 +338,20 @@ class CliBackend:
         with tempfile.TemporaryDirectory(prefix="weavon-compat-") as tmp:
             work = Path(tmp)
             names = self._inputs(work, [upload])
+            raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
+            try:
+                ast = json.loads(raw)
+            except ValueError:
+                raise ConversionFailed("weavon wrote JSON that does not parse") from None
             if source is PDF:
-                stream_raw = self._run(["extract", "--stream", *names], work / "in")
-                ast_raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
-                try:
-                    ast = json.loads(ast_raw)
-                except ValueError:
-                    raise ConversionFailed("weavon wrote JSON that does not parse") from None
+                timeout = str(max(1, math.ceil(self.timeout)))
+                stream_raw = self._run(
+                    ["extract", "--stream", "-f", source.reader, "--timeout", timeout, "--", *names],
+                    work / "in",
+                    env={**os.environ, "WEAVON_OFFLINE": "1"},
+                )
                 return stream_document(stream_raw.decode("utf-8", "replace"), source.mime,
                                        revision(upload.data), _metadata(ast))
-            raw = self._run(["--sandbox", "-f", source.reader, "-t", "json", *names], work / "in")
-        try:
-            ast = json.loads(raw)
-        except ValueError:
-            raise ConversionFailed("weavon wrote JSON that does not parse") from None
         return ast_document(ast, source.mime, revision(upload.data))
 
 

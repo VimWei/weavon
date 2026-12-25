@@ -71,7 +71,8 @@ def stub_program(folder: Path, body: str) -> str:
         "import json, os, sys, time\n"
         "args = sys.argv[1:]\n"
         f"with open({str(folder / 'calls.jsonl')!r}, 'a') as log:\n"
-        "    log.write(json.dumps({'args': args, 'cwd': os.getcwd(), 'files': sorted(os.listdir('.'))}) + '\\n')\n"
+        "    log.write(json.dumps({'args': args, 'cwd': os.getcwd(), 'files': sorted(os.listdir('.')), "
+        "'offline': os.environ.get('WEAVON_OFFLINE')}) + '\\n')\n"
         + body,
         encoding="utf-8",
     )
@@ -244,8 +245,39 @@ class CliBackendTests(unittest.TestCase):
         self.assertEqual(doc.blocks[0].locator, "probe.pdf#p1/b1")
         self.assertEqual(doc.blocks[0].box, backend.Box(1, 72.0, 62.0, 220.0, 80.0, 612.0, 792.0))
         first, second = calls(self.folder)
-        self.assertEqual(first["args"], ["extract", "--stream", "./probe.pdf"])
-        self.assertEqual(second["args"], ["--sandbox", "-f", "pdf", "-t", "json", "./probe.pdf"])
+        self.assertEqual(first["args"], ["--sandbox", "-f", "pdf", "-t", "json", "./probe.pdf"])
+        self.assertEqual(second["args"], ["extract", "--stream", "-f", "pdf", "--timeout", "120", "--", "./probe.pdf"])
+        self.assertEqual(second["offline"], "1")
+        for call in (first, second):
+            self.assertEqual(call["files"], ["probe.pdf"])
+            self.assertFalse(Path(call["cwd"]).exists())
+
+    def test_pdf_read_validates_in_sandbox_first_and_enforces_extract_isolation(self):
+        fail_sandbox = stub_program(self.folder, "sys.stderr.write('bad pdf\\n'); sys.exit(65)\n")
+        with self.assertRaisesRegex(ConversionFailed, "bad pdf"):
+            backend.CliBackend(fail_sandbox).read(Upload("files", "broken.pdf", "application/pdf", b"%PDF-broken"), backend.PDF)
+        recorded = calls(self.folder)
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["args"], ["--sandbox", "-f", "pdf", "-t", "json", "./broken.pdf"])
+
+        folder = temporary_folder(self)
+        body = (
+            "if args[:2] == ['extract', '--stream']:\n"
+            "    print(json.dumps({'record': 'block', 'coord_origin': 'top-left', 'page': 1, 'original_page': 1,\n"
+            "                      'bbox': {'l': 10, 't': 20, 'r': 100, 'b': 40}, 'page_w': 612, 'page_h': 792,\n"
+            "                      'locator': './-o.pdf#p1/b1', 'furniture': False,\n"
+            "                      'block': {'t': 'Para', 'c': [{'t': 'Str', 'c': 'ok'}]}}))\n"
+            "else:\n"
+            "    print(json.dumps({'meta': {}, 'blocks': []}))\n"
+        )
+        cli = backend.CliBackend(stub_program(folder, body), timeout=45.5)
+        cli.read(Upload("files", "-o.pdf", "application/pdf", fixtures.pdf()), backend.PDF)
+        first, second = calls(folder)
+        self.assertEqual(first["args"], ["--sandbox", "-f", "pdf", "-t", "json", "./-o.pdf"])
+        self.assertEqual(second["args"], ["extract", "--stream", "-f", "pdf", "--timeout", "46", "--", "./-o.pdf"])
+        self.assertEqual(second["offline"], "1")
+        self.assertNotIn("--allow-network", second["args"])
+        self.assertNotIn("--ocr", second["args"])
 
     def test_a_failed_run_is_a_conversion_failure(self):
         cli = backend.CliBackend(stub_program(self.folder, "sys.stderr.write('error: bad input\\n'); sys.exit(3)\n"))
