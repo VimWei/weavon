@@ -239,12 +239,15 @@ mod tests {
 
     #[test]
     fn a_damaged_group_gives_no_streams() {
-        let group = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcde";
-        assert_eq!(streams(group, 0), Some(["a", "b", "c", "d", "e"]));
+        let group = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcdefg";
+        assert_eq!(streams(group, 0), Some(["a", "b", "c", "d", "e", "f", "g"]));
         for end in 0..group.len() {
             assert_eq!(streams(&group[..end], 0), None, "{end}");
         }
-        for damaged in ["\u{10ffff}", "\u{10ffff}\u{1}\u{1}\u{1}\u{1}\u{1}abcde"] {
+        for damaged in [
+            "\u{10ffff}",
+            "\u{10ffff}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcdefg",
+        ] {
             assert_eq!(streams(damaged, 0), None, "{damaged:?}");
         }
     }

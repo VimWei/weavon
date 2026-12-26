@@ -589,8 +589,8 @@ fn main() -> io::Result<()> {
         let name = root.attr("name").to_owned();
         let encoded = xml_encode::encode_xml_language(&root)
             .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
-        let emit_ctx_lens = is_lazy_context_syntax(&name);
-        let (parsed, packed) = parse_and_pack_syntax(&name, &encoded, emit_ctx_lens)?;
+        let lazy_contexts = is_lazy_context_syntax(&name);
+        let (parsed, packed) = parse_and_pack_syntax(&name, &encoded, lazy_contexts)?;
         defs.push(OwnedDefinition {
             name,
             short_name: short_name(path),
@@ -603,8 +603,8 @@ fn main() -> io::Result<()> {
 
     for &(language, build) in clean_defs::DEFINITIONS {
         let encoded = build().encode();
-        let emit_ctx_lens = is_lazy_context_syntax(language.name);
-        let (parsed, packed) = parse_and_pack_syntax(language.name, &encoded, emit_ctx_lens)?;
+        let lazy_contexts = is_lazy_context_syntax(language.name);
+        let (parsed, packed) = parse_and_pack_syntax(language.name, &encoded, lazy_contexts)?;
         defs.push(OwnedDefinition {
             name: language.name.to_owned(),
             short_name: language.short_name.to_owned(),
