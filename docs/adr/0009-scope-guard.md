@@ -30,7 +30,7 @@ Every perception pack must satisfy all five rules.
 1. **Never bundled in the core binary.** The pack lives outside the `weavon` binary as an optional pack under [0004](0004-seams.md) and [0013](0013-pack-signatures.md). A user installs it explicitly, and the core binary keeps its size budget in `spec/size-budgets.json`.
 2. **Offline and integrity-verified.** Weavon verifies each pack file against its pinned SHA-256 digest and pack signature under [0013](0013-pack-signatures.md) before loading it. Execution makes zero network calls and produces deterministic output for the same input.
 3. **Bounded fixed-architecture perception only.** A pack emits structured coordinates, widget classifications, or formula markup from page images or layout regions. Cloud LLMs, chat interfaces, generative prose rewriting, and model training remain strictly out of scope.
-4. **Never alters text silently.** Perception output feeds explicit structured diagnostics, coordinates, or verified resolution steps and never rewrites document text without explicit user or caller action.
+4. **Never alters text silently.** Perception output feeds explicit structured diagnostics, coordinates, or verified resolution steps and never rewrites document text without explicit user or caller action. `FFDetr` may suggest blanks on flat PDFs only for interactive review. Weavon must never fill these blanks unattended.
 5. **Isolated and resource-bounded.** Execution runs outside the core binary's address space, through an executable pack or typed hook under [0004](0004-seams.md) and [0013](0013-pack-signatures.md), and obeys `Context::limits`.
 
 ## Reasons

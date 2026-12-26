@@ -123,8 +123,8 @@ These keys leave three gaps.
     | `E_SIGNATURE_FORBIDDEN` | Target is a signature line, initials box, or notary block that automation never fills |
     | `E_ATTESTATION_REQUIRED` | Target is a signature, date signed, attestation, or consent field that requires human execution |
     | `E_POLICY_DENIED` | Operation is blocked by scope guard or caller policy |
-    | `E_FORMULA_BUDGET` | Spreadsheet evaluator hit its cell, step, or cycle limit, so dependent values are invalid |
-    | `E_FORMULA_UNEVALUATED` | Workbook contains an unsupported function, volatile external link, or upstream formula error |
+    | `E_FORMULA_BUDGET` | Spreadsheet evaluator hit its cell or step limit, so dependent values are invalid |
+    | `E_FORMULA_UNEVALUATED` | Workbook contains an unsupported function, volatile external link, dependency cycle, or upstream formula error |
     | `E_STALE_CACHE` | A cached formula result or derived analysis artifact is stale and cannot be trusted without recalculation |
     | `E_SOURCE_MISSING` | A required input document, answer record, prior-period series, or review merge base is missing |
     | `E_AMENDMENT_ORDER` | Amendment effective date, sequence index, or prerequisite clause conflicts with revision history |

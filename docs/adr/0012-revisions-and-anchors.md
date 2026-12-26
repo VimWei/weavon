@@ -42,6 +42,8 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 2. `AnalysisId` holds `segmentation_version`, a string matching [0003](0003-stability.md), and an optional `fingerprint` (`Option<Sha256Digest>`). Live segmentation versions include `"docx-edit-1"` in `crates/weavon-docx/src/edit.rs`, `"office-edit-1"` in `crates/weavon-office/src/edit/types.rs`, and `"understand-3"` in `crates/weavon-understand/src/lib.rs`. On a format whose pages or blocks depend on extra settings, such as fonts, layout code, page settings, or an optical character recognition model, `fingerprint` records the SHA-256 digest of those settings. Programs compare `analysis` as a value and never parse `segmentation_version`.
 3. In JSON (`Revision::json` in `crates/weavon-core/src/revision.rs`), a revision has the fields `source_id`, `digest`, and `analysis`, in that order. `digest` holds 64 lowercase hexadecimal digits. `analysis` is an object with `segmentation_version`, and `fingerprint` only when present.
 
+   This example shows the `weavon-core` revision. The MCP `read` response uses `source`, `source_sha256`, and a string `analysis_id` for its revision.
+
    ```json
    {
      "source_id": "notes.md",
@@ -153,7 +155,6 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
     | `result` | Yes | object | The revision of the written file, by rule 3 (`source_id`, `digest`, `analysis`) |
     | `changes` | Yes | array | One object per changed part in edit order, with `change` (`"replace"`, `"insert"`, or `"remove"`), `address`, and `before`, `after`, or both |
     | `moves` | Yes | array | One object per unchanged part whose locator shifted, with non-null `old` and `new` locators |
-    | `write` | No | string | `"copy"` or `"in_place"`, omitted when absent |
 
     `Receipt::to_json` in `crates/weavon-core/src/revision.rs` serializes `schema`, `schema_version`, `base`, `result`, `changes`, and `moves` in that exact order on one line.
 
@@ -191,7 +192,8 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 
 24. `redact` never emits `"weavon.receipt"`. [0008](0008-storage-modes.md) already forbids `EditOverlay` for `redact`, and `"weavon.receipt"` records `base.digest` and per-part `before` content digests (`EditChange::Removed` and `EditChange::Replaced`). On a known template, a raw input digest or a per-part `before` hash lets an attacker recover a redacted value by hashing candidate strings offline, and comparing raw input and output byte sizes leaks the exact removed byte length.
 25. Redaction emits its own versioned schema, `"weavon.redaction_receipt"` at version `"1.0"`. A shareable `"weavon.redaction_receipt"` must contain zero raw input digests (`base.digest`, `input_digest`, or `input_digest_sha256`), zero raw input byte sizes, and zero removed text or length counts. It must also contain zero per-target `before` or removed-content hashes, zero pre-redaction geometry, and zero free-text check detail strings.
-    - It records only `output` (`format`, `digest_sha256`, `byte_size`, and `page_count` for PDFs), optional opaque `job_id`, optional caller-keyed `input_commitment_hmac_sha256` (whose secret key is never stored in the receipt), `profile`, `policy`, aggregate closed-enum `counts`, and machine-checked `verification`.
+    - The required fields are `schema`, `schema_version`, `weavon_version`, `output` (`format`, `digest_sha256`, `byte_size`, and `page_count` for PDFs), `profile`, `policy`, aggregate closed-enum `counts`, and machine-checked `verification`.
+    - The optional fields are an opaque `job_id` and a caller-keyed `input_commitment_hmac_sha256`. The receipt never contains the secret key.
     - `verification` carries a closed three-state `verdict` (`"passed_width_safe"`, `"passed_layout_preserved_width_unsafe"`, or `"failed"`) and check items with closed-enum `detail_code` values and optional integer counts instead of free text.
 
 ## Reasons
