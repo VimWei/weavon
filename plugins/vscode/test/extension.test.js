@@ -33,6 +33,8 @@ const stub = {
   Selection: Range,
   Diagnostic,
   CancellationError,
+  CompletionItemKind: { Text: 0, Reference: 17, Snippet: 27 },
+  SymbolKind: { String: 14, Object: 18 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   ProgressLocation: { Window: 10, Notification: 15 },
   TextEdit: {
@@ -714,6 +716,23 @@ test("LSP framing encodes UTF-8 byte lengths and decodes split and batched chunk
   assert.deepEqual(parser.feed(secondHalf), [a, b]);
 });
 
+test("completion replaces the full prefix with the server text edit", () => {
+  const range = { start: { line: 0, character: 4 }, end: { line: 0, character: 6 } };
+  const [item] = extension.lspCompletionToVsCode([
+    { label: "Note", insertText: "note", textEdit: { range, newText: ".callout-note" } },
+  ]);
+  assert.equal(item.insertText, ".callout-note");
+  assert.deepEqual(item.range, new Range(0, 4, 0, 6));
+});
+
+test("completion and document symbols use VS Code kinds", () => {
+  const items = extension.lspCompletionToVsCode([{ label: "note", kind: 15 }, { label: "@cite", kind: 18 }]);
+  assert.equal(items[0].kind, stub.CompletionItemKind.Snippet);
+  assert.equal(items[1].kind, stub.CompletionItemKind.Reference);
+  const [heading] = extension.lspSymbolsToVsCode([{ name: "Title", kind: 15 }]);
+  assert.equal(heading.kind, stub.SymbolKind.String);
+});
+
 test("LSP-to-VSCode converters map diagnostics, hover, completion, locations and symbols", () => {
   const diag = extension.lspDiagnosticToVsCode({
     range: { start: { line: 2, character: 0 }, end: { line: 2, character: 10 } },
@@ -848,6 +867,21 @@ function fakeSpawnChild() {
   };
   return child;
 }
+
+test("a failed preview startup leaves its replacement running", async () => {
+  const first = fakeSpawnChild();
+  const second = fakeSpawnChild();
+  const children = [first, second];
+  const manager = new preview.PreviewManager({ spawnFn: () => children.shift() });
+  const file = "/work/notes.md";
+  const opening = manager.open({ file });
+  const replacement = manager.open({ file });
+  second.stderr.write("weavon preview: /work/notes.md at http://127.0.0.1:50505/\n");
+  await assert.rejects(opening, /stopped/);
+  assert.equal(manager.get(file), await replacement);
+  assert.equal(second.killed, false);
+  manager.stopAll();
+});
 
 test("PreviewManager opens a webview panel, tears down on panel dispose and reports port errors", async () => {
   const spawned = [];
