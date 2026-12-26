@@ -8,6 +8,8 @@ from pathlib import Path
 
 from support import RECIPES, live, recipe, weavon
 
+import edl_cutlist as edl
+
 VTT = """WEBVTT
 
 00:00:01.000 --> 00:00:04.000
@@ -29,6 +31,12 @@ class EdlCutlistTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="weavon-edl-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+
+    def test_cut_keeps_only_overlapping_words_and_retimes_them(self) -> None:
+        words = (edl.WordSpan("one", 0, 1), edl.WordSpan("two", 1, 2))
+        cue = edl.Cue(1, 0, 2, "one two", words)
+        result = edl.retime_cues_for_cuts([cue], [edl.Cut("audio.wav", 1, 2)])
+        self.assertEqual(result, [edl.Cue(1, 0, 1, "two", (edl.WordSpan("two", 0, 1),))])
 
     def test_edl_cue_only_flags_every_cue_only_cut_and_keeps_word_cuts_clear(self) -> None:
         transcript = {

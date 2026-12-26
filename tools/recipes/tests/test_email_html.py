@@ -44,6 +44,21 @@ class EmailHtmlTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def test_embed_decodes_local_image_paths_before_checking_the_folder(self) -> None:
+        folder = self.root / "issue"
+        folder.mkdir()
+        (folder / "a b.png").write_bytes(PNG)
+        html, images = email_html.embed_local_images('<img src="a%20b.png">', folder)
+        self.assertEqual(html, '<img src="cid:img1@weavon.local">')
+        self.assertEqual(images[0]["data"], PNG)
+
+        outside = self.root / "outside.png"
+        outside.write_bytes(PNG)
+        (folder / "linked image.png").symlink_to(outside)
+        for src in ("%2e%2e%2foutside.png", "linked%20image.png"):
+            with self.subTest(src=src), self.assertRaisesRegex(ValueError, "escapes"):
+                email_html.embed_local_images(f'<img src="{src}">', folder)
+
     @live
     def test_live_lua_writer_and_eml_package_pass_client_matrix(self) -> None:
         issue = self.root / "issue.md"
