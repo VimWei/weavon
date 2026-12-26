@@ -6175,6 +6175,54 @@
       "reason": "example output of tools/recipes/chapter_report.lua for a test book"
     },
     {
+      "path": "docs/recipes/read-along-epub.md",
+      "text": "5. Validates the package structure and writes a JSON alignment report listing matched passages, unmatched passages, unmatched cues, and time gaps above `--gap-ms` (default 500 milliseconds).",
+      "class": "not-a-fact",
+      "reason": "The gap threshold is a recipe option default."
+    },
+    {
+      "path": "tools/compat/README.md",
+      "text": "| `--read-timeout SECONDS` | The default deadline for the request headers and body is `15` seconds. The idle timeout is `3` seconds or the request deadline, whichever is shorter. Either timeout returns status 408. |",
+      "class": "not-a-fact",
+      "reason": "The shim sets a request deadline and an idle timeout for each read."
+    },
+    {
+      "path": "tools/recipes/edl_cutlist.py",
+      "text": "    return hours * 3600.0 + minutes * 60.0 + seconds + millis / 1000.0",
+      "class": "not-a-fact",
+      "reason": "The timestamp parser converts minutes to seconds."
+    },
+    {
+      "path": "tools/recipes/edl_cutlist.py",
+      "text": "    ms = max(0, int(round(seconds * 1000)))",
+      "class": "not-a-fact",
+      "reason": "WebVTT timestamps use milliseconds."
+    },
+    {
+      "path": "tools/recipes/email_html.py",
+      "text": "        gmail.append(f\"HTML exceeds Gmail 102 KB clip limit ({len(html_text.encode('utf-8'))} bytes)\")",
+      "class": "not-a-fact",
+      "reason": "The message names the Gmail clipping threshold."
+    },
+    {
+      "path": "tools/recipes/read_along_epub.py",
+      "text": "    return ((hours * 3600 + minutes * 60 + seconds) * 1000) + millis",
+      "class": "not-a-fact",
+      "reason": "The caption parser converts time to milliseconds."
+    },
+    {
+      "path": "tools/recipes/tests/test_edl_cutlist.py",
+      "text": "        self.assertEqual(breaks, [\"1000ms\", \"3000ms\", \"4000ms\"])",
+      "class": "not-a-fact",
+      "reason": "The test checks pause lengths for a sample transcript."
+    },
+    {
+      "path": "tools/recipes/tests/test_email_html.py",
+      "text": "        self.assertTrue(any(\"102 KB\" in item for item in matrix[\"gmail\"]))",
+      "class": "not-a-fact",
+      "reason": "The test checks the Gmail clipping warning."
+    },
+    {
       "path": "tools/recipes/tests/test_run_recipes.py",
       "text": "VERSION = \"import sys\\nprint('weavon 9.9.9 (stub)')\\n\"",
       "class": "not-a-fact",

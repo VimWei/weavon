@@ -13,6 +13,7 @@ import subprocess
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 RECIPES = Path(__file__).resolve().parent
 GMAIL_CLIP_BYTES = 102_400
@@ -46,7 +47,7 @@ def embed_local_images(html_text: str, base_dir: Path) -> tuple[str, list[dict[s
         lower = raw_src.lower()
         if lower.startswith(("http://", "https://", "cid:", "data:")):
             return match.group(0)
-        candidate = (root / raw_src).resolve()
+        candidate = (root / unquote(raw_src, errors="strict")).resolve()
         if not candidate.is_relative_to(root):
             raise ValueError(f"Image path {raw_src!r} escapes the input folder.")
         if not candidate.is_file():

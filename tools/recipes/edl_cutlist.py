@@ -216,7 +216,19 @@ def retime_cues_for_cuts(cues: list[Cue], cuts: list[Cut]) -> list[Cue]:
                 continue
             new_start = cursor + (clipped_start - cut.start)
             new_end = cursor + (clipped_end - cut.start)
-            retimed.append(Cue(index=len(retimed) + 1, start=new_start, end=new_end, text=cue.text))
+            words = tuple(
+                WordSpan(
+                    word.text,
+                    cursor + (max(word.start, clipped_start) - cut.start),
+                    cursor + (min(word.end, clipped_end) - cut.start),
+                )
+                for word in cue.words
+                if word.start < clipped_end and word.end > clipped_start
+            )
+            if cue.words and not words:
+                continue
+            text = cue.text if len(words) == len(cue.words) else " ".join(word.text for word in words)
+            retimed.append(Cue(len(retimed) + 1, new_start, new_end, text, words))
         cursor += cut.end - cut.start
     return retimed
 

@@ -17,7 +17,7 @@ python3 -B tools/compat/server.py --mode all --weavon target/release/weavon
 | `--max-body-bytes N` | The largest request body. The default is `67108864`. A larger body gets status 413. |
 | `--max-output-bytes N` | The largest output from `weavon` or in an HTTP response. The default is `67108864`. A larger output gets status 413. |
 | `--max-connections N` | The largest number of concurrent open connections per shim. The default is `64`. Extra connections get status 503. |
-| `--read-timeout SECONDS` | The time limit to read request headers and body. The default is `15`. Slow requests get status 408. |
+| `--read-timeout SECONDS` | The default deadline for the request headers and body is `15` seconds. The idle timeout is `3` seconds or the request deadline, whichever is shorter. Either timeout returns status 408. |
 | `--timeout SECONDS` | The time limit of one `weavon` run. The default is 120. When a run passes the limit, the shim answers 503. |
 
 ## Run the contract suites
