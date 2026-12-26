@@ -29,45 +29,45 @@ use syntax_pack::{
 };
 
 /// The groups of the common languages. A group has zlib data, so the first use
-/// of these languages is fast. Languages with similar data are in one group.
-/// The other languages are in LZMA groups, which are smaller and need more
-/// time to decode.
+/// of these languages is fast. Languages with similar data are in one group,
+/// in the order that gives the smallest zlib data. The other languages are in
+/// LZMA groups, which are smaller and need more time to decode.
 /// `tools/first_use.py` measures the effect of a change.
 const COMMON_GROUPS: &[&[&str]] = &[
     &["Alerts", "Comments", "Modelines", "SPDX-Comments"],
     &[
+        "Doxygen",
+        "DoxygenLua",
         "C",
         "C++",
         "ISO C++",
         "GCCExtensions",
-        "Doxygen",
-        "DoxygenLua",
     ],
     &[
-        "Python", "Rust", "JSON", "YAML", "Bash", "Go", "TOML", "XML", "Diff", "SQL",
+        "XML", "TOML", "JSON", "Diff", "YAML", "SQL", "Rust", "Go", "Python", "Bash",
     ],
     &["JavaScript", "TypeScript"],
-    &["HTML", "CSS", "SCSS"],
+    &["SCSS", "CSS", "HTML"],
     &[
-        "Java", "C#", "Kotlin", "Swift", "Scala", "PHP/PHP", "Ruby", "Haskell",
+        "Java", "PHP/PHP", "Scala", "Kotlin", "C#", "Swift", "Ruby", "Haskell",
     ],
     &[
+        "Lua",
+        "R Script",
         "Makefile",
+        "Perl",
+        "PowerShell",
         "Dockerfile",
         "INI Files",
         "Zsh",
-        "Perl",
-        "Lua",
-        "R Script",
-        "PowerShell",
     ],
     &[
-        "Markdown",
-        "LaTeX",
         "JavaScript React (JSX)",
-        "SASS",
         "SQL (PostgreSQL)",
         "SQL (MySQL)",
+        "SASS",
+        "Markdown",
+        "LaTeX",
     ],
 ];
 
