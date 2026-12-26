@@ -546,6 +546,18 @@ fn pack_index(defs: &[OwnedDefinition], groups: &[Vec<usize>]) -> io::Result<Str
             put_number(&mut text, i as u64)?;
         }
     }
+    for (syntax, context, ascii, non_ascii) in compute_cross_start_masks(defs) {
+        put_number(&mut text, syntax as u64)?;
+        put_text(&mut text, &context)?;
+        let mut starts: String = (0..128u8)
+            .filter(|bit| ascii >> bit & 1 != 0)
+            .map(char::from)
+            .collect();
+        if non_ascii {
+            starts.push('\u{80}');
+        }
+        put_text(&mut text, &starts)?;
+    }
     Ok(text)
 }
 
@@ -617,26 +629,6 @@ fn main() -> io::Result<()> {
 
     defs.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let cross_masks = compute_cross_start_masks(&defs);
-    if cross_masks.len() > 64 {
-        return Err(io::Error::other("CROSS_MASK_NON_ASCII exceeds 64 entries"));
-    }
-    let mut cross_syns = String::new();
-    let mut cross_ctxs = String::new();
-    let mut cross_ascii = String::new();
-    let mut cross_non_ascii = 0u64;
-    for (i, (si, ctx, ascii, non_ascii)) in cross_masks.iter().enumerate() {
-        write!(cross_syns, "{si}, ").map_err(io::Error::other)?;
-        if i > 0 {
-            cross_ctxs.push('\0');
-        }
-        cross_ctxs.push_str(ctx);
-        write!(cross_ascii, "{ascii:#034x}u128, ").map_err(io::Error::other)?;
-        if *non_ascii {
-            cross_non_ascii |= 1u64 << i;
-        }
-    }
-
     let groups = group_definitions(&defs)?;
     let mut texts = vec![pack_index(&defs, &groups)?];
     for members in &groups {
@@ -663,15 +655,9 @@ fn main() -> io::Result<()> {
 const ZLIB_GROUPS: usize = {zlib_groups};
 /// The end of each group in `syntaxes.bin` and the length of its text.
 const GROUPS: [(u32, u32); {}] = [{table}];
-const CROSS_MASK_SYN: [u8; {}] = [{cross_syns}];
-const CROSS_MASK_CTXS: &str = {cross_ctxs:?};
-const CROSS_MASK_ASCII: [u128; {}] = [{cross_ascii}];
-const CROSS_MASK_NON_ASCII: u64 = {cross_non_ascii:#018x}u64;
 ",
             defs.len(),
             texts.len(),
-            cross_masks.len(),
-            cross_masks.len(),
         ),
     )
 }
