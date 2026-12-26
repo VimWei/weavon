@@ -33,8 +33,8 @@ const stub = {
   Selection: Range,
   Diagnostic,
   CancellationError,
-  CompletionItemKind: { Text: 0, Reference: 17, Snippet: 27 },
-  SymbolKind: { String: 14, Object: 18 },
+  CompletionItemKind: { Text: 0, Snippet: 14, Reference: 17 },
+  SymbolKind: { String: 14 },
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   ProgressLocation: { Window: 10, Notification: 15 },
   TextEdit: {

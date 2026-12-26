@@ -85,7 +85,7 @@ class PreviewManager {
     try {
       bound = await this._waitForUrl(child, program);
     } catch (error) {
-      this.stop(file);
+      if (this.sessions.get(file) === session) this.stop(file);
       throw error;
     }
 
@@ -128,7 +128,7 @@ class PreviewManager {
     } else if (vscode?.window?.showInformationMessage) {
       Promise.resolve(vscode.window.showInformationMessage(`Weavon preview at ${bound.url}`, "Stop Preview")).then(
         (choice) => {
-          if (choice === "Stop Preview") this.stop(file);
+          if (choice === "Stop Preview" && this.sessions.get(file) === session) this.stop(file);
         },
         () => {},
       );

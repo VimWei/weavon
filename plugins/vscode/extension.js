@@ -529,19 +529,82 @@ function lspHoverToVsCode(hover) {
   return vscode.Hover ? new vscode.Hover(content, range) : { contents: [content], range };
 }
 
+const LSP_COMPLETION_KINDS = Object.freeze({
+  1: vscode.CompletionItemKind.Text,
+  2: vscode.CompletionItemKind.Method,
+  3: vscode.CompletionItemKind.Function,
+  4: vscode.CompletionItemKind.Constructor,
+  5: vscode.CompletionItemKind.Field,
+  6: vscode.CompletionItemKind.Variable,
+  7: vscode.CompletionItemKind.Class,
+  8: vscode.CompletionItemKind.Interface,
+  9: vscode.CompletionItemKind.Module,
+  10: vscode.CompletionItemKind.Property,
+  11: vscode.CompletionItemKind.Unit,
+  12: vscode.CompletionItemKind.Value,
+  13: vscode.CompletionItemKind.Enum,
+  14: vscode.CompletionItemKind.Keyword,
+  15: vscode.CompletionItemKind.Snippet,
+  16: vscode.CompletionItemKind.Color,
+  17: vscode.CompletionItemKind.File,
+  18: vscode.CompletionItemKind.Reference,
+  19: vscode.CompletionItemKind.Folder,
+  20: vscode.CompletionItemKind.EnumMember,
+  21: vscode.CompletionItemKind.Constant,
+  22: vscode.CompletionItemKind.Struct,
+  23: vscode.CompletionItemKind.Event,
+  24: vscode.CompletionItemKind.Operator,
+  25: vscode.CompletionItemKind.TypeParameter,
+});
+
+const LSP_SYMBOL_KINDS = Object.freeze({
+  1: vscode.SymbolKind.File,
+  2: vscode.SymbolKind.Module,
+  3: vscode.SymbolKind.Namespace,
+  4: vscode.SymbolKind.Package,
+  5: vscode.SymbolKind.Class,
+  6: vscode.SymbolKind.Method,
+  7: vscode.SymbolKind.Property,
+  8: vscode.SymbolKind.Field,
+  9: vscode.SymbolKind.Constructor,
+  10: vscode.SymbolKind.Enum,
+  11: vscode.SymbolKind.Interface,
+  12: vscode.SymbolKind.Function,
+  13: vscode.SymbolKind.Variable,
+  14: vscode.SymbolKind.Constant,
+  15: vscode.SymbolKind.String,
+  16: vscode.SymbolKind.Number,
+  17: vscode.SymbolKind.Boolean,
+  18: vscode.SymbolKind.Array,
+  19: vscode.SymbolKind.Object,
+  20: vscode.SymbolKind.Key,
+  21: vscode.SymbolKind.Null,
+  22: vscode.SymbolKind.EnumMember,
+  23: vscode.SymbolKind.Struct,
+  24: vscode.SymbolKind.Event,
+  25: vscode.SymbolKind.Operator,
+  26: vscode.SymbolKind.TypeParameter,
+});
+
 function lspCompletionToVsCode(result) {
   const list = Array.isArray(result) ? result : result?.items;
   if (!Array.isArray(list)) return [];
   return list.map((item) => {
+    const kind = LSP_COMPLETION_KINDS[item.kind] ?? vscode.CompletionItemKind.Text;
     const out = vscode.CompletionItem
-      ? new vscode.CompletionItem(item.label, item.kind)
-      : { label: item.label, kind: item.kind };
+      ? new vscode.CompletionItem(item.label, kind)
+      : { label: item.label, kind };
     if (item.detail) out.detail = item.detail;
     if (item.documentation) {
       out.documentation =
         typeof item.documentation === "string" ? item.documentation : item.documentation.value ?? "";
     }
-    if (item.insertText) out.insertText = item.insertText;
+    if (item.textEdit?.range) {
+      out.insertText = item.textEdit.newText;
+      out.range = lspRangeToVsCode(item.textEdit.range);
+    } else if (item.insertText) {
+      out.insertText = item.insertText;
+    }
     return out;
   });
 }
@@ -562,9 +625,10 @@ function lspSymbolsToVsCode(symbols) {
   return symbols.map((sym) => {
     const range = lspRangeToVsCode(sym.range ?? sym.location?.range);
     const selectionRange = lspRangeToVsCode(sym.selectionRange ?? sym.range ?? sym.location?.range);
+    const kind = LSP_SYMBOL_KINDS[sym.kind] ?? vscode.SymbolKind.String;
     const out = vscode.DocumentSymbol
-      ? new vscode.DocumentSymbol(sym.name, sym.detail ?? "", sym.kind ?? 15, range, selectionRange)
-      : { name: sym.name, detail: sym.detail ?? "", kind: sym.kind ?? 15, range, selectionRange, children: [] };
+      ? new vscode.DocumentSymbol(sym.name, sym.detail ?? "", kind, range, selectionRange)
+      : { name: sym.name, detail: sym.detail ?? "", kind, range, selectionRange, children: [] };
     out.children = lspSymbolsToVsCode(sym.children);
     return out;
   });
