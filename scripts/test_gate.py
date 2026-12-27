@@ -1449,7 +1449,7 @@ class CargoSemverChecksTests(GateTestCase):
         self.assertEqual(argv[:3], ["cargo", "semver-checks", "check-release"])
         packages = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--package"]
         self.assertEqual(packages, ["weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c"])
-        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.2")
+        self.assertEqual(argv[argv.index("--baseline-version") + 1], "0.3.3")
         self.assertEqual(argv[argv.index("--release-type") + 1], "minor")
 
     def test_baseline_is_a_published_release_of_the_current_release_line(self) -> None:

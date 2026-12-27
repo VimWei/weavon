@@ -1,6 +1,5 @@
-//! A downstream crate written against the document model API of the 0.3.2
-//! release, with the changes that `spec/api-breaks.toml` approves for 0.3.3.
-//! Each public type is named in full, so a change that breaks such a crate
+//! A downstream crate written against the document model API of the 0.3.3
+//! release. Each public type is named in full, so a change that breaks such a crate
 //! stops this test from compiling.
 
 use std::collections::BTreeMap;
