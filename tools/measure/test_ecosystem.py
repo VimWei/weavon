@@ -681,8 +681,10 @@ class PackagingTest(unittest.TestCase):
         published = f"v{self.pkgbuild('$pkgver')[0]}"
         self.update.update(published, self.sums(published), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgrel"), ["3"])
+        self.assertIn("\tpkgrel = 3\n", (self.packaging / "aur/.SRCINFO").read_text())
         self.update.update(f"v{NEXT_RELEASE}", self.sums(f"v{NEXT_RELEASE}"), self.packaging, date="2026-12-12")
         self.assertEqual(self.pkgbuild("$pkgver", "$pkgrel"), [NEXT_RELEASE, "1"])
+        self.assertIn("\tpkgrel = 1\n", (self.packaging / "aur/.SRCINFO").read_text())
 
     def test_homebrew_core_installs_the_dist_profile(self):
         core = (self.packaging / "homebrew-core" / "weavon.rb").read_text()

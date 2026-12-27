@@ -142,7 +142,7 @@ PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-c
 PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
-SEMVER_BASELINE = "0.3.2"
+SEMVER_BASELINE = "0.3.3"
 SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c")
 SEMVER_CHECKS = [
     "cargo",
@@ -2277,6 +2277,7 @@ def check_python_wheel(ctx: GateContext) -> Result:
         with tempfile.TemporaryDirectory(prefix="weavon-extension-") as tmp:
             with zipfile.ZipFile(wheel) as archive:
                 native = archive.extract(extension, tmp)
+            os.chmod(native, 0o755)
             for path in (str(library), native):
                 code, out = run_cmd(["ldd", path], ctx, capture=True)
                 if code != 0:

@@ -15,7 +15,7 @@
   "goal_from": "0.4.0",
   "reference_from": "0.4.0",
   "reference_record": "benchmarks/results/size-reference/4aad83e-macos-arm64.json",
-  "measured_record": "benchmarks/results/41bbdc4-macos-arm64.json",
+  "measured_record": "benchmarks/results/3960483-macos-arm64.json",
   "targets": {
     "aarch64-apple-darwin": {"budget": {"default": 11364848, "next": 11364848}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
     "x86_64-apple-darwin": {"budget": {"default": 15917456, "next": 15917456}, "goal": 15500000, "reference": 11821952, "issue": "I-SIZE-01"},
