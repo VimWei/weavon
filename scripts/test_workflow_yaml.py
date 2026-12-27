@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,7 +100,6 @@ class PublishManualRunTests(unittest.TestCase):
                 self.assertEqual(step["if"], "github.event_name == 'workflow_dispatch'")
                 self.assertEqual(step, jobs["verify-version"]["steps"][1])
 
-    @unittest.skipUnless(os.name == "posix" and shutil.which("git"), "needs git and a POSIX shell")
     def test_the_step_changes_only_the_gate_files(self) -> None:
         step = next((s for s in self.workflow["jobs"]["verify-version"]["steps"] if s.get("name") == self.STEP), None)
         self.assertIsNotNone(step, f"publish.yml has no step {self.STEP!r}")
@@ -113,6 +111,8 @@ class PublishManualRunTests(unittest.TestCase):
             command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args]
             return subprocess.run(command, cwd=folder, env=base, check=True, capture_output=True, text=True).stdout.strip()
 
+        # On Windows a plain "bash" can start WSL, so take the bash of Git for Windows.
+        bash = "bash" if os.name == "posix" else str(Path(git(ROOT, "--exec-path")).parents[2] / "bin" / "bash.exe")
         with tempfile.TemporaryDirectory(prefix="weavon-publish-") as tmp:
             origin = Path(tmp) / "origin"
             origin.mkdir()
@@ -137,7 +137,7 @@ class PublishManualRunTests(unittest.TestCase):
                     git(Path(tmp), "clone", "--quiet", *clone, "--branch=vX.Y.Z", origin.as_uri(), str(checkout))
                     env = base | step["env"] | extra | {"GITHUB_SHA": commit, "GATE_FILES": " ".join(gate_files)}
                     for _ in range(2):
-                        run = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True)
+                        run = subprocess.run([bash, "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True)
                         self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(git(checkout, "rev-parse", "HEAD"), tag)
                     self.assertEqual(sorted(git(checkout, "diff", "--name-only", "HEAD").split()), sorted(changed))
