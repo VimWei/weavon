@@ -30,9 +30,7 @@
 //! value, for `--print-config`.
 
 use std::collections::BTreeMap;
-use weavon_core::shared::IntoText;
-
-use weavon_core::shared::{is_data_uri, is_scheme_url};
+use weavon_core::shared::{IntoText, is_data_uri, is_scheme_url};
 use weavon_core::{CompatMode, Error, Host, LocalResource, PathKind, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
@@ -736,12 +734,25 @@ fn parse_project_text(
 fn resolve_paths(extended: &mut ExtendedConfig, dir: &str, host: &mut dyn Host) {
     let config = &mut extended.base;
     let resolve = |value: &mut String| {
-        let is_file_uri = matches!(
-            weavon_core::local_resource(value, CompatMode::Native),
-            LocalResource::FileUri { .. } | LocalResource::InvalidFileUri
-        );
-        let is_url = is_scheme_url(value) || is_data_uri(value) || is_file_uri;
-        if !value.is_empty() && value != "-" && !is_absolute_path(value) && !is_url {
+        if value.is_empty()
+            || value == "-"
+            || is_absolute_path(value)
+            || is_scheme_url(value)
+            || is_data_uri(value)
+        {
+            return;
+        }
+        let data_file = value
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("data:"));
+        if data_file && (dir.is_empty() || dir == ".") {
+            value.insert_str(0, "./");
+        } else if data_file
+            || matches!(
+                weavon_core::local_resource(value, CompatMode::Native),
+                LocalResource::Path(_)
+            )
+        {
             *value = join_path(dir, value);
         }
     };
@@ -800,12 +811,8 @@ fn resolve_paths(extended: &mut ExtendedConfig, dir: &str, host: &mut dyn Host) 
         .for_each(resolve);
     config.css.iter_mut().for_each(resolve_css);
     for target in &mut config.targets {
-        if let Some(tpl) = &mut target.template {
-            resolve(tpl);
-        }
-        if let Some(ref_doc) = &mut target.reference_doc {
-            resolve(ref_doc);
-        }
+        target.template.iter_mut().for_each(resolve);
+        target.reference_doc.iter_mut().for_each(resolve);
         target.css.iter_mut().for_each(resolve_css);
         target.syntax_definitions.iter_mut().for_each(resolve);
     }

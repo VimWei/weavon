@@ -49,7 +49,10 @@ pub fn is_scheme_url(value: &str) -> bool {
 /// Returns `true` for a `data:` URI, for example `data:image/png;base64,AA==`.
 /// A file name such as `data:notes.md` has no comma, so it is not a URI.
 pub fn is_data_uri(value: &str) -> bool {
-    value.starts_with("data:") && value.contains(',')
+    value
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        && value.contains(',')
 }
 
 #[cfg(test)]

@@ -144,15 +144,24 @@ fn not_a_project_file(label: &str, value: &str) -> crate::BoxError {
 
 /// Checks a resource of a book, which can also be a `file:` URI.
 fn ensure_book_resource(canonical_root: &Path, label: &str, value: &str) -> Result<PathBuf> {
-    let local = weavon::local_resource(value, CompatMode::Native);
-    let path = match &local {
-        LocalResource::FileUri { path, .. } => path,
-        _ if value == "-" || is_url_like(value) || is_data_uri(value) => {
-            return Err(not_a_project_file(label, value));
-        }
-        _ => value,
-    };
-    ensure_within_root(canonical_root, &decode(path), label, value)
+    if let LocalResource::FileUri { path, .. } = weavon::local_resource(value, CompatMode::Native) {
+        return ensure_within_root(canonical_root, &decode(&path), label, value);
+    }
+    ensure_project_file(canonical_root, label, value)
+}
+
+fn check_project_file_name(label: &str, value: &str) -> Result<()> {
+    if value == "-"
+        || is_url_like(value)
+        || is_data_uri(value)
+        || !matches!(
+            weavon::local_resource(value, CompatMode::Native),
+            LocalResource::Path(_)
+        )
+    {
+        return Err(not_a_project_file(label, value));
+    }
+    Ok(())
 }
 
 /// Checks an input, a cover or a font of `weavon.yaml`, which cannot be a URI.
@@ -161,12 +170,8 @@ pub(super) fn ensure_project_file(
     label: &str,
     value: &str,
 ) -> Result<PathBuf> {
-    if let LocalResource::FileUri { .. } | LocalResource::InvalidFileUri =
-        weavon::local_resource(value, CompatMode::Native)
-    {
-        return Err(not_a_project_file(label, value));
-    }
-    ensure_book_resource(canonical_root, label, value)
+    check_project_file_name(label, value)?;
+    ensure_within_root(canonical_root, &decode(value), label, value)
 }
 
 /// Checks the EPUB cover and fonts of a project file. The EPUB writer also
@@ -196,13 +201,10 @@ fn ensure_epub_assets(
 /// Checks the paths of `weavon.yaml` for a build without targets.
 pub(super) fn validate_project_paths(canonical_root: &Path, paths: &ProjectPaths) -> Result<()> {
     for input in &paths.inputs {
-        let (folder, _) = split_glob(input);
-        let input = if input.contains(['*', '?']) {
-            &folder
-        } else {
-            input
-        };
-        ensure_project_file(canonical_root, "input-files", input)?;
+        check_project_file_name("input-files", input)?;
+        let folder = input.contains(['*', '?']).then(|| split_glob(input).0);
+        let path = folder.as_deref().unwrap_or(input);
+        ensure_within_root(canonical_root, &decode(path), "input-files", input)?;
     }
     let cover = paths.epub_cover_image.as_deref();
     ensure_epub_assets(canonical_root, cover, &paths.epub_fonts)?;

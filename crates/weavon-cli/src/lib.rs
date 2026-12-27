@@ -923,7 +923,12 @@ fn native_settings_with_origin(
     let mut paths = native::config::ProjectPaths::default();
     if let Some(project) = &config {
         paths.epub_fonts.clone_from(&project.epub_fonts);
-        if settings.epub_cover_image == project.epub_cover_image {
+        let cover_overridden = parsed.actions.iter().any(|action| match action.opt {
+            opts::Opt::EpubCoverImage => true,
+            opts::Opt::Defaults => settings.epub_cover_image != project.epub_cover_image,
+            _ => false,
+        });
+        if !cover_overridden {
             paths.epub_cover_image.clone_from(&project.epub_cover_image);
         }
     }
