@@ -213,7 +213,8 @@ fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
     matches!(
         rest,
         [flag] if matches!(flag.as_str(), "--version" | "-v" | "--help" | "-h" | "--help-all")
-    )
+    ) || matches!(rest, [help, topic] if help == "help" && topic == "agent"
+        && resolve_fast_version_mode(program).is_some_and(CompatMode::is_native))
 }
 
 #[cfg(feature = "server")]
