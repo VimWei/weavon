@@ -2093,22 +2093,22 @@
       "pointer": "/total"
     },
     {
-      "text": "24",
+      "text": "25",
       "file": "spec/proof/compat-docling.json",
       "pointer": "/passed"
     },
     {
-      "text": "24",
+      "text": "25",
       "file": "spec/proof/compat-docling.json",
       "pointer": "/total"
     },
     {
-      "text": "23",
+      "text": "24",
       "file": "spec/proof/compat-unstructured.json",
       "pointer": "/passed"
     },
     {
-      "text": "23",
+      "text": "24",
       "file": "spec/proof/compat-unstructured.json",
       "pointer": "/total"
     },
