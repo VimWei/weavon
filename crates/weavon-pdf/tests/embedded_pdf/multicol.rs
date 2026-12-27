@@ -599,3 +599,79 @@ fn a_box_around_balanced_tracks_ends_above_the_text_after_it() {
         "{boxes:?} {after}"
     );
 }
+
+#[test]
+fn balanced_rule_and_following_text_end_at_the_longer_boxed_track() {
+    let border = "border: 1pt solid blue";
+    let mut failures = Vec::new();
+    for (kind, n) in [("flex", 70), ("flex", 55), ("columns", 70)] {
+        let left = labelled("L", n);
+        let right = labelled("R", 10);
+        let row = if kind == "flex" {
+            section(
+                &format!("display: flex; {border}"),
+                vec![section("flex: 1", left), section("flex: 1", right)],
+            )
+        } else {
+            columns_div(
+                &[("style", border)],
+                vec![column_div(&[], left), column_div(&[], right)],
+            )
+        };
+        let style = format!("columns: 2; column-fill: balance; {RED_RULE}");
+        let mut blocks = labelled("Pre", 4);
+        blocks.extend([section(&style, vec![row]), para("After")]);
+        let pages = render_with_rules("", blocks);
+        check_rules(&pages);
+        let (page, _, after) = place(&pages, "After");
+        assert_eq!(page, 1);
+        let (texts, rules) = &pages[page];
+        assert_eq!(rules.len(), 1, "{kind} {n}");
+        let bottom = rules[0][1];
+        let lowest = texts
+            .texts
+            .iter()
+            .filter(|t| t.text.starts_with('L'))
+            .map(|t| t.y)
+            .fold(f64::INFINITY, f64::min);
+        if !(0.0..16.0).contains(&(lowest - bottom)) || !(11.0..30.0).contains(&(bottom - after)) {
+            failures.push((kind, n, lowest, bottom, after));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "track, length, last baseline, rule, After: {failures:?}"
+    );
+}
+
+#[test]
+fn a_kept_heading_shares_its_column_with_the_first_line() {
+    let mut failures = Vec::new();
+    for (before, columns, fill, size, count) in [
+        (26, 2, "auto", 24, 3),
+        (26, 3, "auto", 24, 3),
+        (28, 3, "balance", 11, 3),
+        (0, 2, "balance", 11, 1),
+        (0, 2, "balance", 11, 2),
+        (0, 3, "balance", 11, 1),
+        (0, 3, "balance", 11, 2),
+        (0, 3, "balance", 11, 3),
+    ] {
+        let style = format!("columns: {columns}; column-fill: {fill}; font-size: {size}pt");
+        let mut blocks = labelled("Pre", before);
+        let mut body = vec![header(2, "", "Head1")];
+        body.extend(labelled("Col", count));
+        blocks.push(section(&style, body));
+        let pages = render_with_rules("h2 { break-after: avoid }", blocks);
+        check_margin(&pages);
+        let head = place(&pages, "Head1");
+        let first = place(&pages, "Col1.");
+        if head.0 != first.0 || (head.1 - first.1).abs() > 0.05 || head.2 <= first.2 {
+            failures.push((before, columns, fill, count, head, first));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "pre, columns, fill, count, heading, first: {failures:?}"
+    );
+}
