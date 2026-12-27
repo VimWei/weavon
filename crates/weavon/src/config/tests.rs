@@ -968,3 +968,18 @@ fn profile_file_settings_resolve_before_printing_and_need_trust() {
         assert!(!safe.contains(key), "{safe}");
     }
 }
+
+#[test]
+fn a_data_uri_stays_as_it_is_and_a_file_name_like_one_starts_at_the_project_folder() {
+    let mut host = host(&[(
+        "/p/weavon.yaml",
+        "input-files: ['data:text/plain,hi', 'data:notes.md']\nepub-cover-image: 'data:image/png;base64,AA=='\nepub-fonts: ['data:font/ttf,a']\n",
+    )]);
+    let cfg = load("/p/weavon.yaml", None, &mut host).unwrap();
+    assert_eq!(cfg.input_files, ["data:text/plain,hi", "/p/data:notes.md"]);
+    assert_eq!(
+        cfg.epub_cover_image.as_deref(),
+        Some("data:image/png;base64,AA==")
+    );
+    assert_eq!(cfg.epub_fonts, ["data:font/ttf,a"]);
+}
