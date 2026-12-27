@@ -285,7 +285,8 @@ pub(crate) fn select(
     native: &NativeSettings,
     parsed: &Parsed,
     host: &mut dyn Host,
-) -> Result<Option<Applied>> {
+) -> Result<(Option<Applied>, bool)> {
+    let conversion = matches!(project, ProjectConfig::Find);
     let loaded = match project {
         ProjectConfig::Find => {
             let data_dir = parsed
@@ -299,16 +300,18 @@ pub(crate) fn select(
         ProjectConfig::Loaded(loaded) => loaded.map(|loaded| *loaded),
     };
     let Some(loaded) = loaded else {
-        return Ok(None);
+        return Ok((None, false));
     };
+    let has_chapters = conversion && !loaded.config.base.chapters.is_empty();
     if native.config.is_none()
         && native.profile.is_none()
         && !native.print_config
         && loaded.config.base.is_multi_target()
+        && (loaded.config.input_files.is_empty() || !parsed.positional.is_empty())
     {
-        return Ok(None);
+        return Ok((None, has_chapters));
     }
-    Ok(Some(loaded.apply_trust()))
+    Ok((Some(loaded.apply_trust()), has_chapters))
 }
 
 fn read(
@@ -372,6 +375,10 @@ pub fn apply(extended: &ExtendedConfig, settings: &mut Settings, cwd: Option<&st
     set(&mut settings.csl, &config.csl);
     set(&mut settings.reference_doc, &config.reference_doc);
     set(&mut settings.template, &config.template);
+    set(&mut settings.epub_cover_image, &extended.epub_cover_image);
+    settings
+        .epub_fonts
+        .extend(extended.epub_fonts.iter().cloned());
     if let Some(standalone) = config.standalone {
         settings.standalone = standalone;
     }
@@ -529,6 +536,23 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
     }
     for key in &changed {
         cli(key);
+    }
+    let inputs = crate::convert::input_files(settings, parsed.positional.clone());
+    if !parsed.positional.is_empty() || inputs != extended.input_files {
+        cli("input-files");
+        extended.input_files = inputs;
+    }
+    if typed.contains(&Opt::EpubCoverImage)
+        || extended.epub_cover_image != settings.epub_cover_image
+    {
+        cli("epub-cover-image");
+        extended
+            .epub_cover_image
+            .clone_from(&settings.epub_cover_image);
+    }
+    if typed.contains(&Opt::EpubEmbedFont) || settings.epub_fonts != extended.epub_fonts {
+        cli("epub-fonts");
+        extended.epub_fonts = settings.epub_fonts.iter().cloned().collect_vec();
     }
     let native_opts = native;
     let native = &settings.native;

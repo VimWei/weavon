@@ -834,7 +834,7 @@ fn native_settings_with_origin(
         run_info(&cli::InfoCommand::HelpAll, program, &base)?;
         return Ok((NativeRun::Exit(0), false));
     }
-    let applied = native::config::select(project, &base.native, &parsed, host)?;
+    let (applied, has_chapters) = native::config::select(project, &base.native, &parsed, host)?;
     let plain = applied.as_ref().map(|_| base.clone());
     let mut config_to = None;
     let mut include_root = None;
@@ -911,6 +911,17 @@ fn native_settings_with_origin(
     if let Some(command) = command {
         run_info(&command, program, &settings)?;
         return Ok((NativeRun::Exit(0), false));
+    }
+    if parsed.positional.is_empty() && settings.input_files.as_ref().is_none_or(Vec::is_empty) {
+        if let Some(project) = &config
+            && !project.input_files.is_empty()
+        {
+            settings.input_files = Some(project.input_files.clone());
+        } else if has_chapters && !settings.native.print_config && !settings.sandbox {
+            native::config::warn(cold!(
+                "Only 'weavon build' uses 'chapters'. Pass input files or set 'input-files' in weavon.yaml to convert them."
+            ));
+        }
     }
     if settings.native.print_config {
         write_stdout(native::config::print(config, &parsed, &settings).as_bytes())?;

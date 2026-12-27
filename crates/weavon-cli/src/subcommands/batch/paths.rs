@@ -136,10 +136,11 @@ fn is_remote(value: &str) -> bool {
 /// inputs so `--clean` never removes source files.
 pub(super) fn validate_book_input_paths(
     canonical_project_root: &Path,
-    config: &ResolvedConfig,
+    extended: &ExtendedConfig,
     chapters: &[String],
     targets: &[TargetConfig],
 ) -> Result<Vec<PathBuf>> {
+    let config = &extended.base;
     let mut canonical_inputs = Vec::new();
     if let Some(cfg_path) = &config.config_path
         && let Ok(real) = resolve_real_path(Path::new(cfg_path))
@@ -153,6 +154,12 @@ pub(super) fn validate_book_input_paths(
     };
     for ch in chapters {
         check("chapter", ch)?;
+    }
+    if let Some(cover) = &extended.epub_cover_image {
+        check("epub-cover-image", cover)?;
+    }
+    for font in &extended.epub_fonts {
+        check("epub-fonts", font)?;
     }
     for bib in &config.bibliography {
         if !is_remote(bib) {

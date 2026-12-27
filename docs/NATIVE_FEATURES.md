@@ -452,13 +452,19 @@ weavon build docs/ --profile web
 weavon --print-config --profile pdf
 ```
 
+When you omit input files, Weavon uses `input-files` or `input-file` from the project or profile. Files on the command line or in a defaults file supplied with `-d` take precedence. Pass `-` to read standard input. Only `weavon build` uses `chapters`. A book build uses `input-files` if you omit both `chapters` and command-line inputs.
+
+Set `epub-cover-image` to a cover image and `epub-fonts` to a list of font files. You can also use `epub-embed-font` for a font. These settings apply to EPUB conversions and EPUB book targets. The input, cover, and font paths start at the folder of `weavon.yaml` and need [trust](#trust-boundary-and-weavon-trust).
+
 ### Supported `weavon.yaml` keys
 
-- Conversion settings (`from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
-- Resources and filters (`template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
+- Conversion settings (`input-files` or `input-file`, `from` or `reader`, `to` or `writer`, `standalone`, `output-file`, `output-dir`, `toc` or `table-of-contents`, `number-sections`, `citeproc`, `pdf-engine`, `columns`, `wrap`, `clean`, `main-content`, `base-url`, `diagnostics`, `filter-api`).
+- Resources and filters (`epub-cover-image`, `epub-fonts` or `epub-embed-font`, `template`, `css`, `include-in-header`, `csl`, `reference-doc`, `bibliography`, `filters`, `lua-filters`, `metadata`, `variables`).
 - Batch and multi-target book builds (`title`, `author`, `chapters`, `targets`, `search`, `jobs`, `keep-going`, `emit-llms-txt`, `optimize-assets`, `max-image-width`). Each entry in `targets` accepts `output-file`, `preset` (`pdf-preset`), `standard` (`pdf-standard`), `css`, `search`, `template`, `reference-doc`, `toc`, and `number-sections`.
 - The rule levels of `weavon lint` (`lint`, with the map `rules`).
 - Named profiles under `profiles`.
+
+Weavon warns when a key only works in a defaults file. Pass that file with `-d FILE`.
 
 The `compat` key is rejected in `weavon.yaml` because Weavon chooses native or compatibility mode before reading configuration files. Use `--compat` or `WEAVON_COMPAT` instead.
 

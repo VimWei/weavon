@@ -296,18 +296,18 @@ fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded
             let trusted = loaded.trust.is_trusted();
             let applied = apply_book_trust_policy(loaded)?;
             check_book_settings(&applied.config)?;
-            let mut cfg = applied.config.base;
-            resolve_book_pdf_css_paths(&mut cfg);
+            let mut cfg = applied.config;
+            resolve_book_pdf_css_paths(&mut cfg.base);
             (cfg, trusted, applied.scripts)
         }
         None => {
             if let Some(profile) = &cli.profile {
                 return Err(opt_err!("--profile {} needs a weavon.yaml file.", profile));
             }
-            (ResolvedConfig::default(), true, None)
+            (ExtendedConfig::default(), true, None)
         }
     };
-    apply_book_cli_overrides(&mut config, cli);
+    apply_book_cli_overrides(&mut config.base, cli);
     run_multi_target_book(cli, config, trusted, scripts)
 }
 
@@ -388,11 +388,12 @@ fn start_workers(
 
 fn run_multi_target_book(
     cli: &BookCli,
-    config: ResolvedConfig,
+    extended: ExtendedConfig,
     trusted: bool,
     scripts: Option<Arc<crate::native::trust::TrustedScripts>>,
 ) -> Result<i32> {
     let started = Instant::now();
+    let config = &extended.base;
     let project_dir = config
         .config_path
         .as_deref()
@@ -401,16 +402,16 @@ fn run_multi_target_book(
     let canonical_project_root = resolve_real_path(Path::new(&project_dir))
         .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
 
-    let chapters = book_chapters(cli, &config)?;
-    let targets = resolve_targets(cli, &config)?;
-    let filters = BookFilters::new(&config, cli, scripts, &chapters);
+    let chapters = book_chapters(cli, &extended)?;
+    let targets = resolve_targets(cli, config)?;
+    let filters = BookFilters::new(config, cli, scripts, &chapters);
 
     // Enforce canonical path containment on ALL project input/resource paths before any read.
     let input_paths =
-        validate_book_input_paths(&canonical_project_root, &config, &chapters, &targets)?;
+        validate_book_input_paths(&canonical_project_root, &extended, &chapters, &targets)?;
 
     let (output_dir, approved_output_root) =
-        book_output_root(cli, &config, &project_dir, &canonical_project_root)?;
+        book_output_root(cli, config, &project_dir, &canonical_project_root)?;
 
     // The plan compares the identities of the old outputs, and a running build replaces them.
     let lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
@@ -420,7 +421,7 @@ fn run_multi_target_book(
     let (plans, planner, named_book_outputs) = plan_target_outputs(
         &output_dir,
         &approved_output_root,
-        &config,
+        config,
         &targets,
         &chapters,
         &input_paths,
@@ -429,14 +430,14 @@ fn run_multi_target_book(
 
     let persistent_cache = book_persistent_cache(cli, &project_dir);
     let book_dep_hash = if persistent_cache.is_some() {
-        build_dep_hash_for_book(&config, &project_dir, &targets, trusted, cli)
+        build_dep_hash_for_book(config, &project_dir, &targets, trusted, cli)
     } else {
         String::new()
     };
     let cache = BatchCache::new();
     let access = BookAccess::new(cli.sandbox, cli.offline, trusted);
     let (mut assembled, book_extensions, mut book_media, chapter_anchors) = assemble_book(
-        &config,
+        config,
         &project_dir,
         &canonical_project_root,
         &chapters,
@@ -448,7 +449,7 @@ fn run_multi_target_book(
     )?;
 
     for target in &targets {
-        if css_items(target, &config).is_empty()
+        if css_items(target, config).is_empty()
             && let Some(key) = metadata_css_key(&target.format)
         {
             let mut meta = assembled.meta.clone();
@@ -472,7 +473,7 @@ fn run_multi_target_book(
         opt_ctx.media = std::mem::take(&mut book_media);
         let optimized = optimize_book_assets(
             cli,
-            &config,
+            config,
             &project_dir,
             &canonical_project_root,
             &approved_output_root,
@@ -512,7 +513,7 @@ fn run_multi_target_book(
             let outcome = emit_book_target(
                 &assembled,
                 book_extensions,
-                &config,
+                &extended,
                 &filters,
                 plan,
                 &approved_output_root,
@@ -574,18 +575,19 @@ fn run_multi_target_book(
     Ok(i32::from(failed > 0 || built < plans.len()))
 }
 
-/// The chapters of `weavon.yaml`, or else the input files of the command line.
-fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<String>> {
-    if !config.chapters.is_empty() {
+fn book_chapters(cli: &BookCli, config: &ExtendedConfig) -> Result<Vec<String>> {
+    if !config.base.chapters.is_empty() {
         if !cli.positionals.is_empty() {
             return Err(opt_err!(
                 "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
                 cli.positionals[0]
             ));
         }
-        Ok(config.chapters.clone())
+        Ok(config.base.chapters.clone())
     } else if !cli.positionals.is_empty() {
         Ok(cli.positionals.clone())
+    } else if !config.input_files.is_empty() {
+        Ok(config.input_files.clone())
     } else {
         Err(opt_err!(
             "weavon build: no chapters or input files declared in weavon.yaml."
@@ -792,7 +794,7 @@ fn is_self_contained_binary_target(format: &str) -> bool {
 fn emit_book_target(
     assembled: &Pandoc,
     extensions: Extensions,
-    config: &ResolvedConfig,
+    extended: &ExtendedConfig,
     filters: &BookFilters,
     plan: &TargetPlan,
     approved_output_root: &Path,
@@ -809,6 +811,7 @@ fn emit_book_target(
     persistent_cache: Option<&PersistentCache>,
     journal: &Journal,
 ) -> Result<()> {
+    let config = &extended.base;
     let target = &plan.target;
     let out_path = &plan.output_path;
     let mut ctx = book_context(project_dir, canonical_project_root, access);
@@ -918,38 +921,7 @@ fn emit_book_target(
             );
         }
         Some(FormatId::Epub | FormatId::Epub3 | FormatId::Epub2) => {
-            if let Some(css) = css_items(target, config)
-                .iter()
-                .find(|css| weavon::config::is_inline_css(css))
-            {
-                return Err(opt_err!(
-                    "The {} target needs a .css file in css, and '{}' is not one.",
-                    format,
-                    css
-                ));
-            }
-            let epub2 = format == FormatId::Epub2;
-            let epub_fmt = if epub2 { "epub2" } else { "epub3" };
-            let writer = formats::writer_with_mode(epub_fmt, CompatMode::Native)
-                .ok_or_else(|| crate::unknown_writer_err(epub_fmt))?;
-            let mut opts = WriterOptions::default();
-            opts.native_features = true;
-            opts.extensions = default_extensions(epub_fmt);
-            opts.syntax_definitions = syntax_definitions;
-            opts.table_of_contents = target.toc.or(config.toc).unwrap_or(true);
-            opts.number_sections = target
-                .number_sections
-                .or(config.number_sections)
-                .unwrap_or(false);
-            let tpl_path = target.template.as_deref().or(config.template.as_deref());
-            opts.template = Some(load_cached_template(
-                tpl_path,
-                epub_fmt,
-                cache,
-                ctx.limits.max_nesting_depth,
-            )?);
-            apply_writer_css(&mut opts, target, config);
-            writer.write(&doc, &opts, &mut ctx)?.into_bytes()
+            target_steps::render_epub(&doc, target, extended, syntax_definitions, cache, &mut ctx)?
         }
         _ => {
             let writer = formats::writer_with_mode(format, CompatMode::Native)

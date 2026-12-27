@@ -698,7 +698,7 @@ pub(super) fn scope_file(part: &mut Pandoc, format: &str, prefix: &str, paths: &
 
 /// Returns the input files: the files of the defaults files first, then the
 /// files of the command line, as Pandoc reads them.
-pub(super) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
+pub(crate) fn input_files(settings: &Settings, positional: Vec<String>) -> Vec<String> {
     let mut inputs = settings.input_files.clone().unwrap_or_default();
     if !settings.ignore_args {
         inputs.extend(positional);
