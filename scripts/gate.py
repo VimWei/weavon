@@ -2277,6 +2277,7 @@ def check_python_wheel(ctx: GateContext) -> Result:
         with tempfile.TemporaryDirectory(prefix="weavon-extension-") as tmp:
             with zipfile.ZipFile(wheel) as archive:
                 native = archive.extract(extension, tmp)
+            os.chmod(native, 0o755)
             for path in (str(library), native):
                 code, out = run_cmd(["ldd", path], ctx, capture=True)
                 if code != 0:
