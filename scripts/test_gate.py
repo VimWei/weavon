@@ -2594,15 +2594,18 @@ class PackagePlantedFaultTests(GateTestCase):
         self.enterContext(mock.patch.object(gate.subprocess, "run", return_value=glibc))
         return ctx, wheel
 
-    @unittest.skipUnless(os.name == "posix", "needs POSIX execute permissions")
     def test_linux_wheel_gives_ldd_an_executable_extension(self) -> None:
         import zipfile
 
-        executable = []
+        chmod = self.enterContext(mock.patch.object(os, "chmod", wraps=os.chmod))
+        inspected = []
 
         def run(argv: list[str], *_args, **_options) -> tuple[int, str]:
             if argv[0] == "ldd" and argv[1].endswith("_native.so"):
-                executable.append(os.access(argv[1], os.X_OK))
+                chmod.assert_any_call(argv[1], 0o755)
+                if os.name == "posix":
+                    self.assertTrue(os.access(argv[1], os.X_OK))
+                inspected.append(Path(argv[1]).name)
             return 0, ""
 
         with tempfile.TemporaryDirectory(prefix="weavon-wheel-") as tmp, mock.patch.object(gate, "run_cmd", side_effect=run):
@@ -2610,7 +2613,7 @@ class PackagePlantedFaultTests(GateTestCase):
             with zipfile.ZipFile(wheel, "a") as archive:
                 archive.writestr("weavon/_native.so", "x")
             self.assertPasses(gate.check_python_wheel(ctx))
-            self.assertEqual(executable, [True])
+            self.assertEqual(inspected, ["_native.so"])
 
     @planted_fault("python-wheel")
     def test_planted_fault_extension_that_is_missing_or_needs_another_library(self) -> None:
