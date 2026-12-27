@@ -26,6 +26,7 @@ mod pages;
 mod pdfx;
 mod poppler;
 mod random_access;
+mod raw;
 mod redact;
 mod redact_channels;
 mod redact_counts;
