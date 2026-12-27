@@ -40,7 +40,7 @@ SERVICES = (gotenberg.SERVICE, tika.SERVICE, docling_serve.SERVICE, unstructured
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ODT = "application/vnd.oasis.opendocument.text"
 AST = {
-    "pandoc-api-version": [1, 23, 1, 2],
+    "pandoc-api-version": [1, 24],
     "meta": {
         "title": {"t": "MetaInlines", "c": [{"t": "Str", "c": "Probe"}, {"t": "Space"}, {"t": "Str", "c": "Doc"}]},
         "author": {"t": "MetaList", "c": [{"t": "MetaInlines", "c": [{"t": "Str", "c": "Ann"}]},
