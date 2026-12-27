@@ -761,3 +761,50 @@ fn div_column_lengths_and_fill_follow_the_cascade() {
         assert!((style.column_gap.unwrap().resolve(11.0) - points).abs() < 0.001);
     }
 }
+
+#[test]
+fn an_invalid_column_count_keeps_the_earlier_count() {
+    for invalid in [
+        "column-count: 0",
+        "columns: 0",
+        "columns: 0 100pt",
+        "columns: -2",
+    ] {
+        let sheet = parse_sheet(&format!(
+            "body {{ columns: 3; {invalid} }} .index {{ columns: 3 }} .index {{ {invalid} }}"
+        ));
+        let attr = Attr::new("", vec!["index".into()], vec![]);
+        assert_eq!(sheet.body.columns, Some(3), "{invalid}");
+        assert_eq!(
+            sheet.resolve_box("div", &attr, &[]).columns,
+            Some(3),
+            "{invalid}"
+        );
+    }
+    let sheet = parse_sheet("body { columns: 2 100pt }");
+    assert_eq!(sheet.body.columns, Some(2));
+}
+
+#[test]
+fn an_invalid_gap_changes_neither_axis() {
+    let gaps = |css: &str| {
+        let attr = Attr::new("", vec!["index".into()], vec![]);
+        let style = parse_sheet(css).resolve_box("div", &attr, &[]);
+        (style.row_gap, style.column_gap)
+    };
+    let base = ".index { gap: 3pt 4pt }";
+    let kept = gaps(base);
+    for invalid in [
+        "12pt -5pt",
+        "-5pt 12pt",
+        "1pt 2pt 3pt",
+        "1pt 2pt junk",
+        "12pt junk",
+        "",
+    ] {
+        let css = format!("{base} .index {{ gap: {invalid} }}");
+        assert_eq!(gaps(&css), kept, "{invalid}");
+    }
+    let both = gaps(".index { gap: 1em }");
+    assert!(both.0.is_some() && both.1.is_some());
+}

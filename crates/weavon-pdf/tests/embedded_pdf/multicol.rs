@@ -325,3 +325,277 @@ fn a_kept_pair_moves_to_the_next_column_together() {
         );
     }
 }
+
+const RED_RULE: &str = "column-rule: 2pt solid red";
+
+/// The pages, and the red 2 pt rules of each page as `[x, y, width, height]`.
+fn render_with_rules(css: &str, blocks: Vec<Block>) -> Vec<(Page, Vec<[f64; 4]>)> {
+    let document = doc(&[("pdf-css", meta_text(css))], blocks);
+    let (pdf, _) = native_with(&document, &EmbeddedPdfOptions::default());
+    check_structure(&pdf);
+    check_pdfa2u_pdfua1(&pdf);
+    let rules = content_streams(&pdf).into_iter().map(|stream| {
+        page_space_rects(&stream)
+            .into_iter()
+            .filter(|[_, _, w, h]| (w - 2.0).abs() < 0.05 && *h > 0.0)
+            .collect()
+    });
+    read_pages(&pdf, 72.0).into_iter().zip(rules).collect()
+}
+
+fn labelled(label: &str, n: usize) -> Vec<Block> {
+    (1..=n).map(|i| para(&format!("{label}{i}."))).collect()
+}
+
+fn place(pages: &[(Page, Vec<[f64; 4]>)], text: &str) -> (usize, f64, f64) {
+    pages
+        .iter()
+        .enumerate()
+        .find_map(|(page, (texts, _))| texts.find(text).map(|t| (page, t.x, t.y)))
+        .unwrap_or_else(|| panic!("{text} is missing"))
+}
+
+/// Checks that each page has at most one rule for the gap of two columns, that
+/// the rule stands between columns with text, and that it ends in the text area.
+fn check_rules(pages: &[(Page, Vec<[f64; 4]>)]) {
+    for (page, (texts, rules)) in pages.iter().enumerate() {
+        assert!(rules.len() <= 1, "page {page} has the rules {rules:?}");
+        for [x, y, _, h] in rules {
+            let beside = |right: bool| {
+                texts
+                    .texts
+                    .iter()
+                    .any(|t| t.y > *y && t.y < y + h && (t.x > *x) == right)
+            };
+            assert!(*y > 71.9, "page {page} has the rule {rules:?}");
+            assert!(beside(false) && beside(true), "page {page} {rules:?}");
+        }
+    }
+}
+
+/// Checks that no text goes under the bottom margin, except the page number.
+fn check_margin(pages: &[(Page, Vec<[f64; 4]>)]) {
+    for (index, (page, _)) in pages.iter().enumerate() {
+        let number = (index + 1).to_string();
+        let low = page.texts.iter().find(|t| t.y < 72.0 && t.text != number);
+        assert!(low.is_none(), "page {index} {low:?}");
+    }
+}
+
+#[test]
+fn side_by_side_tracks_flow_together_through_the_columns() {
+    let card = |label, n| section("flex: 1", labelled(label, n));
+    let tracks = |label, n| column_div(&[], labelled(label, n));
+    let flex = |style, n| section(style, vec![card("L", n), card("R", n)]);
+    let row = |kind, n| match kind {
+        "columns" => columns_div(&[], vec![tracks("L", n), tracks("R", n)]),
+        "uneven" => columns_div(&[], vec![tracks("L", n), tracks("R", 12)]),
+        "flex" => flex("display: flex", n),
+        _ => flex("display: flex; border: 1pt solid blue", n),
+    };
+    for kind in ["columns", "uneven", "flex", "boxed flex"] {
+        for (fill, n) in [("auto", 40), ("auto", 70), ("balance", 40), ("balance", 70)] {
+            let case = format!("{kind} {fill} {n}");
+            let style = format!("columns: 2; column-fill: {fill}; {RED_RULE}");
+            let mut blocks = labelled("Before", 4);
+            blocks.extend([section(&style, vec![row(kind, n)]), para("After")]);
+            let pages = render_with_rules("", blocks);
+            check_rules(&pages);
+            let offset = place(&pages, "R1.").1 - place(&pages, "L1.").1;
+            let mut columns = vec![[0usize; 2]; pages.len()];
+            for i in 1..=n {
+                let left = place(&pages, &format!("L{i}."));
+                columns[left.0][usize::from(left.1 > 300.0)] += 1;
+                if kind == "uneven" && i > 12 {
+                    continue;
+                }
+                let right = place(&pages, &format!("R{i}."));
+                assert_eq!(left.0, right.0, "{case} row {i}");
+                assert!(
+                    (left.2 - right.2).abs() < 0.05 && (right.1 - left.1 - offset).abs() < 0.05,
+                    "{case} row {i} {left:?} {right:?}"
+                );
+            }
+            let after = place(&pages, "After");
+            let lowest = pages[after.0]
+                .0
+                .texts
+                .iter()
+                .filter(|t| t.text.starts_with(['L', 'R']))
+                .map(|t| t.y)
+                .fold(f64::INFINITY, f64::min);
+            assert_eq!(after.0, usize::from((fill, n) != ("balance", 40)), "{case}");
+            assert!((after.1 - 72.0).abs() < 0.05, "{case} {after:?}");
+            assert!(after.2 < lowest - 11.0, "{case} {after:?} {lowest}");
+            for ((_, rules), rows) in pages.iter().zip(&columns) {
+                assert_eq!(rules.len(), usize::from(rows[1] > 0), "{case} {rules:?}");
+            }
+            if fill == "balance" {
+                let [left, right] = columns[after.0];
+                assert!(left.abs_diff(right) <= 2, "{case} {columns:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_of_cards_stay_whole_and_share_one_rule() {
+    for fill in ["auto", "balance"] {
+        let rows = (1..=24).map(|row| {
+            let card = |side| section("flex: 1", labelled(&format!("{side}{row}x"), 2));
+            section("display: flex; gap: 6pt", vec![card("L"), card("R")])
+        });
+        let style = format!("columns: 2; column-fill: {fill}; {RED_RULE}");
+        let pages = render_with_rules("", vec![section(&style, rows.collect()), para("After")]);
+        check_rules(&pages);
+        assert_eq!(pages[0].1.len(), 1, "{fill}");
+        for row in 1..=24 {
+            let [a, b, c, d] = ["L", "R"]
+                .map(|side| [1, 2].map(|line| place(&pages, &format!("{side}{row}x{line}."))))
+                .as_flattened()
+                .try_into()
+                .unwrap();
+            assert!(
+                (a.0, a.2) == (c.0, c.2) && (b.0, b.2) == (d.0, d.2),
+                "{fill} {row}"
+            );
+            assert!(a.0 == b.0 && a.1 == b.1, "{fill} {row}");
+            assert!((c.1 - a.1 - 114.5).abs() < 1.0, "{fill} {row} {a:?} {c:?}");
+        }
+    }
+}
+
+#[test]
+fn a_section_near_the_page_end_starts_where_its_first_unit_fits() {
+    let large = section("", vec![para("One"), para("Two")]);
+    let kept = section("", vec![header(2, "", "One"), para("Two")]);
+    let tail = section("", vec![header(2, "", "One"), section("", items(6))]);
+    for (name, css, body) in [
+        ("24pt", "font-size: 24pt", large.clone()),
+        ("36pt", "font-size: 36pt", large),
+        ("kept", "", kept),
+        ("kept box", "", tail),
+    ] {
+        let css = format!(
+            "h2 {{ break-after: avoid }} .toc .toc {{ {css} }} .flow {{ columns: 2; {RED_RULE} }}"
+        );
+        for before in 20..=31 {
+            let mut blocks = labelled("Before", before);
+            blocks.push(Block::div(
+                Attr::new("", vec!["flow".into(), "toc".into()], vec![]),
+                vec![body.clone()],
+            ));
+            blocks.push(para("After"));
+            let pages = render_with_rules(&css, blocks);
+            check_rules(&pages);
+            let one = place(&pages, "One");
+            assert!((one.1 - 72.0).abs() < 0.05, "{name} {before} {one:?}");
+            check_margin(&pages);
+        }
+    }
+}
+
+#[test]
+fn a_tall_unit_leaves_a_short_column_for_the_next_page() {
+    for before in 20..=30 {
+        for tall in [
+            section("font-size: 60pt", vec![para("Tall")]),
+            section("break-inside: avoid", {
+                let mut kept = vec![para("Tall")];
+                kept.extend(labelled("Kept", 20));
+                kept
+            }),
+        ] {
+            let mut blocks = labelled("Before", before);
+            let children = vec![para("One"), tall, para("Two")];
+            let style = format!("columns: 2; column-fill: auto; {RED_RULE}");
+            blocks.push(section(&style, children));
+            let pages = render_with_rules("", blocks);
+            check_rules(&pages);
+            check_margin(&pages);
+        }
+    }
+}
+
+#[test]
+fn an_em_gap_follows_the_font_size_of_the_section() {
+    for (style, left) in [
+        ("font-size: 22pt; column-gap: 1em", 317.0),
+        ("font-size: 22pt; gap: 1em", 317.0),
+        ("font-size: 2em; column-gap: 1em", 317.0),
+        ("font-size: 22pt; column-gap: 1rem", 311.5),
+        ("column-gap: 1em", 311.5),
+    ] {
+        let style = format!("columns: 2; {style}");
+        let pages = render("", vec![section(&style, vec![para("One"), para("Two")])]);
+        let two = pages[0].find("Two").unwrap();
+        assert!((two.x - left).abs() < 0.05, "{style} {two:?}");
+    }
+    let inner = section(
+        "columns: 2; column-gap: 1em",
+        vec![para("One"), para("Two")],
+    );
+    let pages = render("", vec![section("font-size: 22pt", vec![inner])]);
+    assert!((pages[0].find("Two").unwrap().x - 317.0).abs() < 0.05);
+}
+
+#[test]
+fn body_columns_take_the_rule_the_fill_and_the_gap_of_a_section() {
+    let css = |fill: &str| format!("columns: 2; gap: 1em; {RED_RULE}; column-fill: {fill}");
+    for (fill, counts) in [("balance", [6, 6]), ("auto", [12, 0])] {
+        let body = render_with_rules(&format!("body {{ {} }}", css(fill)), items(12));
+        let div = render_with_rules("", vec![section(&css(fill), items(12))]);
+        let mut seen = [0; 2];
+        for i in 1..=12 {
+            let (page, x, y) = place(&body, &format!("Item {i}."));
+            assert_eq!((page, x, y), place(&div, &format!("Item {i}.")), "{fill}");
+            seen[usize::from(x > 300.0)] += 1;
+        }
+        assert_eq!(seen, counts, "{fill}");
+        assert_eq!(body[0].1, div[0].1, "{fill}");
+        assert_eq!(body[0].1.len(), usize::from(fill == "balance"));
+    }
+    let pages = render_with_rules(&format!("body {{ {} }}", css("auto")), items(100));
+    assert_eq!(pages.len(), 2);
+    check_rules(&pages);
+    assert!(pages.iter().all(|(_, rules)| rules.len() == 1));
+}
+
+#[test]
+fn a_table_row_leaves_a_short_column_for_the_next_page() {
+    let row = |text: &str| vec![vec![para("Cell")], vec![para(text)]];
+    let long = "Long text ".repeat(20);
+    for before in 24..=28 {
+        let table = table_of(row("Head"), vec![row(&long), row("Short"), row(&long)]);
+        let mut blocks = labelled("Before", before);
+        let style = format!("columns: 2; column-fill: auto; {RED_RULE}");
+        blocks.push(section(&style, vec![table]));
+        let pages = render_with_rules("", blocks);
+        check_rules(&pages);
+        check_margin(&pages);
+    }
+}
+
+#[test]
+fn a_box_around_balanced_tracks_ends_above_the_text_after_it() {
+    let row = section(
+        "display: flex; background: #dde",
+        vec![
+            section("flex: 1", labelled("L", 20)),
+            section("flex: 1", labelled("R", 20)),
+        ],
+    );
+    let blocks = vec![section("columns: 2", vec![row]), para("After")];
+    let (pdf, _) = native_with(&doc(&[], blocks), &EmbeddedPdfOptions::default());
+    let pages = read_pages(&pdf, 72.0);
+    let after = pages[0].find("After").unwrap().y;
+    let boxes: Vec<_> = page_space_rects(&content_streams(&pdf)[0])
+        .into_iter()
+        .filter(|[_, _, w, h]| *w > 200.0 && *h > 100.0)
+        .collect();
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(
+        boxes.iter().all(|[_, y, ..]| *y > after),
+        "{boxes:?} {after}"
+    );
+}
