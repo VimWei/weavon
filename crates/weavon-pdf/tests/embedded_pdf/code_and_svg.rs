@@ -297,6 +297,14 @@ fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
         .find(|d| d.code == "W_PDF_UA_NONCOMPLIANT")
         .expect("expected W_PDF_UA_NONCOMPLIANT diagnostic");
     assert!(
+        ua_warn
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("weavon lint")),
+        "{:?}",
+        ua_warn.help
+    );
+    assert!(
         ua_warn.message.contains("pdfua.figure_alt"),
         "{}",
         ua_warn.message

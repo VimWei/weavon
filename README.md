@@ -276,6 +276,7 @@ weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 `weavon --help` lists the commands in groups. `weavon help convert` and
 `weavon convert --help` explain the conversion options, and
 `weavon --help-all` prints every native and Pandoc option.
+`weavon help agent` shows the [CLI and MCP guide](skills/weavon/SKILL.md) offline.
 
 `weavon init` does not overwrite an existing `weavon.yaml` unless you add
 `--force`, and `--dir PATH` writes the file into another folder.

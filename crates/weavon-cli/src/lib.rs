@@ -213,7 +213,8 @@ fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
     matches!(
         rest,
         [flag] if matches!(flag.as_str(), "--version" | "-v" | "--help" | "-h" | "--help-all")
-    )
+    ) || matches!(rest, [help, topic] if help == "help" && topic == "agent"
+        && resolve_fast_version_mode(program).is_some_and(CompatMode::is_native))
 }
 
 #[cfg(feature = "server")]
@@ -675,6 +676,7 @@ fn run_checked(
         return Ok(0);
     }
     if mode.is_native() {
+        terminal::install_stream_writer();
         if rest.is_empty() && std::io::stdin().is_terminal() {
             write_stdout_text(&info::native_help())?;
             terminal::welcome();
@@ -750,12 +752,16 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
     } else {
         bytes
     };
-    Ok(write_stdout(&bytes)?)
+    if settings.native.mode.is_native() {
+        Ok(write_stdout(&bytes)?)
+    } else {
+        write_exact_stdout(&bytes)
+    }
 }
 
 fn write_stdout_text(text: &str) -> Result<()> {
     let bytes = info::apply_native_eol(text.as_bytes().to_vec(), cfg!(windows));
-    Ok(write_stdout(&bytes)?)
+    write_exact_stdout(&bytes)
 }
 
 /// Runs a conversion in native mode: the native options, `weavon.yaml`,
@@ -972,10 +978,16 @@ fn lua_interpreter(program: &str, arguments: &[String]) -> Result<()> {
 /// exits cleanly like standard Unix CLI tools.
 pub fn write_stdout(bytes: &[u8]) -> weavon::Result<()> {
     memory::end_watch_before_output();
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = terminal::TextStdout;
     Ok(stdout_result(
         stdout.write_all(bytes).and_then(|()| stdout.flush()),
     )?)
+}
+
+fn write_exact_stdout(bytes: &[u8]) -> Result<()> {
+    memory::end_watch_before_output();
+    let mut stdout = std::io::stdout().lock();
+    stdout_result(stdout.write_all(bytes).and_then(|()| stdout.flush()))
 }
 
 /// A closed pipe is not an error. `EBADF` is not an error either, because `Stdout`
