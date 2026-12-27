@@ -103,6 +103,8 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> BoxError 
     if error.kind() == std::io::ErrorKind::IsADirectory
         || (cfg!(windows) && Path::new(path).is_dir())
     {
+        let name = crate::display_path(path);
+        let path = name.as_ref();
         Error::file(
             path,
             weavon::error::FileFailure::Output,
@@ -711,7 +713,7 @@ fn new_context(
 }
 
 fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
-    let mut text = output_file.unwrap_or("-").to_owned();
+    let mut text = crate::display_path(output_file.unwrap_or("-")).into_owned();
     text.push('\n');
     let inputs = if positional.is_empty() {
         vec!["-".to_owned()]
@@ -719,7 +721,7 @@ fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
         positional
     };
     for input in inputs {
-        text.push_str(&input);
+        text.push_str(&crate::display_path(&input));
         text.push('\n');
     }
     Ok(crate::write_stdout(text.as_bytes())?)
@@ -778,7 +780,7 @@ fn check_written_file(
         .filter(|_| flag != "--loss-report-file")
         .map(|report| ("the --loss-report-file", report));
     for (role, path) in inputs.chain(outputs).chain(log).chain(report) {
-        if same_file(Path::new(file), Path::new(path)) {
+        if same_file(Path::new(file), &weavon::os_path::decode(path)) {
             return Err(overwrite_error(flag, file, role));
         }
     }

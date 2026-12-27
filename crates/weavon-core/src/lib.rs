@@ -32,6 +32,7 @@ mod logging;
 pub mod memory;
 pub mod office_shadow;
 pub mod options;
+pub mod os_path;
 pub mod pack;
 pub mod revision;
 pub mod search_path;

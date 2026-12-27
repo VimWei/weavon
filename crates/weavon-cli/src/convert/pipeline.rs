@@ -101,7 +101,7 @@ impl DescriptorInputs {
             inputs
                 .iter()
                 .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
-                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter(|path| weavon::os_path::decode(path).is_file())
                 .filter_map(position)
                 .collect_vec(),
         )
@@ -447,7 +447,7 @@ fn resolve_formats<'a>(
             let first = paths
                 .iter()
                 .find(|path| *path != "-" && !is_http_url(path))
-                .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+                .filter(|path| weavon::os_path::decode(path).is_file())
                 .and_then(|path| {
                     let bytes = context.host().read_regular_file(path, Some(limit)).ok()?;
                     Some((path, bytes))

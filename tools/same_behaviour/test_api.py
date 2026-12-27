@@ -1,6 +1,9 @@
+import json
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import part_api
 from sides import Side
@@ -154,6 +157,36 @@ class ApiReader(unittest.TestCase):
         doc["format_version"] = 1
         with self.assertRaises(Exception):
             part_api.Reader(doc)
+
+
+class ReleaseSide(unittest.TestCase):
+    def test_release_pins_indirect_workspace_dependencies(self):
+        def package(name, *dependencies, publish=None):
+            return {
+                "name": name,
+                "targets": [{"name": name, "kind": ["lib"]}],
+                "publish": publish,
+                "dependencies": [{"name": dep, "kind": None} for dep in dependencies],
+            }
+
+        packages = [
+            package("weavon", "weavon-a"),
+            package("weavon-a", "weavon-b", "external", "weavon-private"),
+            package("weavon-b"),
+            package("weavon-private", publish=[]),
+            package("weavon-test"),
+            package("weavon-unrelated"),
+        ]
+        packages[1]["dependencies"].append({"name": "weavon-test", "kind": "dev"})
+        with tempfile.TemporaryDirectory() as folder, patch.object(Side, "cargo") as cargo:
+            cargo.return_value.stdout = json.dumps({"packages": packages})
+            base = part_api.release_side(Path(folder), "0.3.1", ["weavon"])
+            manifest = tomllib.loads((base.root / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["dependencies"], {
+            "weavon": "=0.3.1",
+            "weavon-a": "=0.3.1",
+            "weavon-b": "=0.3.1",
+        })
 
 
 class ApiWithRustdoc(unittest.TestCase):
