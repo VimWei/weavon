@@ -150,6 +150,54 @@ class KeepGoingTests(GateTestCase):
         self.assertIn("first-bad, second-bad", err)
 
 
+class PartTests(GateTestCase):
+    def listed(self, *args: str) -> list[str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gate.main(["--list", "--profile", "ci", *args]), 0)
+        return [line.split()[0] for line in out.getvalue().splitlines()]
+
+    def test_parts_cover_ci_once_and_keep_the_c_library_with_the_tests(self) -> None:
+        checks = self.listed()
+        self.assertEqual(checks, [c.name for c in gate.CHECKS if "ci" in c.profiles])
+        for count in (1, 2, 3, 7):
+            parts = [self.listed("--part", f"{i + 1}/{count}") for i in range(count)]
+            self.assertCountEqual([name for part in parts for name in part], checks)
+            for part in parts:
+                self.assertTrue(part)
+                self.assertEqual(part, [name for name in checks if name in part])
+                self.assertEqual("c-abi-build" in part, "rust-tests" in part)
+
+    def test_each_part_runs_exactly_the_checks_it_lists(self) -> None:
+        for part in ("1/2", "2/2"):
+            with mock.patch.object(gate, "host_os", return_value="linux"), \
+                    mock.patch.object(gate, "evaluate", return_value=gate.PASSED) as run, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(gate.main(["--profile", "ci", "--part", part]), 0)
+            self.assertEqual([call.args[0].name for call in run.call_args_list], self.listed("--part", part))
+
+    def test_invalid_parts_do_not_silently_skip_checks(self) -> None:
+        for value in ("0/2", "2/1", "1/0", "-1/3", "1", "a/b", "1/9999"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.listed("--part", value)
+        for args in (["--check", "rust-tests"], ["--profile", "local"], ["--update-spec"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.listed("--part", "1/2", *args)
+
+    @planted_fault("glibc-smoke")
+    def test_linux_runs_the_workspace_once_and_checks_the_cli_on_ubuntu_22(self) -> None:
+        linux = gate.checks_for_profile("platform", "linux")
+        self.assertEqual([c.name for c in linux], ["glibc-smoke"])
+        with mock.patch.object(gate, "run_cmd", return_value=(1, "")):
+            self.assertIn("selftest", self.assertFails(linux[0].run(gate.GateContext())))
+        with mock.patch.object(gate, "run_cmd", return_value=(0, "")), \
+                mock.patch.object(gate, "check_cli_smoke", return_value=gate.failed("conversion failed")) as smoke:
+            self.assertEqual(self.assertFails(linux[0].run(gate.GateContext())), "conversion failed")
+            smoke.assert_called_once_with(gate.repo_paths.cargo_binary("weavon", "debug", root=gate.ROOT))
+        for profile, host in (("ci", "linux"), ("platform", "macos"), ("platform", "windows")):
+            self.assertIn("rust-tests", [c.name for c in gate.checks_for_profile(profile, host)])
+
+
 class MissingProgramTests(GateTestCase):
     def test_a_missing_program_fails_the_check_in_a_local_run_and_the_next_check_runs(self) -> None:
         for name, program in (("rust-fmt", "cargo"), ("no-oracle-call", "git")):
@@ -511,6 +559,17 @@ class WorkflowAuditTests(GateTestCase):
         jobs = data["jobs"]
         self.assertNotIn("needs", jobs["check"])
         self.assertNotIn("if", jobs["check"])
+        parts = jobs["check"]["strategy"]["matrix"]["part"]
+        self.assertEqual(parts, [f"{i + 1}/{len(parts)}" for i in range(len(parts))])
+        self.assertGreater(len(parts), 1)
+        step = jobs["check"]["steps"][-1]
+        self.assertEqual(step["env"]["PART"], "${{ matrix.part }}")
+        self.assertIn('--profile ci --part "$PART"', step["run"])
+        result = jobs["check-result"]
+        self.assertEqual((result["name"], result["needs"], result["if"]), ("check", "check", "always()"))
+        verdict = result["steps"][0]
+        self.assertEqual(verdict["env"]["RESULT"], "${{ needs.check.result }}")
+        self.assertIn('if (process.env.RESULT !== "success") core.setFailed', verdict["with"]["script"])
         self.assertEqual(jobs["linux-packages"]["needs"], "dist-check")
         self.assertEqual(jobs["changes"]["outputs"]["rust"], "${{ steps.paths.outputs.rust || 'true' }}")
         self.assertEqual(jobs["changes"]["steps"][-1]["run"], 'python3 -I scripts/ci_changes.py >> "$GITHUB_OUTPUT"')
@@ -522,6 +581,28 @@ class WorkflowAuditTests(GateTestCase):
                     "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}",
                 )
                 self.assertEqual(jobs[name]["needs"], "changes")
+
+    def test_only_main_saves_the_exact_dist_binary_for_each_build(self) -> None:
+        workflow = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/workflows/ci.yml").read_text())
+        job = workflow["jobs"]["dist-check"]
+        self.assertEqual(job["strategy"]["matrix"]["features"], list(gate.size_ledger.FEATURE_SETS))
+        self.assertIn("x86_64-unknown-linux-gnu-${{ matrix.features }}", job["env"]["DIST_KEY"])
+        restore, save = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache/")]
+        self.assertIn("actions/cache/restore@", restore["uses"])
+        self.assertIn("actions/cache/save@", save["uses"])
+        self.assertEqual(save["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        prefix = "${{ env.DIST_KEY }}-${{ hashFiles('rust-toolchain.toml') }}-"
+        binary = gate.repo_paths.cargo_binary(profile="dist", root=Path(), env_value="", platform="linux").as_posix()
+        self.assertEqual(restore["with"], {"path": binary, "key": prefix + "${{ github.event.pull_request.base.sha }}"})
+        self.assertEqual(save["with"], {"path": binary, "key": prefix + "${{ github.sha }}"})
+        setup = job["steps"][job["steps"].index(restore) + 1]
+        self.assertEqual(setup["env"]["BASE_HIT"], "${{ steps.base.outputs.cache-hit }}")
+        self.assertIn('if [[ "$BASE_HIT" == true ]]', setup["run"])
+        self.assertIn("install_ci_oracle.sh", setup["run"])
+
+    def test_cli_changes_trigger_recipes(self) -> None:
+        workflow = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/workflows/recipes.yml").read_text())
+        self.assertIn("crates/weavon-cli/**", workflow["on"]["pull_request"]["paths"])
 
     def test_rust_job_paths(self) -> None:
         for paths in [
@@ -2117,14 +2198,22 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertIn("cargo deny failed for Cargo.toml", reason)
 
     @planted_fault("wasm-check")
-    def test_planted_fault_wasm_build_error_and_missing_target(self) -> None:
-        with mock.patch.object(gate, "missing_wasm_target", return_value=None), \
-                mock.patch.object(gate, "run_cmd", side_effect=[(0, ""), (101, "")]):
-            reason = self.assertFails(gate.check_wasm(gate.GateContext(profile="ci")))
-        self.assertIn("--features pdf", reason)
+    def test_wasm_checks_build_each_module_once_with_warnings_denied(self) -> None:
+        ctx = gate.GateContext(profile="ci")
+        with mock.patch.object(shutil, "which", return_value="/bin/node"), \
+                mock.patch.object(gate, "missing_wasm_target", return_value=None), \
+                mock.patch.object(gate, "run_cmd", return_value=(0, "")) as run:
+            self.assertPasses(gate.CHECKS_BY_NAME["wasm-check"].run(ctx))
+            self.assertPasses(gate.check_wasm_node(ctx))
+        builds = [call for call in run.call_args_list if "--target" in call.args[0]]
+        self.assertEqual(["pdf" in call.args[0] for call in builds], [False, True])
+        for call in builds:
+            self.assertEqual(call.kwargs["env"]["RUSTFLAGS"], "-D warnings")
+        with mock.patch.object(gate, "run_cmd", return_value=(101, "")):
+            self.assertIn("--features all-formats", self.assertFails(gate.CHECKS_BY_NAME["wasm-check"].run(ctx)))
         with mock.patch.object(shutil, "which", return_value="/bin/rustup"), \
                 mock.patch.object(gate, "run_cmd", return_value=(0, "aarch64-apple-darwin\n")):
-            self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_wasm(gate.GateContext(profile="local"))))
+            self.assertIn("wasm32-unknown-unknown", self.assertSkips(gate.check_wasm_node(ctx)))
 
     @planted_fault("plugin-packs")
     def test_planted_fault_plugin_packs_test_failure_and_missing_target(self) -> None:
@@ -2275,6 +2364,37 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertEqual(len(trees.splitlines()), 1, trees)
         self.assertEqual(len(builds), 2)
         self.assertNotEqual(builds[1][0], builds[0][0])
+
+    def test_cached_base_still_checks_growth_and_the_original_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "weavon"
+            binary.write_bytes(bytes(1_000_000))
+            with mock.patch.dict(os.environ, {"WEAVON_DIST_BASE": str(binary)}):
+                for feature in gate.size_ledger.FEATURE_SETS:
+                    result, builds, size, _ = self._size_check(1_016_000, 1_017_000, features=feature)
+                    self.assertIn("binary size gate failed", self.assertFails(result))
+                    self.assertEqual((len(builds), size), (1, 1_017_000))
+                exception = {"from": {"aarch64-apple-darwin": 1_010_000}, "reason": "One layout engine"}
+                result, builds, _, _ = self._size_check(
+                    1_000_000, 1_400_000, base_budget=1_010_000, head_budget=1_410_000, exception=exception,
+                )
+                self.assertPasses(result)
+                self.assertEqual(len(builds), 1)
+
+    @planted_fault("dist-conformance")
+    def test_dist_conformance_uses_the_stripped_binary_and_requires_oracle_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": tmp}):
+            ctx = gate.GateContext(profile="dist")
+            binary = gate.release_binary(ctx)
+            binary.parent.mkdir()
+            binary.touch()
+            with mock.patch.dict(os.environ, {"WEAVON_ORACLE_PANDOC": ""}):
+                self.assertIn("WEAVON_ORACLE_PANDOC", self.assertFails(gate.check_dist_conformance(ctx)))
+            with mock.patch.dict(os.environ, {"WEAVON_ORACLE_PANDOC": "pandoc"}), \
+                    mock.patch.object(gate, "run_cmd", return_value=(101, "")) as run:
+                self.assertIn("conformance failed", self.assertFails(gate.check_dist_conformance(ctx)))
+            self.assertEqual(run.call_args.kwargs["env"]["WEAVON_CONFORMANCE_BIN"], str(binary.resolve()))
+            self.assertIn("--test conformance", " ".join(run.call_args.args[0]))
 
     def test_a_16_kb_growth_over_the_base_passes(self) -> None:
         result, _, head_bytes, _ = self._size_check(1_000_000, 1_016_000)
