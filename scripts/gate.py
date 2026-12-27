@@ -1350,6 +1350,7 @@ def check_ecosystem_tests(ctx: GateContext) -> Result:
     suites = [
         ("tools/measure", "test_installers.py"),
         ("tools/measure", "test_ecosystem.py"),
+        ("tools/compat", "test_compat.py"),
         ("packaging/mcp", "test_mcp_manifests.py"),
         ("docker/sandbox", "test_sandbox.py"),
     ]
@@ -1491,8 +1492,14 @@ def tool_test_folders(root: Path) -> list[Path]:
 def check_tool_tests(ctx: GateContext) -> Result:
     folders = [ctx.root / name for name in ("scripts", "packaging") if any((ctx.root / name).glob("test_*.py"))]
     folders.extend(tool_test_folders(ctx.root))
+    ecosystem_selected = (
+        "ecosystem-tests" in ctx.explicit_checks if ctx.explicit_checks
+        else ctx.profile in CHECKS_BY_NAME["ecosystem-tests"].profiles
+    )
     failures: list[str] = []
     for folder in folders:
+        if ecosystem_selected and folder == ctx.root / "tools/compat":
+            continue
         code, _ = run_cmd(
             [PYTHON, "-B", "-m", "unittest", "discover", "-s", str(folder)],
             ctx,

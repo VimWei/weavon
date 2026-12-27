@@ -21,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 import backend  # noqa: E402
@@ -34,6 +35,7 @@ import tika  # noqa: E402
 import unstructured  # noqa: E402
 from backend import BackendUnavailable, ConversionFailed, Kind  # noqa: E402
 from core import Client, HttpError, Response, Upload  # noqa: E402
+from paths import cargo_binary  # noqa: E402
 
 SERVICES = (gotenberg.SERVICE, tika.SERVICE, docling_serve.SERVICE, unstructured.SERVICE)
 
@@ -1020,13 +1022,14 @@ class ProofCollectorTests(unittest.TestCase):
                 self.assertEqual(quiet(proof_collector.main, ["--report", str(path), "--scorecards"])[0], 2)
 
 
-WEAVON_BIN = os.environ.get("WEAVON_BIN")
-
-
-@unittest.skipUnless(WEAVON_BIN and Path(WEAVON_BIN).is_file(), "set WEAVON_BIN to run live PDF provenance tests")
 class LivePdfProvenanceTests(unittest.TestCase):
     def setUp(self):
-        self.engine = backend.CliBackend(WEAVON_BIN)
+        binary = Path(os.environ.get("WEAVON_BIN") or cargo_binary()).resolve()
+        self.assertTrue(
+            binary.is_file() and os.access(binary, os.X_OK),
+            f"No executable at {binary}. Run cargo build -p weavon-cli or set WEAVON_BIN.",
+        )
+        self.engine = backend.CliBackend(str(binary))
 
     def _build_pdf(self, markdown: str) -> bytes:
         upload = Upload("files", "multi.md", "text/markdown", markdown.encode("utf-8"))

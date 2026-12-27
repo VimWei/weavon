@@ -80,8 +80,10 @@ The exit code is 0 when each receipt and each scorecard conforms. It is 1 when o
 
 ## Tests
 
+The live tests for PDF coordinates, page ranges and non-PDF inputs require a compiled `weavon`. Run `cargo build -p weavon-cli` to use the debug build, or set `WEAVON_BIN` to the executable path.
+
 ```sh
 python3 -B -m unittest discover -s tools/compat -p 'test_*.py' -v
 ```
 
-The tests start each shim on `127.0.0.1` with a free port and send real HTTP requests. A stand-in `weavon` program records each call. Set `WEAVON_BIN` to the path of a compiled `weavon` to include the live tests for PDF coordinates, page ranges and non-PDF inputs. The negative controls run each suite against a server that answers 200 to each request, and against a backend that gives wrong content. Each control must fail the checks that it breaks.
+The tests start each shim on `127.0.0.1` with a free port and send real HTTP requests. The tests that check command arguments use a stand-in `weavon` program to record each call. The negative controls run each suite against a server that answers 200 to each request, and against a backend that gives wrong content. Each control must fail the checks that it breaks.
