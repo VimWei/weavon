@@ -850,8 +850,10 @@ test("parsePreviewUrl and previewWebviewHtml parse loopback URLs and lock down C
   assert.equal(preview.parsePreviewUrl("weavon preview: Address already in use"), null);
   const html = preview.previewWebviewHtml("http://127.0.0.1:43210/", 'Notes <script>"x"</script>');
   assert.match(html, /frame-src http:\/\/127\.0\.0\.1:43210;/);
-  assert.match(html, /<iframe src="http:\/\/127\.0\.0\.1:43210\/"/);
-  assert.doesNotMatch(html, /<script>/);
+  const escapedTitle = "Notes &lt;script&gt;&quot;x&quot;&lt;/script&gt;";
+  assert.ok(html.includes(`<title>${escapedTitle}</title>`));
+  assert.ok(html.includes(`<iframe src="http://127.0.0.1:43210/" title="${escapedTitle}">`));
+  assert.equal(html.toLowerCase().includes("<script"), false);
 });
 
 function fakeSpawnChild() {
