@@ -171,10 +171,13 @@ class ReleaseSide(unittest.TestCase):
 
         packages = [
             package("weavon", "weavon-a"),
-            package("weavon-a", "weavon-b", "external"),
+            package("weavon-a", "weavon-b", "external", "weavon-private"),
             package("weavon-b"),
             package("weavon-private", publish=[]),
+            package("weavon-test"),
+            package("weavon-unrelated"),
         ]
+        packages[1]["dependencies"].append({"name": "weavon-test", "kind": "dev"})
         with tempfile.TemporaryDirectory() as folder, patch.object(Side, "cargo") as cargo:
             cargo.return_value.stdout = json.dumps({"packages": packages})
             base = part_api.release_side(Path(folder), "0.3.1", ["weavon"])

@@ -220,11 +220,14 @@ def compare(crate, base, head):
     return differences
 
 
-def libraries(side, crates):
+def workspace_packages(side):
     done = side.cargo(["metadata", "--no-deps", "--format-version", "1", "--offline"], merge=False)
-    packages = json.loads(done.stdout)["packages"]
+    return json.loads(done.stdout)["packages"]
+
+
+def libraries(side, crates):
     names = {}
-    for package in packages:
+    for package in workspace_packages(side):
         library = next((t for t in package["targets"] if LIBRARY_KINDS & set(t["kind"])), None)
         if library and package.get("publish") != []:
             names[package["name"]] = library["name"].replace("-", "_")
@@ -267,7 +270,23 @@ def release_side(folder, baseline, crates):
     (folder / "src").mkdir(parents=True, exist_ok=True)
     (folder / "src" / "lib.rs").write_text("", encoding="utf-8")
     shutil.copyfile(REPO / "rust-toolchain.toml", folder / "rust-toolchain.toml")
-    dependencies = "".join(f'{crate} = "={baseline}"\n' for crate in crates)
+    head = Side("head", "HEAD", REPO, folder / "target", folder / "bin")
+    published = {
+        package["name"]: package["dependencies"]
+        for package in workspace_packages(head)
+        if package.get("publish") != []
+    }
+    pinned = set(crates)
+    pending = list(pinned)
+    while pending:
+        for dep in published[pending.pop()]:
+            name = dep["name"]
+            if dep["kind"] == "dev" or not (name == "weavon" or name.startswith("weavon-")):
+                continue
+            if name in published and name not in pinned:
+                pinned.add(name)
+                pending.append(name)
+    dependencies = "".join(f'{crate} = "={baseline}"\n' for crate in sorted(pinned))
     (folder / "Cargo.toml").write_text(
         f'[package]\nname = "api-baseline"\nedition = "2021"\n\n[workspace]\n\n[dependencies]\n{dependencies}',
         encoding="utf-8",
