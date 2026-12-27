@@ -124,6 +124,7 @@ fn citation_keys_use_the_letter_classes_of_the_reader_mode() {
         ("a\u{11f04}", "a\u{11f04}", "a\u{11f04}"),
         ("a\u{1c89}", "a", "a\u{1c89}"),
         ("a\u{16ea0}", "a", "a"),
+        ("a\u{a7dd}", "a", "a"),
     ] {
         for (native_features, expected) in [(false, compat), (true, native)] {
             let mut options = ReaderOptions::default();

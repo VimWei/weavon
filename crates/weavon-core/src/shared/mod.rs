@@ -87,7 +87,7 @@ pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
 pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
-    is_haskell_alphanum, is_haskell_space,
+    is_citation_alphanum, is_haskell_alpha, is_haskell_alphanum, is_haskell_space,
 };
 pub use md5::md5_parts;
 
