@@ -1250,6 +1250,53 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_keyword_budgets_visit_contexts_in_name_order() {
+        use crate::clean::{LazyListCache, LazySyntax};
+        use crate::registry::Registry;
+
+        let text = definition(
+            r#"<context name="Z" attribute="N"><keyword String="z" attribute="K"/></context>
+               <context name="B" attribute="N"><keyword String="b" attribute="K"/></context>
+               <context name="A" attribute="N"><keyword String="a" attribute="K"/></context>"#,
+            r#"<list name="a"><item>alpha</item></list>
+               <list name="b"><item>bravo</item></list>
+               <list name="z"><item>zebra</item></list>"#,
+        );
+        let parsed = parse(&text).unwrap();
+        for capacity in 0..64 {
+            let mut custom = parsed.clone();
+            custom.contexts.reserve(capacity);
+            let mut builtin = custom.clone();
+            resolve_syntax_keywords(
+                &mut custom,
+                &|_, _| None,
+                &mut KeywordBudget::from_parts(5, 100),
+            );
+            let lists = LazySyntax {
+                delims: standard_delims(),
+                list_names: Box::new(["a", "b", "z"]),
+                list_raws: Box::new(["\x01alpha", "\x01bravo", "\x01zebra"]),
+                list_flags: Box::new([0; 3]),
+                list_cache: Box::new(std::array::from_fn::<_, 3, _>(|_| LazyListCache::new())),
+                list_budget: std::sync::Mutex::new((0, 0, 0)),
+                contexts: None,
+            };
+            Registry::new().resolve_builtin_keywords(&mut builtin, &lists, &mut [0; 4], 1);
+            for syntax in [&custom, &builtin] {
+                for (name, word) in [("A", "alpha"), ("B", "bravo"), ("Z", "zebra")] {
+                    assert!(
+                        matches!(
+                            &syntax.contexts[name].rules[0].matcher,
+                            Matcher::Keyword(_, KeywordList::Resolved(words)) if words.contains(word) == (name == "A")
+                        ),
+                        "{name} at capacity {capacity}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn syntax_definitions_share_one_resolved_keyword_byte_budget() {
         let text = definition(
             r#"<context name="A" attribute="N"><keyword String="words" attribute="K"/></context>"#,

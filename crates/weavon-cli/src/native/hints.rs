@@ -237,6 +237,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deterministic_hint_breaks_filename_ties_by_name() {
+        let dir = std::env::temp_dir().join(format!("weavon-hint-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["abcf.md", "abce.md", "abcA.md"] {
+            std::fs::write(dir.join(name), []).unwrap();
+        }
+        let hint = super::nearby_file_hint(dir.join("abcd.md").to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::path::Path::new(&hint), dir.join("abcA.md"));
+    }
+
+    #[test]
     fn options_formats_and_extensions_get_hints() {
         assert_eq!(
             option_hint("--tabel-of-contents").as_deref(),

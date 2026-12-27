@@ -786,6 +786,26 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_trailer_id_uses_the_context_without_an_environment() {
+        let doc = weavon_ast::Pandoc {
+            blocks: vec![weavon_ast::Block::Para(vec![weavon_ast::Inline::Str(
+                "a".into(),
+            )])],
+            ..Default::default()
+        };
+        let mut context = Context::pure();
+        context.set_source_date_epoch(Some(5));
+        let mut options = WriterOptions::default();
+        options.template =
+            Template::compile("t", "$pdf-trailer-id$", 16, &mut |_| Err::<String, ()>(())).ok();
+        let text = crate::write_latex(&doc, &options, &mut context).unwrap();
+        assert_eq!(
+            text,
+            "<dc05382add96eed532988d1ea93f056d> <dc05382add96eed532988d1ea93f056d>"
+        );
+    }
+
+    #[test]
     fn the_source_date_epoch_gives_the_trailer_identifier() {
         // `SOURCE_DATE_EPOCH=5`, body `a`: the MD5 digest of `5sa`.
         let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"a"}]}]}"#;

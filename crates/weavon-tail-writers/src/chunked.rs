@@ -597,3 +597,12 @@ fn toc(sections: &[Section], options: &WriterOptions) -> String {
     }
     out.trim_start_matches('\n').into()
 }
+
+#[test]
+fn deterministic_chunked_zip_uses_the_context_time() {
+    let mut context = Context::pure();
+    context.set_source_date_epoch(Some(1_700_000_000));
+    let bytes = write_inner(&Pandoc::default(), &WriterOptions::default(), &mut context).unwrap();
+    // The first local header stores 2023-11-14 22:13:20 in DOS format.
+    assert_eq!(&bytes[10..14], &[0xaa, 0xb1, 0x6e, 0x57]);
+}

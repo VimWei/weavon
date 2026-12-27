@@ -46,6 +46,18 @@ mod tests {
     use super::civil_date;
 
     #[test]
+    fn deterministic_archive_time_accepts_spaces_and_prefers_the_context() {
+        let mut host = crate::PureHost::default();
+        host.environment
+            .insert("SOURCE_DATE_EPOCH".into(), " 5 ".into());
+        let mut context = crate::Context::new(Box::new(host));
+        context.set_compat_mode(crate::CompatMode::Pandoc);
+        assert_eq!(super::archive_timestamp(&mut context), 5);
+        context.set_source_date_epoch(Some(1_700_000_000));
+        assert_eq!(super::archive_timestamp(&mut context), 1_700_000_000);
+    }
+
+    #[test]
     fn gregorian_dates_across_the_epoch() {
         assert_eq!(civil_date(-25_508), (1900, 3, 1));
         assert_eq!(civil_date(-1), (1969, 12, 31));

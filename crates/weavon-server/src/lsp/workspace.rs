@@ -744,6 +744,31 @@ fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
     Some(doc)
 }
 
+#[test]
+fn deterministic_walk_sorts_before_the_file_limit() {
+    let base = std::env::temp_dir().join(format!("weavon-lsp-order-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    for name in ["b.md", "a.md", "C.md"] {
+        std::fs::write(base.join(name), []).unwrap();
+    }
+    let root = Root::new(base.clone()).unwrap();
+    let mut found = Vec::new();
+    found.resize_with(MAX_FILES - 1, || Found {
+        root: Rc::clone(&root),
+        path: base.clone(),
+        stamp: Stamp {
+            modified: SystemTime::UNIX_EPOCH,
+            len: 0,
+        },
+    });
+    let partial = walk(vec![root], true, &CancelToken::new(), &mut found);
+    let last = found.pop().unwrap().path;
+    drop(found);
+    std::fs::remove_dir_all(&base).unwrap();
+    assert_eq!(partial, Some("the workspace has too many files"));
+    assert!(last.ends_with("C.md"), "{last:?}");
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

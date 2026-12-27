@@ -578,6 +578,28 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_mcp_conversion_inherits_the_process_epoch() {
+        const CHILD: &str = "WEAVON_MCP_EPOCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("deterministic_mcp_conversion_inherits_the_process_epoch")
+                .env(CHILD, "1")
+                .env("SOURCE_DATE_EPOCH", " 1700000000 ")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut context = server.context(None, tools::find("convert").unwrap());
+        assert_eq!(context.source_date_epoch(), Some(1_700_000_000));
+        assert_eq!(
+            context.host().environment_variable("SOURCE_DATE_EPOCH"),
+            None
+        );
+    }
+
+    #[test]
     fn a_server_with_no_root_gives_each_tool_a_sandbox() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         assert!(server.root.is_none());

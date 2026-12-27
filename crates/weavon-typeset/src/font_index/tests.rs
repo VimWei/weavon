@@ -99,6 +99,42 @@ fn the_index_reads_its_config_and_cache_files_as_font_files() {
 }
 
 #[test]
+fn deterministic_font_cache_tracks_scan_depth() {
+    let mut host = PureHost::default();
+    host.files
+        .insert("/depth/sub/a.ttf".into(), arimo_regular().to_vec());
+    let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
+    let roots = |depth| [("/depth".to_owned(), depth)];
+    let (shallow, _) = load_or_build_in(&mut ctx, &roots(1), None);
+    assert!(shallow.faces.is_empty());
+    let (deep, hit) = load_or_build_in(&mut ctx, &roots(2), None);
+    assert!(!hit);
+    assert_eq!(deep.faces[0].family, "Arimo");
+}
+
+#[test]
+fn deterministic_font_cache_checks_the_bytes_even_if_size_and_times_match() {
+    let roots = [("/replace".to_owned(), 1)];
+    let context = |font: &[u8], cache: Vec<u8>| {
+        let mut host = PureHost::default();
+        let mut bytes = font.to_vec();
+        bytes.resize(arimo_regular().len().max(cousine_regular().len()), 0);
+        host.files.insert("/replace/a.ttf".into(), bytes);
+        host.files.insert("/index.bin".into(), cache);
+        Context::new(Box::new(FontReadsOnly(host)))
+    };
+    let mut ctx = context(arimo_regular(), Vec::new());
+    let (old, _) = load_or_build_in(&mut ctx, &roots, None);
+    assert_eq!(old.faces[0].family, "Arimo");
+    let mut unchanged = context(arimo_regular(), old.serialize());
+    assert!(load_or_build_in(&mut unchanged, &roots, Some("/index.bin")).1);
+    let mut replaced = context(cousine_regular(), old.serialize());
+    let (new, hit) = load_or_build_in(&mut replaced, &roots, Some("/index.bin"));
+    assert!(!hit);
+    assert_eq!(new.faces[0].family, "Cousine");
+}
+
+#[test]
 fn binary_cache_round_trips_and_honours_sandbox_and_env() {
     let mut host = PureHost::default();
     host.files
