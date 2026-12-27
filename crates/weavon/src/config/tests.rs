@@ -690,7 +690,7 @@ const DATA_KEYS: &[&str] = &[
 ];
 
 #[test]
-fn each_known_key_is_data_or_needs_trust_or_has_no_effect() {
+fn each_known_key_is_data_or_needs_trust_or_warns() {
     let values = [
         "x.lua",
         "true",
@@ -717,6 +717,15 @@ fn each_known_key_is_data_or_needs_trust_or_has_no_effect() {
             let Ok(cfg) = load("/p/weavon.yaml", None, &mut host) else {
                 continue;
             };
+            if cfg.base.origins.is_empty() && cfg.base.available_profiles.is_empty() {
+                assert_eq!(
+                    cfg.base.unknown_key_warnings,
+                    [format!(
+                        "/p/weavon.yaml: line 1: `{key}` has no effect in weavon.yaml. Use a defaults file with -d instead."
+                    )],
+                    "{text}"
+                );
+            }
             let trusted = cfg.clone().split().1;
             if !trusted.skipped_keys().is_empty() {
                 continue;
@@ -933,5 +942,29 @@ fn each_unsafe_key_needs_trust_with_each_value() {
             assert!(cfg.unsafe_keys_present().contains(key), "{text}");
             assert!(skipped(&cfg).contains(key), "{text}");
         }
+    }
+}
+
+#[test]
+fn profile_file_settings_resolve_before_printing_and_need_trust() {
+    let mut host = host(&[(
+        "/p/weavon.yaml",
+        "epub-embed-font: base.ttf\ninput-file: base.md\nprofiles:\n  epub:\n    input-files: [a.md, b.md]\n    epub-cover-image: cover.png\n    epub-fonts: [face.ttf]\n",
+    )]);
+    let cfg = load("/p/weavon.yaml", Some("epub"), &mut host).unwrap();
+    let printed = format_extended_config(&cfg);
+    for line in [
+        "epub-cover-image: /p/cover.png  # profile epub in /p/weavon.yaml",
+        "epub-fonts:  # profile epub in /p/weavon.yaml\n  - /p/face.ttf",
+        "input-files:  # profile epub in /p/weavon.yaml\n  - /p/a.md\n  - /p/b.md",
+    ] {
+        assert!(printed.contains(line), "missing {line} in {printed}");
+    }
+    assert!(!printed.contains("base."), "{printed}");
+    let (data, trusted) = cfg.split();
+    let safe = format_extended_config(&data.into_config());
+    for key in ["input-files", "epub-cover-image", "epub-fonts"] {
+        assert!(trusted.skipped_keys().contains(&key), "{key}");
+        assert!(!safe.contains(key), "{safe}");
     }
 }

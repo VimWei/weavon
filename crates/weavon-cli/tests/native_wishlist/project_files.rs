@@ -269,3 +269,163 @@ fn an_untrusted_project_file_cannot_add_raw_head_or_body_text() {
         assert!(run.stdout.contains(text), "{text}: {}", run.stdout);
     }
 }
+
+#[test]
+fn project_epub_profile_embeds_the_cover_and_fonts_and_prints_their_origins() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    let work = Work::new("project-epub");
+    work.write(
+        "book/weavon.yaml",
+        "profiles:\n  epub:\n    to: epub3\n    epub-cover-image: cover.png\n    epub-fonts: [face.ttf]\n",
+    );
+    work.write("book/face.ttf", "font bytes");
+    work.write("ch01.md", "# First\n");
+    work.write("ch02.md", "# Second\n");
+    let cover = include_bytes!("../../../../conformance/fixtures/pandoc-changes/cover.png");
+    std::fs::write(work.path("book/cover.png"), cover).expect("write cover");
+    let args = ["--config", "book/weavon.yaml", "--profile", "epub"];
+    let run = work.run(
+        &[&args[..], &["ch01.md", "ch02.md", "-o", "out.epub"]].concat(),
+        "",
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let bytes = work.read("out.epub");
+    let mut epub = Archive::open(&bytes, ArchiveLimits::default()).expect("read EPUB");
+    assert_eq!(
+        epub.read("EPUB/media/file0.png").expect("cover"),
+        Some(cover.to_vec())
+    );
+    assert_eq!(
+        epub.read("EPUB/fonts/face.ttf").expect("font"),
+        Some(b"font bytes".to_vec())
+    );
+    let printed = work.run(&[&args[..], &["--print-config"]].concat(), "");
+    assert_eq!(printed.code, 0, "{}", printed.stderr);
+    for line in [
+        "epub-cover-image: book/cover.png  # profile epub",
+        "epub-fonts:  # profile epub",
+        "  - book/face.ttf",
+    ] {
+        assert!(
+            printed.stdout.contains(line),
+            "missing {line} in {}",
+            printed.stdout
+        );
+    }
+}
+
+#[test]
+fn project_inputs_supply_chapters_unless_the_command_names_files() {
+    let work = Work::new("project-inputs");
+    work.write("book/ch01.md", "First\n");
+    work.write("book/ch02.md", "Second\n");
+    work.write("other.md", "Other\n");
+    work.write("book/weavon.yaml", "input-files: [ch01.md, ch02.md]\nchapters: [ch01.md, ch02.md]\nprofiles:\n  text:\n    to: plain\n  single:\n    input-file: ch02.md\n    to: plain\n");
+    let args = ["--config", "book/weavon.yaml", "--profile", "text"];
+    let run = work.run(&args, "");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "First\n\nSecond\n");
+    assert_eq!(run.stderr, "");
+    let printed = work.run(&[&args[..], &["--print-config"]].concat(), "");
+    assert!(
+        printed
+            .stdout
+            .contains("input-files:  # book/weavon.yaml\n  - book/ch01.md\n  - book/ch02.md"),
+        "{}",
+        printed.stdout
+    );
+    let run = work.run(&["--config", "book/weavon.yaml", "--profile", "single"], "");
+    assert_eq!(run.stdout, "Second\n");
+    let run = work.run(&[&args[..], &["other.md"]].concat(), "");
+    assert_eq!((run.stdout.as_str(), run.stderr.as_str()), ("Other\n", ""));
+}
+
+#[test]
+fn project_chapters_warn_only_when_conversion_would_read_implicit_stdin() {
+    let work = Work::new("project-chapters");
+    work.write(
+        "weavon.yaml",
+        "chapters: [ch.md]\nprofiles:\n  text:\n    to: plain\n",
+    );
+    work.write("ch.md", "Chapter\n");
+    work.write("defaults.yaml", "input-files: [ch.md]\n");
+    for args in [&[][..], &["--profile", "text"]] {
+        let run = work.run(args, "");
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        for hint in ["chapters", "weavon build", "input-files"] {
+            assert!(
+                run.stderr.contains(hint),
+                "missing {hint} in {:?}",
+                run.stderr
+            );
+        }
+    }
+    for more in [
+        &["ch.md"][..],
+        &["-"],
+        &["-d", "defaults.yaml"],
+        &["--print-config"],
+    ] {
+        let run = work.run(&[&["--profile", "text"][..], more].concat(), "");
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(run.stderr, "");
+    }
+}
+
+#[test]
+fn project_paths_need_trust_and_defaults_only_keys_warn() {
+    let work = Work::new("project-trust");
+    work.write("weavon.yaml", "input-file: private.md\nepub-cover-image: cover.png\nepub-embed-font: face.ttf\nprofiles:\n  text:\n    to: plain\n    toc-depth: 2\n");
+    work.write("private.md", "Private\n");
+    let run = work.run(&["--profile", "text"], "Public\n");
+    assert_eq!(run.stdout, "Public\n");
+    for key in ["input-files", "epub-cover-image", "epub-fonts"] {
+        assert!(
+            run.stderr
+                .contains(&format!("'{key}' needs trust and was skipped")),
+            "{}",
+            run.stderr
+        );
+    }
+    assert!(
+        run.stderr
+            .contains("`toc-depth` has no effect in weavon.yaml"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("-d"), "{}", run.stderr);
+    let run = work.run(
+        &["--sandbox", "--config", "weavon.yaml", "-t", "plain"],
+        "Public\n",
+    );
+    assert_eq!((run.stdout.as_str(), run.stderr.as_str()), ("Public\n", ""));
+}
+
+#[test]
+fn project_epub_assets_apply_to_book_targets_and_stay_inside_the_project() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    let work = Work::new("project-book-epub");
+    work.write(
+        "weavon.yaml",
+        "chapters: [ch.md]\ntargets: [epub]\nepub-embed-font: face.ttf\n",
+    );
+    work.write("ch.md", "# First\n");
+    work.write("face.ttf", "font bytes");
+    let run = work.run(&["build", "--config", "weavon.yaml"], "");
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let bytes = work.read("dist/ch.epub");
+    let mut epub = Archive::open(&bytes, ArchiveLimits::default()).expect("read EPUB");
+    assert_eq!(
+        epub.read("EPUB/fonts/face.ttf").expect("font"),
+        Some(b"font bytes".to_vec())
+    );
+    work.write(
+        "weavon.yaml",
+        "chapters: [ch.md]\ntargets: [epub]\nepub-cover-image: ../cover.png\n",
+    );
+    let run = work.run(&["build", "--config", "weavon.yaml"], "");
+    assert_ne!(run.code, 0);
+    assert!(run.stderr.contains("epub-cover-image"), "{}", run.stderr);
+}
