@@ -24,25 +24,16 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
             },
             "page" => out.page = parse_page_name(value).or_else(|| out.page.clone()),
             "columns" | "column-count" => out.columns = column_count(value).or(out.columns),
-            "column-fill" => match lower.as_str() {
-                "balance" => out.balance = Some(true),
-                "auto" => out.balance = Some(false),
-                _ => {}
-            },
+            "column-fill" => out.balance = column_fill(value).or(out.balance),
             "column-rule" => out.column_rule = border_edge(value).or(out.column_rule),
             "gap" | "grid-gap" => {
-                let mut parts = value.split_whitespace();
-                if let Some(row) = parts.next() {
-                    out.row_gap = parse_non_neg_pts(row).or(out.row_gap);
-                    out.column_gap = size(parts.next().unwrap_or(row)).or(out.column_gap);
+                if let Some([row, column]) = Gap::parse_pair(value) {
+                    out.row_gap = Some(row);
+                    out.column_gap = Some(column);
                 }
             },
-            "column-gap" => out.column_gap = size(value).or(out.column_gap),
-            "row-gap" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.row_gap = Some(pts);
-                }
-            },
+            "column-gap" => out.column_gap = Gap::parse(value).or(out.column_gap),
+            "row-gap" => out.row_gap = Gap::parse(value).or(out.row_gap),
             "width" => {
                 if let Some(basis) = parse_flex_basis(value) {
                     out.width = Some(basis);
@@ -204,7 +195,7 @@ fn flex_factor(value: &str) -> Option<f64> {
     (factor.is_finite() && factor >= 0.0).then(|| factor.min(MAX_FLEX_FACTOR))
 }
 
-fn border_edge(value: &str) -> Option<BorderEdge> {
+pub(super) fn border_edge(value: &str) -> Option<BorderEdge> {
     let parsed = parse_border_value(value)?;
     let (color, width) = parsed.unwrap_or((None, 0.75));
     Some(BorderEdge {

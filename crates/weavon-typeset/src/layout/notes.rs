@@ -225,6 +225,7 @@ impl<'d> Layout<'d, '_> {
     /// Records the lowest body position on `page` before the flow leaves a
     /// column or position there, so a later note does not cover it.
     pub(super) fn leave_position(&mut self, page: usize) {
+        self.record_column();
         if self.s.notes == NotePlacement::Footnotes && self.foot.phase == Phase::Body {
             let low = self.y - self.reserved_bottom_pad();
             let notes = self.foot.page_mut(page);

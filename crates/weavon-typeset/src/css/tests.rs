@@ -176,8 +176,8 @@ fn parses_target_counter_break_and_flex_rules() {
     assert_eq!(grid.display, Some(Display::Flex));
     assert_eq!(grid.flex_direction, Some(FlexDirection::Row));
     assert_eq!(grid.flex_wrap, Some(FlexWrap::Wrap));
-    assert_eq!(grid.row_gap, Some(10.0));
-    assert_eq!(grid.column_gap, Some(Size::Points(12.0)));
+    assert_eq!(grid.row_gap, Some(Gap::Box(Size::Points(10.0))));
+    assert_eq!(grid.column_gap, Some(Gap::Box(Size::Points(12.0))));
     assert_eq!(grid.justify_content, Some(JustifyContent::SpaceBetween));
     assert_eq!(grid.align_items, Some(AlignItems::Stretch));
 
@@ -758,7 +758,7 @@ fn div_column_lengths_and_fill_follow_the_cascade() {
         let style = sheet.resolve_box("div", &attr, &[]);
         assert_eq!(style.columns, Some(4));
         assert_eq!(style.balance, Some(true));
-        assert!((style.column_gap.unwrap().resolve(11.0) - points).abs() < 0.001);
+        assert!((style.column_gap.unwrap().resolve(11.0, 11.0) - points).abs() < 0.001);
     }
 }
 

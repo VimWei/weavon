@@ -13,7 +13,9 @@ pub struct Rule {
     pub(crate) family: Option<FontFamily>,
     /// The number of body columns.
     pub columns: Option<usize>,
-    pub(crate) column_gap: Option<Size>,
+    pub(crate) balance: Option<bool>,
+    pub(crate) column_rule: Option<BorderEdge>,
+    pub(crate) column_gap: Option<Gap>,
     pub(crate) text_align: Option<Align>,
     /// The base direction of the text.
     pub direction: Option<Direction>,
@@ -153,8 +155,8 @@ pub(crate) struct BoxRule {
     pub(crate) columns: Option<usize>,
     pub(crate) balance: Option<bool>,
     pub(crate) column_rule: Option<BorderEdge>,
-    pub(crate) column_gap: Option<Size>,
-    pub(crate) row_gap: Option<f64>,
+    pub(crate) column_gap: Option<Gap>,
+    pub(crate) row_gap: Option<Gap>,
     pub(crate) justify_content: Option<JustifyContent>,
     pub(crate) align_items: Option<AlignItems>,
     pub(crate) flex_grow: Option<f64>,

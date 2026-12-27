@@ -319,7 +319,7 @@ weavon report.md --css print.css -o report.pdf
 
 ### Columns in a PDF
 
-Set `column-count` or `columns` to a number from 1 to 6 on `body` or a div. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
+Set `column-count` or `columns` to a whole number of columns on `body` or a div. The largest count is 6. `columns` reads only the count, so `columns: 2 100pt` gives two columns of equal width and ignores `100pt`. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
 
 ```css
 .toc {
@@ -332,9 +332,9 @@ Set `column-count` or `columns` to a number from 1 to 6 on `body` or a div. Use 
 }
 ```
 
-The first column starts where the div begins. Text fills each column in turn before it moves to the next page. By default, `column-fill: balance` balances the last page of the div. Use `column-fill: auto` to fill each column to the bottom on that page too. Text after the div resumes at full width below the longest column.
+The first column starts where the div begins, or on the next page when the first lines of the div do not fit. Text fills each column in turn before it moves to the next page. `column-fill: balance` balances the last page, and `column-fill: auto` fills each column to the bottom on that page too. A div balances by default, and `body` does not. Text after the div resumes at full width below the longest column. `column-rule` draws a line between two columns that both have content.
 
-Use `column-gap` or `gap` to set the space between columns. The default is twice the body font size. A narrow page reduces the column count or the gap to keep each column at least 36 points wide. A div in a box or another column keeps the available width. A `.columns` div with explicit `.column` children keeps those children side by side.
+Use `column-gap` or `gap` to set the space between columns. A gap in `em` follows the font size of the div. The default is twice the body font size. A narrow page reduces the column count or the gap to keep each column at least 36 points wide. A div in a box or another column keeps the available width. A `.columns` div with explicit `.column` children keeps those children side by side.
 
 ### Footnotes and raw HTML
 

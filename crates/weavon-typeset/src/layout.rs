@@ -117,7 +117,7 @@ use code::{
     code_line_number_digits, code_start_from, has_number_lines, hl_color_to_rgb, is_dark_rgb,
     token_run_style,
 };
-use columns::{column_gap, column_width_spec, resolve_column_widths};
+use columns::{column_gap, side_by_side, track_widths};
 #[cfg(test)]
 use divs::div_style_with_base;
 use divs::{is_column_div, parse_non_negative_points};
@@ -133,7 +133,7 @@ pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
 use media::{caption_alt, image_alt, single_image, source_alt};
-use multicol::ColumnFlow;
+use multicol::{ColumnFlow, ColumnState};
 use notes::Footnotes;
 pub use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -514,6 +514,7 @@ struct FlowPos {
     col_top: f64,
     page_top: f64,
     y: f64,
+    column: Option<ColumnState>,
 }
 
 impl FlowPos {
@@ -891,7 +892,7 @@ struct Layout<'d, 'c> {
 /// Parses box and text styling from a `Div`'s `style` and direct attributes.
 #[cfg(test)]
 fn div_style(attr: &Attr) -> DivStyle {
-    div_style_with_base(BoxRule::default(), attr, 11.0)
+    div_style_with_base(BoxRule::default(), attr, 11.0, 11.0)
 }
 
 #[cfg(test)]

@@ -33,11 +33,11 @@ mod tokens;
 pub(crate) use box_declarations::parse_box_declarations;
 #[cfg(test)]
 pub(crate) use box_declarations::parse_padding_value;
-pub use box_declarations::{parse_bool_flag, parse_direction};
 use box_declarations::{
-    parse_border_value, parse_break_after, parse_break_before, parse_break_inside,
+    border_edge, parse_border_value, parse_break_after, parse_break_before, parse_break_inside,
     parse_hanging_punctuation,
 };
+pub use box_declarations::{parse_bool_flag, parse_direction};
 pub use box_rule::Rule;
 pub(crate) use box_rule::{
     BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, StringSet, VerticalAlign,
@@ -84,6 +84,41 @@ impl Size {
         match self {
             Size::Points(points) => points,
             Size::Relative(factor) => factor * base,
+        }
+    }
+}
+
+/// A `row-gap` or `column-gap` length. The `rem` unit follows the font size of
+/// the page, and the other relative units follow the font size of the box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Gap {
+    Box(Size),
+    Root(Size),
+}
+
+impl Gap {
+    fn parse(value: &str) -> Option<Self> {
+        let size = size(value)?;
+        let root = value.trim().to_ascii_lowercase().ends_with("rem");
+        Some(if root {
+            Self::Root(size)
+        } else {
+            Self::Box(size)
+        })
+    }
+
+    /// Parses the row gap and the column gap of a `gap` shorthand.
+    fn parse_pair(value: &str) -> Option<[Self; 2]> {
+        let mut parts = value.split_whitespace();
+        let row = Self::parse(parts.next()?)?;
+        let column = parts.next().map_or(Some(row), Self::parse)?;
+        parts.next().is_none().then_some([row, column])
+    }
+
+    pub(crate) fn resolve(self, box_size: f64, root_size: f64) -> f64 {
+        match self {
+            Self::Box(size) => size.resolve(box_size),
+            Self::Root(size) => size.resolve(root_size),
         }
     }
 }
@@ -369,6 +404,8 @@ const MAX_STRING_NAME_BYTES: usize = 64;
 /// The largest UTF-8 byte length of the literal value of `string-set`.
 const MAX_STRING_SET_LITERAL_BYTES: usize = 512;
 /// Maximum allowed magnitude for `flex-grow` and `flex-shrink`.
+/// The most columns of a page or a section.
+pub(crate) const MAX_COLUMNS: usize = 6;
 const MAX_FLEX_FACTOR: f64 = 1.0e6;
 
 /// The `@page` selector of one rule in a selector list.
@@ -708,7 +745,16 @@ fn column_count(value: &str) -> Option<usize> {
     value
         .split_whitespace()
         .find_map(|part| part.parse::<usize>().ok())
-        .map(|count| count.clamp(1, 6))
+        .filter(|count| *count > 0)
+        .map(|count| count.min(MAX_COLUMNS))
+}
+
+fn column_fill(value: &str) -> Option<bool> {
+    weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
+        "balance" => Some(true),
+        "auto" => Some(false),
+        _ => None,
+    }
 }
 
 fn apply(rule: &mut Rule, decls: &[(String, String)]) {
@@ -730,7 +776,14 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
             "columns" | "column-count" => {
                 rule.columns = column_count(value).or(rule.columns);
             },
-            "column-gap" => rule.column_gap = size(value).or(rule.column_gap),
+            "column-gap" => rule.column_gap = Gap::parse(value).or(rule.column_gap),
+            "gap" | "grid-gap" => {
+                if let Some([_, column]) = Gap::parse_pair(value) {
+                    rule.column_gap = Some(column);
+                }
+            },
+            "column-fill" => rule.balance = column_fill(value).or(rule.balance),
+            "column-rule" => rule.column_rule = border_edge(value).or(rule.column_rule),
             "text-align" => {
                 rule.text_align = Align::parse(value).or(rule.text_align);
             },

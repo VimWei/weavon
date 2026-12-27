@@ -127,24 +127,21 @@ impl<'d, 'c> Layout<'d, 'c> {
             self.lot_block(doc)?;
         }
         if self.s.columns > 1 {
-            self.flush_gap();
-            let gap = self
-                .s
-                .sheet
-                .body
-                .column_gap
-                .map_or(self.s.font_size * 2.0, |size| {
-                    size.resolve(self.s.font_size)
-                });
-            self.columns = Some(ColumnFlow::new(self.s.columns, gap));
-            self.col_top = self.y;
-            self.page_top = self.y;
+            self.start_body_columns(&doc.blocks)?;
         }
         let (x, w) = self.content_box();
         self.x_ref_left = x;
         self.w_ref = w;
         self.blocks(&doc.blocks, x, w, 0)?;
-        self.finish_notes()
+        // A section of notes goes under balanced columns and at the end of
+        // sequential columns.
+        if self.columns.as_ref().is_some_and(ColumnFlow::is_balanced) {
+            self.finish_columns();
+            self.refresh_content_box();
+        }
+        self.finish_notes()?;
+        self.finish_columns();
+        Ok(())
     }
 }
 
