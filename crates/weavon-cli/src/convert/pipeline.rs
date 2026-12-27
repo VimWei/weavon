@@ -969,6 +969,12 @@ fn write_document(
     if process_exits {
         std::mem::forget(doc);
     }
+    if mode.is_native()
+        && to_spec.name == FormatId::Ansi
+        && matches!(writer, OutputWriter::Builtin(_))
+    {
+        return Ok(Converted::Ansi(bytes));
+    }
     if to_spec.name == FormatId::Chunkedhtml {
         return Ok(Converted::ChunkedHtml(bytes));
     }

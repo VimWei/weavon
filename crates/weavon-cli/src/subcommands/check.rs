@@ -165,7 +165,11 @@ impl Report {
             (Some(findings), Some(audit)) => both(format, &findings, &audit),
             (findings, audit) => findings.or(audit).unwrap_or_default(),
         };
-        crate::write_stdout(text.as_bytes())?;
+        if format == DiagnosticFormat::Human {
+            crate::write_exact_stdout(text.as_bytes())?;
+        } else {
+            crate::write_stdout(text.as_bytes())?;
+        }
         Ok(i32::from(fail_on.fails(self)))
     }
 

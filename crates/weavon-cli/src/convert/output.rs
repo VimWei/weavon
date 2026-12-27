@@ -93,6 +93,7 @@ pub(super) fn write_output(
             create_parent_dirs(path)?;
             std::fs::write(target, bytes).map_err(|error| write_error(path, "withFile", &error))
         }
+        None if mode.is_native() => Ok(crate::write_stdout(bytes)?),
         None => {
             crate::memory::end_watch_before_output();
             let mut stdout = std::io::stdout().lock();
@@ -366,7 +367,7 @@ pub(super) fn envelope(
     };
     let wrap = |converted| {
         let text = match converted {
-            Converted::Bytes(bytes) => String::from_utf8(bytes).ok(),
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) => String::from_utf8(bytes).ok(),
             _ => None,
         };
         let text = text.ok_or_else(|| {
@@ -400,7 +401,7 @@ pub(super) fn commit(
         crate::memory::child::record_output(&target);
         match converted {
             Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
-            Converted::Bytes(bytes) | Converted::ChunkedHtml(bytes) => {
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 staged.push(stage(&target, &bytes)?);
             }
             Converted::Streamed | Converted::Targets { .. } => {}
