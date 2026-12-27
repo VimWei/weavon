@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 import paths as repo_paths  # noqa: E402
+import verify_versions  # noqa: E402
 from changelog import join as changelog_join  # noqa: E402
 from tool_missing import EXIT_TOOL_MISSING  # noqa: E402
 
@@ -846,15 +847,9 @@ def check_release_manifests(ctx: GateContext) -> Result:
         if wrong := sorted(set(found) - {workspace_version}):
             return failed(f"version mismatch in {rel}: expected '{workspace_version}', found {', '.join(wrong)}")
 
-    # Verify internal workspace dependency versions match workspace package version.
-    for dep_name, spec in cargo.get("workspace", {}).get("dependencies", {}).items():
-        if isinstance(spec, dict) and "path" in spec and "version" in spec:
-            dep_ver = str(spec["version"]).lstrip("=")
-            if dep_ver != workspace_version:
-                return failed(
-                    f"Cargo.toml [workspace.dependencies].{dep_name} pins {spec['version']!r}, "
-                    f"expected {workspace_version!r}"
-                )
+    dependencies = cargo["workspace"].get("dependencies", {})
+    if errors := verify_versions.pin_errors("Cargo.toml", "workspace.dependencies", dependencies, workspace_version):
+        return failed(errors[0])
 
     verify_script = root / "tools/verify_versions.py"
     if verify_script.is_file():

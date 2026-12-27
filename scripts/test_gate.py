@@ -997,6 +997,19 @@ class ReleaseManifestsTests(GateTestCase):
             reason = self.assertFails(reason)
             self.assertIn("weavon-core", reason)
 
+    def test_workspace_pins_require_one_equals_sign_even_for_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_manifests(root)
+            cargo = root / "Cargo.toml"
+            original = cargo.read_text(encoding="utf-8")
+            for pin in ("0.3.0", "^0.3.0", "==0.3.0", "=0.2.0"):
+                with self.subTest(pin=pin):
+                    cargo.write_text(original + f'alias = {{ package = "weavon", version = "{pin}" }}\n', encoding="utf-8")
+                    reason = self.assertFails(gate.check_release_manifests(gate.GateContext(root=root)))
+                    self.assertIn("alias", reason)
+                    self.assertIn("=0.3.0", reason)
+
     def test_planted_fault_prerelease_tag_rejected_for_stable_publish(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-pre-") as tmp:
             root = Path(tmp)
