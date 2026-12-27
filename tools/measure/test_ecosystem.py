@@ -980,16 +980,23 @@ class VSCodeTest(unittest.TestCase):
         registered = set(re.findall(r'registerCommand\(\s*"([^"]+)"', self.source))
         self.assertEqual(declared, registered)
         self.assertEqual(declared, {"weavon.convert", "weavon.exportPdf", "weavon.lint", "weavon.format",
-                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress"})
+                                    "weavon.diff", "weavon.checkInjection", "weavon.build", "weavon.openAddress",
+                                    "weavon.preview", "weavon.previewStop", "weavon.restartLsp"})
         settings = self.manifest["contributes"]["configuration"]["properties"]
         self.assertEqual(settings["weavon.binaryPath"]["default"], "weavon")
         self.assertIs(settings["weavon.lintOnSave"]["default"], True)
+        self.assertIs(settings["weavon.lsp.enable"]["default"], False)
+        self.assertEqual(settings["weavon.preview.format"]["default"], "html")
+        self.assertEqual(settings["weavon.preview.port"]["default"], 0)
+        self.assertEqual(settings["weavon.preview.openIn"]["default"], "webview")
         self.assertEqual(self.manifest["dependencies"], {})
         self.assertEqual(self.manifest["main"], "./extension.js")
 
     def test_no_shell(self):
         self.assertIn("execFile(", self.source)
-        self.assertNotRegex(self.source, r"\b(exec|execSync|spawnSync)\(|shell:\s*true")
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            text = (VSCODE / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\b(exec|execSync|spawnSync)\(|shell:\s*true", name)
         self.assertIn("createDiagnosticCollection", self.source)
         self.assertIn("registerDocumentFormattingEditProvider", self.source)
         self.assertIn("onDidSaveTextDocument", self.source)
@@ -1008,8 +1015,9 @@ class VSCodeTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_extension_runs(self):
-        check = subprocess.run(["node", "--check", str(VSCODE / "extension.js")], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
+        for name in ("extension.js", "lsp.js", "preview.js"):
+            check = subprocess.run(["node", "--check", str(VSCODE / name)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
         env = dict(os.environ)
         program = weavon_program()
         if program:
@@ -1024,7 +1032,8 @@ class NeovimTest(unittest.TestCase):
         source = (NVIM / "lua" / "weavon" / "init.lua").read_text(encoding="utf-8")
         self.assertIn("vim.system", source)
         self.assertNotRegex(source, r"os\.execute|io\.popen|vim\.fn\.system|jobstart")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonPreview", "WeavonPreviewStop", "WeavonLsp"):
             self.assertIn(f'command("{name}"', source)
 
     @unittest.skipUnless(shutil.which("luajit"), "needs luajit")
@@ -1042,8 +1051,10 @@ class VimTest(unittest.TestCase):
     def test_no_shell(self):
         source = (VIM / "autoload" / "weavon.vim").read_text(encoding="utf-8")
         self.assertIn("job_start", source)
-        self.assertNotRegex(source, r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(")
-        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff"):
+        for path in sorted((VIM / "autoload").rglob("*.vim")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"\bsystem\s*\(|\bjobstart\s*\(|\bshellescape\s*\(", path)
+        for name in ("WeavonConvert", "WeavonPdf", "WeavonLint", "WeavonFmt", "WeavonDiff",
+                     "WeavonCheck", "WeavonBuild", "WeavonOpen"):
             self.assertIn(name, source)
 
     @unittest.skipUnless(shutil.which("vim"), "needs vim")
