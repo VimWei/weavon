@@ -1,5 +1,7 @@
 //! The lexer of the PDF syntax (ISO 32000-1, 7.2 and 7.3).
 
+use std::ops::Range;
+
 use crate::error::{CosError, Result};
 use crate::limits::Limit;
 use crate::object::{Name, PdfString};
@@ -204,6 +206,57 @@ impl<'a> Lexer<'a> {
     pub fn next_token(&mut self) -> Result<Option<Token<'a>>> {
         self.skip_space();
         self.token()
+    }
+
+    /// Reads a token and its byte range in the input, excluding leading
+    /// white space and comments. For a name, the range includes the slash
+    /// and the original escapes. Set [`pos`](Self::pos) to seek.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::next_token`].
+    pub fn next_spanned(&mut self) -> Result<Option<(Range<usize>, Token<'a>)>> {
+        self.skip_space();
+        let start = self.pos;
+        Ok(self.token()?.map(|token| (start..self.pos, token)))
+    }
+
+    /// Scans the next token without decoding or allocating. Returns its
+    /// range and the corresponding input bytes, including any delimiters.
+    ///
+    /// This scan skips comments and white space. It keeps each bare word
+    /// whole, even when it starts with digits. It reads an unclosed string
+    /// to the end of the input and a stray delimiter as one byte, regardless
+    /// of the parse policy. Use [`Self::next_spanned`] to validate tokens.
+    pub fn next_raw(&mut self) -> Option<(Range<usize>, &'a [u8])> {
+        self.skip_space();
+        let start = self.pos;
+        match self.bump()? {
+            b'<' if self.eat(b'<') => {}
+            b'<' => while self.bump().is_some_and(|byte| byte != b'>') {},
+            b'>' => {
+                self.eat(b'>');
+            }
+            b'(' => {
+                let mut depth = 1usize;
+                while let Some(byte) = self.bump() {
+                    match byte {
+                        b'\\' => {
+                            self.bump();
+                        }
+                        b'(' => depth += 1,
+                        b')' if depth == 1 => break,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            byte if byte == b'/' || is_regular(byte) => {
+                self.word();
+            }
+            _ => {}
+        }
+        Some((start..self.pos, self.since(start)))
     }
 
     pub(crate) fn token(&mut self) -> Result<Option<Token<'a>>> {
