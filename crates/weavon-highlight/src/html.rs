@@ -452,37 +452,40 @@ fn render_attributes_into(out: &mut String, attributes: &[(String, String)]) {
     }
 }
 
-const CSS_START: &str = "\
-html { -webkit-text-size-adjust: 100%; }\n\
-pre > code.sourceCode { white-space: pre; position: relative; }\n\
-pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }\n\
-pre > code.sourceCode > span:empty { height: 1.2em; }\n\
-.sourceCode { overflow: visible; }\n\
-code.sourceCode > span { color: inherit; text-decoration: inherit; }\n\
-div.sourceCode { margin: 1em 0; }\n\
-pre.sourceCode { margin: 0; }\n\
-@media screen {\n\
-div.sourceCode { overflow: auto; }\n\
-}\n\
-@media print {\n\
-pre > code.sourceCode { white-space: pre-wrap; }\n\
-pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }\n\
-}\n\
-pre.numberSource code\n\
-\x20 { counter-reset: source-line 0; }\n\
-pre.numberSource code > span\n\
-\x20 { position: relative; left: -4em; counter-increment: source-line; }\n\
-pre.numberSource code > span > a:first-child::before\n\
-\x20 { content: counter(source-line);\n\
-\x20   position: relative; left: -1em; text-align: right; vertical-align: baseline;\n\
-\x20   border: none; display: inline-block;\n\
-\x20   -webkit-touch-callout: none; -webkit-user-select: none;\n\
-\x20   -khtml-user-select: none; -moz-user-select: none;\n\
-\x20   -ms-user-select: none; user-select: none;\n\
-\x20   padding: 0 4px; width: 4em;\n";
+const CSS_START: &str = concat!(
+    "html { -webkit-text-size-adjust: 100%; }\n",
+    "pre > code.sourceCode { white-space: pre; position: relative; }\n",
+    "pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }\n",
+    "pre > code.sourceCode > span:empty { height: 1.2em; }\n",
+    ".sourceCode { overflow: visible; }\n",
+    "code.sourceCode > span { color: inherit; text-decoration: inherit; }\n",
+    "div.sourceCode { margin: 1em 0; }\n",
+    "pre.sourceCode { margin: 0; }\n",
+    "@media screen {\n",
+    "div.sourceCode { overflow: auto; }\n",
+    "}\n",
+    "@media print {\n",
+    "pre > code.sourceCode { white-space: pre-wrap; }\n",
+    "pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }\n",
+    "}\n",
+    "pre.numberSource code\n",
+    "  { counter-reset: source-line 0; }\n",
+    "pre.numberSource code > span\n",
+    "  { position: relative; left: -4em; counter-increment: source-line; }\n",
+    "pre.numberSource code > span > a:first-child::before\n",
+    "  { content: counter(source-line);\n",
+    "    position: relative; left: -1em; text-align: right; vertical-align: baseline;\n",
+    "    border: none; display: inline-block;\n",
+    "    -webkit-touch-callout: none; -webkit-user-select: none;\n",
+    "    -khtml-user-select: none; -moz-user-select: none;\n",
+    "    -ms-user-select: none; user-select: none;\n",
+    "    padding: 0 4px; width: 4em;\n",
+);
 
-const CSS_UNDERLINE: &str = " }\n@media screen {\n\
-pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }\n}";
+const CSS_UNDERLINE: &str = concat!(
+    " }\n@media screen {\n",
+    "pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }\n}",
+);
 
 /// The CSS of a style, equal to the `highlighting-css` template variable of
 /// Pandoc. It is skylighting's `styleToCss` without its final newline.

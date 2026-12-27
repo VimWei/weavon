@@ -8,7 +8,7 @@
 
 /// The equations of a name.
 pub(crate) struct Key {
-    /// The first of the 8 bytes of each column that `mask` selects from.
+    /// The byte offset of the mask in each column.
     pub(crate) start: usize,
     pub(crate) mask: u64,
     /// The parity in column `n` is bit `n`.

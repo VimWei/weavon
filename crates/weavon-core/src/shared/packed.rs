@@ -58,8 +58,7 @@ impl<'a> Reader<'a> {
 
 /// Returns `true` when the low 16 bits of `c` are in one of the sorted `runs`.
 ///
-/// A run has the first number as 2 bytes, low byte first, and the number of
-/// numbers after it.
+/// Each run stores its first code as a little-endian u16 followed by the count of remaining codes.
 pub(super) fn in_runs(runs: &[[u8; 3]], c: char) -> bool {
     let code = c as u16;
     let after = runs.partition_point(|&[low, high, _]| u16::from_le_bytes([low, high]) <= code);
