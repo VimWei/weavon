@@ -14,6 +14,10 @@
 //! claims PDF/A-2u: it has a structure tree, marked content, the document
 //! language, the sRGB output intent and XMP metadata.
 
+pub(crate) const UA_HELP: crate::messages::Message = note!(
+    "Run weavon lint on the source for line numbers. Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."
+);
+
 mod fragment;
 mod image;
 pub(crate) mod image_decode;
@@ -844,9 +848,7 @@ fn verify_profile(
                         "The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.",
                         reasons.join("; ")
                     ),
-                    cold!(
-                        "Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."
-                    ),
+                    UA_HELP.text(),
                 );
             }
         }

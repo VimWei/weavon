@@ -125,6 +125,13 @@ impl Corpus for Folder {
 }
 
 fn indexed(name: &str) -> bool {
+    if name.strip_suffix(".json").is_some_and(|stem| {
+        Path::new(stem)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    }) {
+        return false;
+    }
     formats::native_extension_format(name).is_some()
         || is_ods_file(name)
         || Path::new(name)

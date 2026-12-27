@@ -246,8 +246,8 @@ impl Interpreter<'_, '_> {
                             }
                             data
                         }
-                        Err(_) => {
-                            self.out.skipped_streams += 1;
+                        Err(reason) => {
+                            self.out.skip_stream(reason);
                             return Ok(());
                         }
                     },

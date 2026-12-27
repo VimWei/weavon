@@ -73,8 +73,10 @@ pub(crate) fn decode(
     let mut current: Option<Vec<u8>> = None;
     for (index, name) in filters.iter().enumerate() {
         let input = current.as_deref().unwrap_or(data);
-        let filter = Filter::from_name(name.as_bytes())
-            .ok_or_else(|| other(say!("the stream filter /{} is not supported", &**name)))?;
+        let filter = Filter::from_name(name.as_bytes()).ok_or_else(|| {
+            let name: String = name.chars().take(128).collect();
+            other(say!("the stream filter /{} is not supported", name))
+        })?;
         let parms = parms.get(index).and_then(Option::as_ref);
         let int = |key: &str| parms?.get(key)?.as_i64();
         let parms = FilterParms::new(int);

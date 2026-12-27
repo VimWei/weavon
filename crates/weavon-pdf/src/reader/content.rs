@@ -163,6 +163,16 @@ pub(crate) struct PageContent {
     pub(crate) truncated: bool,
     /// The number of content streams that did not decode.
     pub(crate) skipped_streams: usize,
+    pub(super) skip_reasons: Vec<String>,
+}
+
+impl PageContent {
+    fn skip_stream(&mut self, reason: String) {
+        self.skipped_streams += 1;
+        if self.skip_reasons.len() < 4 && !self.skip_reasons.contains(&reason) {
+            self.skip_reasons.push(reason);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -367,7 +377,7 @@ impl<'d, 'a> Interpreter<'d, 'a> {
                         data.extend_from_slice(&bytes);
                         data.push(b'\n');
                     }
-                    Err(_) => self.out.skipped_streams += 1,
+                    Err(reason) => self.out.skip_stream(reason),
                 }
             }
         }
