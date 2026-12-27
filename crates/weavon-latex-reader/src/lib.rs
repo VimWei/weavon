@@ -286,6 +286,68 @@ mod tests {
     }
 
     #[test]
+    fn text_macros_preserve_fractions_and_quotation_marks() {
+        let input = r#"Mit 3 {\textonehalf} Fakult\"aten.
+
+Er las \glq Robinson\grq{} und {\quotedblbase}Faust{\textquotedblleft}.
+
+Mir{\textquotesingle}s ist {\textquotedbl}recht{\textquotedbl}.
+"#;
+        for read in [convert, convert_native] {
+            let doc = read(input, "latex").unwrap();
+            let paragraphs: Vec<_> = doc
+                .blocks
+                .chunks(1)
+                .map(weavon_core::shared::stringify_blocks)
+                .collect();
+            assert_eq!(
+                paragraphs,
+                [
+                    "Mit 3 ½ Fakultäten.",
+                    "Er las ‚Robinson‘ und „Faust“.",
+                    r#"Mir's ist "recht"."#,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn text_macros_distinguish_low_quotes_and_aliases() {
+        for (input, expected) in [
+            (
+                r"Test {\quotesinglbase}quoted{\textquoteleft} and \quotesinglbase{}x.",
+                "Test ,quoted‘ and ,x.",
+            ),
+            (
+                r"\glqq A\grqq{} \glq B\grq{} \lq C\rq{} \dq D\dq",
+                r#"„A“ ‚B‘ ‘C’ "D""#,
+            ),
+            (r"\flqq A\frqq{} \flq B\frq{}", "«A» ‹B›"),
+            (
+                r"\guillemetleft A\guillemetright{} \guilsinglleft B\guilsinglright{}",
+                "«A» ‹B›",
+            ),
+            (
+                r"\textonequarter{} \textonehalf{} \textthreequarters{}",
+                "¼ ½ ¾",
+            ),
+            (
+                r"x\textonesuperior{} y\texttwosuperior{} z\textthreesuperior{} 5\textpertenthousand",
+                "x y² z³ 5‱",
+            ),
+        ] {
+            for read in [convert, convert_native] {
+                let doc = read(input, "latex").unwrap();
+                assert_eq!(
+                    weavon_core::shared::stringify_blocks(&doc.blocks),
+                    expected,
+                    "{input}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unit_macros_only_override_letters_inside_measurements() {
         let input = r"\L{}\l{} \si{\L} \unit{\l} \SI{5}{\kg} \qty{50}{\Hz} \SIrange{1}{2}{\MPa} \qtyrange{3}{4}{\us} \SIlist{5;6}{\mL} \qtylist{7;8}{\dB}";
         let doc = convert(input, "latex").unwrap();
