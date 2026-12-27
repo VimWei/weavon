@@ -266,10 +266,7 @@ pub(super) fn findings(
                 ..
             } => {
                 let input = input.as_str();
-                let file = loaded.text.as_ref().map(|text| {
-                    let name = if input == "-" { "<stdin>" } else { input };
-                    sources.add_file(name, text.as_str())
-                });
+                let mut bibliography = Vec::new();
                 let base_dir = (input != "-").then(|| crate::native::config::parent_folder(input));
                 let own_keys = bibliography_meta(&loaded.doc.meta)
                     .filter(|meta| {
@@ -277,13 +274,13 @@ pub(super) fn findings(
                             && !(sandbox && meta.get("bibliography").is_some())
                     })
                     .map_or(Keys::NoBibliography, |meta| {
-                        let span = file.map(|file| ByteSpan::new(file, 0, 0));
+                        let span = Some(ByteSpan::new(FileId(0), 0, 0));
                         let folder = base_dir.as_deref().filter(|_| !sandbox);
                         let reach = folder.map_or(Reach::Nothing, |dir| {
                             Reach::Folder(project_root(project.as_ref(), dir))
                         });
                         let base_dir = base_dir.as_deref().unwrap_or(".");
-                        read_keys(meta, base_dir, reach, span, &mut findings)
+                        read_keys(meta, base_dir, reach, span, &mut bibliography)
                     });
                 let options = LintOptions {
                     base_dir,
@@ -294,15 +291,21 @@ pub(super) fn findings(
                 };
                 let diagnostics =
                     lint_document(&loaded.doc, loaded.text.as_deref(), &options, context);
-                findings.push_all(diagnostics.into_iter().map(|mut diagnostic| {
-                    move_spans(&mut diagnostic, file);
-                    if rules.iter().any(|(code, level)| {
-                        *level == RuleLevel::Error && *code == diagnostic.code.as_str()
-                    }) {
-                        diagnostic.severity = Severity::Error;
-                    }
-                    diagnostic
-                }));
+                let file = loaded.text.as_ref().map(|_| {
+                    let name = if input == "-" { "<stdin>" } else { input };
+                    sources.append_files(name, std::mem::take(context.source_map_mut()))
+                });
+                findings.push_all(bibliography.into_iter().chain(diagnostics).map(
+                    |mut diagnostic| {
+                        move_spans(&mut diagnostic, file);
+                        if rules.iter().any(|(code, level)| {
+                            *level == RuleLevel::Error && *code == diagnostic.code.as_str()
+                        }) {
+                            diagnostic.severity = Severity::Error;
+                        }
+                        diagnostic
+                    },
+                ));
             }
             PreparedInput::ParseError {
                 input,
@@ -556,7 +559,10 @@ fn read_keys(
 /// Moves the spans of a diagnostic from the file of its own run to the
 /// file of the combined map. A binary input has no file, so its spans go.
 fn move_spans(diagnostic: &mut Diagnostic, file: Option<FileId>) {
-    let place = |span: ByteSpan| file.map(|file| ByteSpan::new(file, span.start, span.end));
+    let place = |mut span: ByteSpan| {
+        span.file = FileId(file?.0.checked_add(span.file.0)?);
+        Some(span)
+    };
     diagnostic.primary = diagnostic.primary.and_then(place);
     diagnostic
         .secondary

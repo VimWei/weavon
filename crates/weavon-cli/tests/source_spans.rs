@@ -156,6 +156,9 @@ fn lint_reports_included_files_and_original_lines() {
         "!include part.md lines=3-5",
         "!include part.md lines=3..5",
         "!include nested.md",
+        "> !include part.md lines=3..5",
+        "- !include part.md lines=3-5",
+        "!include part.md start=Intro.",
     ] {
         work.write("doc.md", &format!("# One\n\n{directive}\n\n[y](#after)\n"));
         let out = run(
