@@ -28,7 +28,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, NodeRef, SourceSpan, for_each_node};
 use weavon_ast::{Attr, Block, Caption, Inline, MathType, Pandoc};
-use weavon_core::diagnostics::SARIF_SCHEMA;
+use weavon_core::SARIF_SCHEMA;
 use weavon_core::{
     ByteSpan, Context, Diagnostic, FileId, ProgressEvent, SourceMap, SpanTable, Stage,
 };
@@ -458,18 +458,10 @@ fn lint<E>(
     {
         context.source_map_mut().add_file("input", source);
     }
-    let source = match raw_source {
-        Some(text) => Some(text.to_owned()),
-        None => context
-            .source_map()
-            .file_content(FileId(0))
-            .map(str::to_owned),
-    };
-    let file = if source.is_some() && !context.source_map().is_empty() {
-        Some(FileId(0))
-    } else {
-        None
-    };
+    let file = context.source_map().file_id(0);
+    let source = raw_source
+        .or_else(|| context.source_map().file_content(file?))
+        .map(str::to_owned);
     let file_name = file
         .and_then(|id| context.source_map().file_name(id))
         .map(str::to_owned);

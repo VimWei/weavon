@@ -12,10 +12,10 @@ use weavon_ast::{
     Alignment, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType,
     Pandoc, QuoteType, Table,
 };
-use weavon_core::diagnostics::{terminal_line, terminal_text};
 use weavon_core::shared::is_haskell_space;
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, WriterOptions};
+use weavon_core::{terminal_line, terminal_text};
 use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
     Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
@@ -102,16 +102,16 @@ pub(super) fn write(
             } else {
                 titleblock
             };
-            scope.insert("titleblock", Val::Simple(titleblock));
+            scope.insert("titleblock", Val::from(titleblock));
         }
-        scope.insert("body", Val::Simple(body));
+        scope.insert("body", Val::from(body));
         let output_limit =
             usize::try_from(render.context.limits.max_output_size).unwrap_or(usize::MAX);
         let output = template.render_doc_until(&scope, limit.min(output_limit), || {
             render.context.check_deadline().is_err()
         });
         render.context.check_deadline()?;
-        output.ok_or_else(super::output_limit_error)?
+        output.ok_or_else(super::output_limit_error)?.into_layout()
     } else {
         body
     };
@@ -274,7 +274,7 @@ fn format_number(style: ListNumberStyle, start: i64, index: usize) -> String {
 
 fn as_doc(value: &Val) -> Option<&Doc> {
     if let Val::Simple(doc) = value {
-        Some(doc)
+        Some(doc.as_layout())
     } else {
         None
     }

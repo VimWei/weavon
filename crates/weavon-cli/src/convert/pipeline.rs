@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{Seek as _, SeekFrom};
+use weavon::parts::SceneContext as _;
 
 use super::*;
 use weavon::shared::IntoText;
@@ -752,8 +753,8 @@ fn configure_run(
         return Err(terminal_output_error("pdf"));
     }
     context.set_preserve_office_shadow(format.preserves_office_shadow());
-    context.office_shadow = None;
-    context.scene = None;
+    context.set_office_shadow(None);
+    context.set_scene(None);
     context.set_capture_scene(needs_source_layout);
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback
