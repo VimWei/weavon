@@ -603,6 +603,10 @@
     "crates/weavon/src/cache/cached_host.rs": [
       1,
       "The cache preserves the inner listing order."
+    ],
+    "crates/weavon/src/cache/persistent.rs": [
+      1,
+      "Pruning evicts cache files by modification time. Ties affect only which entries stay cached."
     ]
   },
   "clock": {
@@ -850,10 +854,6 @@
     ]
   },
   "libm": {
-    "crates/weavon-ast-core/src/json/haskell.rs": [
-      1,
-      "Integer arithmetic corrects the initial decimal exponent estimate."
-    ],
     "crates/weavon-buildutil/src/lzma.rs": [
       1,
       "The build rounds compression costs away from ties for the supported inputs."
