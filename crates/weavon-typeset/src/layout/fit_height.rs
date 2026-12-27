@@ -174,11 +174,12 @@ impl<'d> Layout<'d, '_> {
                 let (idx, heading_lh, line_count) =
                     self.measure_heading_lines(*level, inlines, w)?;
                 let force_break = idx < self.s.heading_break;
-                let keep = line_count as f64 * heading_lh + 2.5 * lh;
+                let heading = &self.s.headings[idx];
+                let keep = line_count as f64 * heading_lh + self.heading_follow_height(heading);
                 let before = if self.at_top() && extra_pad == 0.0 {
                     0.0
                 } else {
-                    self.s.headings.get(idx).map_or(0.0, |h| h.before)
+                    heading.before
                 };
                 Ok((before + keep, force_break))
             }

@@ -649,7 +649,7 @@ impl<'d> Layout<'d, '_> {
             prefix_pads.push(pad_acc.min(max_pad));
             pad_acc += frame.kind.pad_top();
         }
-        let saved_dx = self.col_dx;
+        let (saved_page, saved_dx) = (self.page, self.col_dx);
         let (start_box_x, start_box_w) = self.content_box_for(start_pos.page);
         let start_left = self.page_geom(start_pos.page).left;
         // Balanced columns end above the page bottom, and so do their frames.
@@ -707,6 +707,7 @@ impl<'d> Layout<'d, '_> {
                 }
             }
         }
+        self.switch_page(saved_page);
         self.col_dx = saved_dx;
         let furthest_dx = self.page_geom(furthest.page).left - start_left;
         let (furthest_box_x, furthest_box_w) = self.content_box_for(furthest.page);

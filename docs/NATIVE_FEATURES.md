@@ -319,7 +319,7 @@ weavon report.md --css print.css -o report.pdf
 
 ### Columns in a PDF
 
-Set `column-count` or `columns` to a whole number of columns on `body` or a div. The largest count is 6. `columns` reads only the count, so `columns: 2 100pt` gives two columns of equal width and ignores `100pt`. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
+Set `column-count` or `columns` to a positive whole number of columns on `body` or a div. The largest count is 6. `columns` reads only the count, so `columns: 2 100pt` gives two columns of equal width and ignores `100pt`. Use a style sheet or the div's `style` attribute. For example, this rule puts a table of contents in two columns.
 
 ```css
 .toc {

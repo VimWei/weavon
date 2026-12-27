@@ -26,6 +26,7 @@ pub(super) struct ColumnState {
     /// The first position for content in the current column, under the open
     /// frames and the space before the content.
     head: f64,
+    keep_bottom: f64,
 }
 
 pub(super) struct ColumnFlow {
@@ -46,6 +47,7 @@ impl ColumnFlow {
             state: ColumnState {
                 remaining: None,
                 head: f64::INFINITY,
+                keep_bottom: f64::INFINITY,
             },
             pages: Vec::new(),
         }
@@ -160,9 +162,20 @@ impl<'d> Layout<'d, '_> {
         result
     }
 
+    pub(super) fn keep_in_column(&mut self, height: f64) {
+        if self.at_column_top()
+            && height <= self.y - self.page_content_bottom() + 0.01
+            && let Some(flow) = &mut self.columns
+        {
+            flow.state.keep_bottom = flow.state.keep_bottom.min(self.y - height);
+        }
+    }
+
     pub(super) fn column_floor(&self, bottom: f64) -> f64 {
-        let remaining = self.columns.as_ref().and_then(|flow| flow.state.remaining);
-        let Some(remaining) = remaining else {
+        let Some(flow) = &self.columns else {
+            return bottom;
+        };
+        let Some(remaining) = flow.state.remaining else {
             return bottom;
         };
         let (count, _, _) = self.column_geometry(self.page_geom(self.page));
@@ -172,7 +185,7 @@ impl<'d> Layout<'d, '_> {
         }
         let line = self.body_lh();
         let target = (remaining / slots as f64 + line * 0.5).max(line);
-        bottom.max(self.col_top - target)
+        bottom.max((self.col_top - target).min(flow.state.keep_bottom))
     }
 
     /// Returns `true` when the current column has no content.
@@ -231,6 +244,7 @@ impl<'d> Layout<'d, '_> {
             && let Some(remaining) = &mut flow.state.remaining
         {
             *remaining = (*remaining - (self.col_top - self.y)).max(0.0);
+            flow.state.keep_bottom = f64::INFINITY;
         }
     }
 

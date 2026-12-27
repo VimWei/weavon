@@ -403,9 +403,9 @@ const MAX_CONTENT_TEXT_BYTES: usize = 512;
 const MAX_STRING_NAME_BYTES: usize = 64;
 /// The largest UTF-8 byte length of the literal value of `string-set`.
 const MAX_STRING_SET_LITERAL_BYTES: usize = 512;
-/// Maximum allowed magnitude for `flex-grow` and `flex-shrink`.
 /// The most columns of a page or a section.
 pub(crate) const MAX_COLUMNS: usize = 6;
+/// Maximum allowed magnitude for `flex-grow` and `flex-shrink`.
 const MAX_FLEX_FACTOR: f64 = 1.0e6;
 
 /// The `@page` selector of one rule in a selector list.

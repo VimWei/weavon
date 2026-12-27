@@ -76,6 +76,7 @@ impl<'d> Layout<'d, '_> {
             let joined = self.joined_height(blocks, idx, meas_w, depth, (br_inside, br_after))?;
             if let Some(height) = joined {
                 self.ensure_keep_together(height)?;
+                self.keep_in_column(height);
                 if depth == 0 {
                     (bx, bw) = self.refresh_content_box();
                 }

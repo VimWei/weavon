@@ -135,10 +135,9 @@ impl<'d> Layout<'d, '_> {
                 let (level, _, inlines) = &**b;
                 let (idx, heading_lh, line_count) =
                     self.measure_heading_lines(*level, inlines, w)?;
-                Ok((
-                    line_count as f64 * heading_lh,
-                    self.s.headings.get(idx).map_or(0.0, |h| h.after),
-                ))
+                let heading = &self.s.headings[idx];
+                let before = if self.at_top() { 0.0 } else { heading.before };
+                Ok((before + line_count as f64 * heading_lh, heading.after))
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
