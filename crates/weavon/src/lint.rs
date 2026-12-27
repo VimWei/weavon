@@ -490,13 +490,13 @@ fn lint<E>(
     lint.images(&facts);
     lint.empty_links(&facts);
     lint.duplicate_ids(&facts);
-    lint.fragments(&facts);
+    lint.fragments(&facts, context.source_map());
     if options.check_local_files {
         lint.local_files(&facts, context);
     }
     lint.tables(&facts);
     lint.crossrefs(&facts);
-    lint.citations(&facts);
+    lint.citations(&facts, context.source_map());
     lint.front_matter();
     Ok(lint.out)
 }

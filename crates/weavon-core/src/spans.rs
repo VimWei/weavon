@@ -67,6 +67,7 @@ struct SourceFile {
     name: String,
     content: String,
     lines: LineIndex,
+    line_offset: u32,
     origin: Option<IncludeOrigin>,
 }
 
@@ -75,17 +76,20 @@ impl SourceFile {
         SourceFile {
             name,
             lines: LineIndex::new(&content),
+            line_offset: 0,
             content,
             origin,
         }
     }
 
     fn line_col(&self, offset: u32) -> Option<LineCol> {
-        self.lines.line_col(&self.content, offset)
+        let mut position = self.lines.line_col(&self.content, offset)?;
+        position.line = position.line.checked_add(self.line_offset)?;
+        Some(position)
     }
 
     fn line_text(&self, line: u32) -> Option<&str> {
-        let index = usize::try_from(line.checked_sub(1)?).ok()?;
+        let index = usize::try_from(line.checked_sub(self.line_offset)?.checked_sub(1)?).ok()?;
         let range = self.lines.line_range(&self.content, index)?;
         self.content.get(range)
     }
@@ -162,6 +166,51 @@ impl SourceMap {
         origin: IncludeOrigin,
     ) -> FileId {
         self.push(SourceFile::new(name.into(), content.into(), Some(origin)))
+    }
+
+    /// Appends a selected file to the reader offset space. Returns its starting
+    /// byte offset, or nothing when the combined text exceeds the span range.
+    /// Line numbers count the lines skipped before the selection.
+    pub fn add_included_segment(
+        &mut self,
+        name: &str,
+        content: &str,
+        origin: IncludeOrigin,
+        skipped_lines: u32,
+    ) -> Option<u32> {
+        if self.segments.is_empty() {
+            let len = u32::try_from(self.files.first()?.content.len()).ok()?;
+            self.segments.push(ConcatSegment {
+                start: 0,
+                file: FileId(0),
+                len,
+            });
+        }
+        let previous = self.segments.last()?;
+        let start = previous.start.checked_add(previous.len)?.checked_add(2)?;
+        let len = u32::try_from(content.len()).ok()?;
+        start.checked_add(len)?;
+        let file = self.add_included_file(name, content, origin);
+        self.files.last_mut()?.line_offset = skipped_lines;
+        self.segments.push(ConcatSegment { start, file, len });
+        Some(start)
+    }
+
+    /// Moves the files of one input into a combined diagnostic report. The
+    /// returned file ID is the base for spans from that input.
+    pub fn append_files(&mut self, name: &str, mut other: Self) -> FileId {
+        if let Some(root) = other.files.first_mut() {
+            name.clone_into(&mut root.name);
+        }
+        let base = FileId(u32::try_from(self.files.len()).unwrap_or(u32::MAX));
+        self.files.extend(other.files.into_iter().map(|mut file| {
+            if let Some(origin) = &mut file.origin {
+                let id = &mut origin.included_from.file;
+                id.0 = id.0.saturating_add(base.0);
+            }
+            file
+        }));
+        base
     }
 
     fn push(&mut self, file: SourceFile) -> FileId {

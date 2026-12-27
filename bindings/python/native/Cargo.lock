@@ -1334,6 +1334,9 @@ dependencies = [
 [[package]]
 name = "weavon-yaml"
 version = "0.3.3"
+dependencies = [
+ "weavon-ast",
+]
 
 [[package]]
 name = "winapi"

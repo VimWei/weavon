@@ -194,6 +194,16 @@ fn assert_copy_keeps_each_record(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn local_signatures_in_listed_data_are_not_extra_entries() {
+    for descriptor in [Descriptor::None, Descriptor::Signed, Descriptor::Unsigned] {
+        let mut entry = spec("part", b"inside PK\x03\x04 stored data");
+        entry.descriptor = descriptor;
+        let bytes = build(b"", &[entry]);
+        assert!(!open(&bytes).has_unlisted_local_header().unwrap());
+    }
+}
+
+#[test]
 fn copying_each_entry_of_a_written_archive_gives_the_same_bytes() {
     let mut writer = ArchiveWriter::new();
     writer
