@@ -258,7 +258,7 @@ impl Host for NativeHost {
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        std::path::Path::new(path).is_file()
+        crate::os_path::decode(path).is_file()
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {

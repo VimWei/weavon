@@ -188,10 +188,14 @@ fn on_conversion_thread(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
     let worker = std::thread::Builder::new()
         .stack_size(CONVERSION_STACK_BYTES)
         .spawn(work);
-    match worker.map(std::thread::JoinHandle::join) {
-        Ok(Ok(code)) => code,
-        // The thread did not start or it panicked. Pandoc uses 62 for an internal error.
-        _ => 62,
+    match worker {
+        Ok(handle) => handle.join().unwrap_or(62),
+        Err(error) => {
+            let _ = stderr::text(&format!(
+                "weavon: cannot start the conversion thread. {error}\n"
+            ));
+            62
+        }
     }
 }
 
@@ -484,11 +488,19 @@ pub(crate) fn parse_pandoc_data_dirs(raw: &std::ffi::OsStr) -> Vec<String> {
         .collect_vec()
 }
 
+pub(crate) fn display_path(path: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    match weavon::os_path::decode(path) {
+        Cow::Borrowed(_) => Cow::Borrowed(path),
+        Cow::Owned(path) => Cow::Owned(path.to_string_lossy().into_owned()),
+    }
+}
+
 /// Strips a Windows `\\?\` verbatim prefix when the path is a standard drive
 /// or UNC path so downstream relative-segment joins (`${.}/../x`) stay valid
 /// Win32 paths.
 pub(crate) fn strip_verbatim_prefix(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy();
+    let text = weavon::os_path::encode(path.as_os_str());
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
             return format!(r"\\{rest}");
@@ -553,7 +565,7 @@ impl defaults::Loader for NativeEnvironment {
     }
 
     fn file_dir(&mut self, path: &str) -> String {
-        if let Ok(canonical) = std::fs::canonicalize(path)
+        if let Ok(canonical) = std::fs::canonicalize(weavon::os_path::decode(path))
             && let Some(parent) = canonical.parent()
         {
             return defaults::collapse_separators(&strip_verbatim_prefix(parent));

@@ -72,21 +72,50 @@ fn conversion_uses_the_original_path_bytes() -> std::io::Result<()> {
             .args(args)
             .output()
     };
+    let dumped = run(&[
+        OsStr::new("--compat=pandoc"),
+        OsStr::new("--dump-args"),
+        input,
+        OsStr::from_bytes(b"-oout-\xfe.html"),
+    ])?;
+    assert!(dumped.status.success(), "{dumped:?}");
+    assert_eq!(dumped.stdout, "out-�.html\ndoc-�.md\n".as_bytes());
     match fs::write(root.join(input), "*right*") {
         Ok(()) => {
             let result = run(&[input, OsStr::new("-o"), output])?;
             assert!(result.status.success(), "{result:?}");
             assert_eq!(fs::read(root.join(output))?, b"<p><em>right</em></p>\n");
+            let result = run(&[
+                OsStr::new("--max-memory=256"),
+                input,
+                OsStr::new("-o"),
+                output,
+            ])?;
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(fs::read(root.join(output))?, b"<p><em>right</em></p>\n");
+            let resources = root.join(OsStr::from_bytes(b"assets-\xfb"));
+            fs::create_dir(&resources)?;
+            fs::write(resources.join("before.html"), "<div>Included</div>")?;
+            let included = run(&[
+                input,
+                OsStr::from_bytes(b"--resource-path=assets-\xfb"),
+                OsStr::new("--include-before-body=before.html"),
+            ])?;
+            assert!(included.status.success(), "{included:?}");
+            assert!(String::from_utf8_lossy(&included.stdout).contains("<div>Included</div>"));
             let defaults = OsStr::from_bytes(b"opts-\xfc.yaml");
             fs::write(root.join(defaults), "to: plain\n")?;
-            let result = run(&[
+            let convert = [
                 OsStr::new("convert"),
                 input,
                 OsStr::new("--defaults"),
                 defaults,
                 OsStr::from_bytes(b"--output-dir=dir-\xfd"),
-            ])?;
-            assert!(result.status.success(), "{result:?}");
+            ];
+            for _ in 0..2 {
+                let result = run(&convert)?;
+                assert!(result.status.success(), "{result:?}");
+            }
             assert_eq!(
                 fs::read(root.join(OsStr::from_bytes(b"dir-\xfd/doc-\xff.txt")))?,
                 b"right\n"

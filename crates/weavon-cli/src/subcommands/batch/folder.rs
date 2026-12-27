@@ -5,6 +5,7 @@ use super::links::rewrite_folder_markdown_links;
 use super::*;
 use crate::Result;
 use crate::lists::PushAll as _;
+use weavon::os_path::{decode, encode};
 
 /// Converts each input of a batch with the settings of the command line.
 /// `settings.native.output_dir` is the output folder.
@@ -28,7 +29,8 @@ pub(super) fn run_conversion_batch_inner(
     refuse_single_output_options(&settings)?;
     let started = Instant::now();
     let output_dir = settings.native.output_dir.clone().unwrap_or_default();
-    let approved_output_root = resolve_real_path(Path::new(&output_dir))
+    let folder = decode(&output_dir);
+    let approved_output_root = resolve_real_path(&folder)
         .map_err(|error| crate::io_error(&output_dir, "canonicalize", &error))?;
     let mut all_inputs = settings.input_files.clone().unwrap_or_default();
     all_inputs.extend(inputs);
@@ -38,9 +40,9 @@ pub(super) fn run_conversion_batch_inner(
         .unwrap_or_else(|| FormatSpec::parse(&to))
         .name;
     let extension = output_extension(&format);
-    let _lock = BuildLock::take(&approved_output_root, &output_dir, json)?;
-    recover_interrupted_build(&approved_output_root);
-    let jobs = expand_inputs(&inputs, Path::new(&output_dir), extension, force)?;
+    let lock = BuildLock::take(&approved_output_root, &output_dir, json)?;
+    recover_interrupted_build(&approved_output_root, lock.state());
+    let jobs = expand_inputs(&inputs, &folder, extension, force)?;
     if jobs.is_empty() {
         return Err(opt_err!(
             "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build ."
@@ -53,19 +55,22 @@ pub(super) fn run_conversion_batch_inner(
     let mut planner = OutputPlanner::default();
     let mut protected_inputs: Vec<PathBuf> = Vec::with_capacity(jobs.len());
     for job in &jobs {
-        let p = Path::new(&job.input);
-        planner.register_input(weavon_data::concat3("input '", &(job.input), "'"), p);
-        if let Ok(real) = resolve_real_path(p) {
+        let p = decode(&job.input);
+        planner.register_input(weavon_data::concat3("input '", &(job.input), "'"), &p);
+        if let Ok(real) = resolve_real_path(&p) {
             protected_inputs.push(real);
         }
     }
     let mut planned_outputs: Vec<PathBuf> = Vec::with_capacity(outputs.len() + 2);
     // The paths as the user names them: a link at an output path stays a link.
-    let mut named_outputs: Vec<PathBuf> = outputs.iter().map(PathBuf::from).collect_vec();
-    for (job, out) in jobs.iter().zip(&outputs) {
+    let mut named_outputs: Vec<PathBuf> = outputs
+        .iter()
+        .map(|out| decode(out).into_owned())
+        .collect_vec();
+    for (job, out) in jobs.iter().zip(&named_outputs) {
         let resolved = planner.register_output(
             weavon_data::concat3("output for '", &job.input, "'"),
-            Path::new(out),
+            out,
             &approved_output_root,
             "output",
         )?;
@@ -73,7 +78,7 @@ pub(super) fn run_conversion_batch_inner(
     }
     if settings.native.emit_llms_txt {
         for index_name in ["llms.txt", "llms-full.txt"] {
-            let index_path = Path::new(&output_dir).join(index_name);
+            let index_path = folder.join(index_name);
             let resolved = planner.register_output(
                 weavon_data::concat3("generated index '", index_name, "'"),
                 &index_path,
@@ -151,7 +156,7 @@ pub(super) fn run_conversion_batch_inner(
             }
         }
     };
-    run_workers(threads, &worker);
+    run_workers(threads, &worker)?;
     drop(progress);
     let mut converted = 0;
     let mut failed = 0;
@@ -201,6 +206,8 @@ pub(super) fn run_conversion_batch_inner(
 }
 
 fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: &mut Vec<String>) {
+    let name = crate::display_path(input);
+    let input = name.as_ref();
     if json.enabled() {
         errors.push(crate::report::failure(error, Some(input)));
     } else {
@@ -288,11 +295,11 @@ fn batch_input_roots(inputs: &[String]) -> Vec<PathBuf> {
     for input in inputs {
         if input.contains(['*', '?']) {
             let (base, _) = split_glob(input);
-            push_root(Path::new(&base));
+            push_root(&decode(&base));
         } else {
-            let path = Path::new(input);
+            let path = decode(input);
             if path.is_dir() {
-                push_root(path);
+                push_root(&path);
             } else {
                 let parent = path
                     .parent()
@@ -309,7 +316,7 @@ fn batch_allowed_asset_roots(settings: &Settings, inputs: &[String]) -> Vec<Path
     let mut roots = batch_input_roots(inputs);
     for dir in settings.named_resource_folders() {
         if !dir.is_empty()
-            && let Ok(canonical) = std::fs::canonicalize(Path::new(dir))
+            && let Ok(canonical) = std::fs::canonicalize(decode(dir))
             && !roots.contains(&canonical)
         {
             roots.push(canonical);
@@ -352,13 +359,15 @@ fn convert_one(
     file_settings.native.output_dir = None;
     let mut document = None;
     let capture = settings.native.emit_llms_txt.then_some(&mut document);
-    let source_dir = Path::new(&job.input)
+    let input_path = decode(&job.input);
+    let output_path = decode(output);
+    let source_dir = input_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
-    file_settings.add_resource_path(vec![source_dir.to_string_lossy().into_owned()]);
-    let out_dir = Path::new(output)
+    file_settings.add_resource_path(vec![encode(source_dir.as_os_str()).into_owned()]);
+    let out_dir = output_path
         .parent()
         .and_then(|p| resolve_real_path(p).ok())
         .unwrap_or_else(|| approved_output_root.to_path_buf());
@@ -431,7 +440,7 @@ fn convert_one(
     };
     crate::convert::run_with(file_settings, vec![job.input.clone()], hooks)?;
     if let Some(bytes) = bytes {
-        journal.write(Path::new(output), Some(Path::new(&job.input)), &bytes)?;
+        journal.write(&output_path, Some(&input_path), &bytes)?;
     }
     document
         .map(|doc| llms_entry(settings, job, output, doc))
@@ -471,8 +480,10 @@ fn llms_entry(
             })
             .unwrap_or_else(|| file_stem(&job.relative).to_owned()),
     };
-    let url = Path::new(output)
-        .strip_prefix(settings.native.output_dir.as_deref().unwrap_or_default())
+    let url = decode(output)
+        .strip_prefix(decode(
+            settings.native.output_dir.as_deref().unwrap_or_default(),
+        ))
         .map_or_else(|_| output.to_owned(), slash_path);
     Ok(LlmsEntry {
         title,
@@ -483,13 +494,13 @@ fn llms_entry(
 }
 
 fn write_llms_txt(output_dir: &str, entries: &[LlmsEntry], journal: &Journal) -> Result<()> {
-    let site = Path::new(output_dir).file_name().map_or_else(
+    let site = decode(output_dir).file_name().map_or_else(
         || "Documentation".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     );
     let (index, full) = render_llms_txt(&site, None, entries);
     for (name, text) in [("llms.txt", index), ("llms-full.txt", full)] {
-        let path = Path::new(output_dir).join(name);
+        let path = decode(output_dir).join(name);
         journal.write(&path, None, text.as_bytes())?;
     }
     Ok(())
@@ -589,7 +600,7 @@ fn expand_inputs(
         if input.contains(['*', '?']) {
             let (base, pattern) = split_glob(input);
             let mut found = Vec::new();
-            walk(Path::new(&base), "", skip.as_deref(), &mut found);
+            walk(&decode(&base), "", skip.as_deref(), &mut found);
             let pattern = weavon::shared::nfc(&pattern);
             let pattern: Vec<&str> = pattern
                 .split('/')
@@ -607,10 +618,10 @@ fn expand_inputs(
             }
             continue;
         }
-        let path = Path::new(input);
+        let path = decode(input);
         if path.is_dir() {
             let mut found = Vec::new();
-            walk(path, "", skip.as_deref(), &mut found);
+            walk(&path, "", skip.as_deref(), &mut found);
             let docs: Vec<String> = found
                 .into_iter()
                 .filter(|relative| has_document_extension(relative))
@@ -626,7 +637,7 @@ fn expand_inputs(
                         .or_insert_with(|| join(input, relative));
                 }
             }
-            let output_dir_str = output_dir.to_string_lossy();
+            let output_dir_str = encode(output_dir.as_os_str());
             for relative in docs {
                 let full = join(input, &relative);
                 let ext_lower = file_extension(&relative).map(str::to_ascii_lowercase);
@@ -639,7 +650,7 @@ fn expand_inputs(
                 // during in-place rebuilds so they are not re-read as inputs.
                 if is_target_ext
                     && in_place
-                    && is_generated_weavon_output(Path::new(&full), record.as_ref())
+                    && is_generated_weavon_output(&decode(&full), record.as_ref())
                 {
                     continue;
                 }
@@ -677,7 +688,7 @@ fn expand_inputs(
         } else {
             return Err(opt_err!(
                 "weavon: the input '{}' is not a file, a folder or a glob pattern that matches files.",
-                input
+                display: path.display()
             ));
         }
     }
@@ -723,10 +734,10 @@ fn is_generated_weavon_html(path: &Path) -> bool {
 fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {
     let input_set: HashSet<String> = input_paths
         .iter()
-        .map(|p| p.to_string_lossy().to_lowercase())
+        .map(|p| output_plan::path_key(p))
         .collect();
     for path in outputs {
-        if input_set.contains(&path.to_string_lossy().to_lowercase()) {
+        if input_set.contains(&output_plan::path_key(path)) {
             continue;
         }
         match std::fs::symlink_metadata(path) {

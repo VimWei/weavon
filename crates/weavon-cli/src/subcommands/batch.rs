@@ -98,7 +98,8 @@ use weavon::shared::is_scheme_url as is_url_like;
 use weavon::shared::{Quotes, escape_html};
 use writes::BuildLock;
 pub(super) use writes::{
-    publish, remove_temporary_files, stage_output, stop_for_test, write_output, write_state,
+    LockState, publish, remove_temporary_files, stage_output, stop_for_test, write_output,
+    write_state,
 };
 
 /// The largest default number of threads.
@@ -348,24 +349,41 @@ fn note_summary(
 }
 
 #[inline(never)]
-fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) {
+fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
+    let ready = Mutex::new(false);
     std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(threads);
-        for _ in 0..threads {
-            if let Ok(handle) = std::thread::Builder::new()
+        start_workers(threads, &ready, || {
+            std::thread::Builder::new()
                 .stack_size(crate::CONVERSION_STACK_BYTES)
                 .spawn_scoped(scope, || {
-                    let _pool = crate::lua::enable_thread_pool();
-                    worker();
+                    if *ready
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        let _pool = crate::lua::enable_thread_pool();
+                        worker();
+                    }
                 })
-            {
-                handles.push(handle);
-            }
-        }
-        for handle in handles {
-            let _ = handle.join();
-        }
-    });
+                .map(drop)
+        })
+    })
+}
+
+fn start_workers(
+    threads: usize,
+    ready: &Mutex<bool>,
+    mut spawn: impl FnMut() -> std::io::Result<()>,
+) -> Result<()> {
+    let mut started = ready
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for _ in 0..threads {
+        spawn().map_err(|error| {
+            Error::ShouldNeverHappen(say!("Cannot start a build worker. {}", display: error).into())
+        })?;
+    }
+    *started = true;
+    Ok(())
 }
 
 fn run_multi_target_book(
@@ -395,7 +413,7 @@ fn run_multi_target_book(
         book_output_root(cli, &config, &project_dir, &canonical_project_root)?;
 
     // The plan compares the identities of the old outputs, and a running build replaces them.
-    let _lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
+    let lock = BuildLock::take(&approved_output_root, &output_dir, cli.json)?;
 
     // Pre-compute and validate ALL destination paths (targets + search indices) for containment
     // and zero collisions (including against input files) BEFORE assembling or spawning workers.
@@ -439,6 +457,7 @@ fn run_multi_target_book(
         }
     }
 
+    recover_interrupted_build(&approved_output_root, lock.state());
     let (mut record, journal) = begin_book_record(
         cli,
         &plans,
@@ -522,7 +541,7 @@ fn run_multi_target_book(
         }
     };
 
-    run_workers(threads, &worker);
+    run_workers(threads, &worker)?;
     drop(progress);
 
     let mut errors = Vec::new();
@@ -537,7 +556,10 @@ fn run_multi_target_book(
             note(&summary);
         }
         note_summary(built, failed, plans.len(), "targets", |counts| {
-            format!("Built {counts} into {output_dir} in {elapsed_ms} ms")
+            format!(
+                "Built {counts} into {} in {elapsed_ms} ms",
+                crate::display_path(&output_dir)
+            )
         });
     }
     report_cache_and_summary(
@@ -582,7 +604,7 @@ fn book_output_root(
 ) -> Result<(String, PathBuf)> {
     Ok(match &cli.output_dir {
         Some(dir) => {
-            let root = resolve_real_path(Path::new(dir))
+            let root = resolve_real_path(&weavon::os_path::decode(dir))
                 .map_err(|error| crate::io_error(dir, "canonicalize", &error))?;
             (dir.clone(), root)
         }
@@ -720,7 +742,7 @@ fn report_cache_and_summary(
             .field_u64("total", total as u64)
             .field_u64("failed", failed as u64)
             .field_u64("elapsed_ms", u64::try_from(elapsed_ms).unwrap_or(u64::MAX))
-            .field_str("output_dir", output_dir)
+            .field_str("output_dir", &crate::display_path(output_dir))
             .field_bool("cache_enabled", persistent_cache.is_some());
         if !errors.is_empty() {
             crate::report::partial(w);
@@ -981,6 +1003,24 @@ mod tests {
     use super::html_book::{build_search_index, escape_css_for_style_tag, escape_js_single_quoted};
     use super::output_plan::{AssetCopyGuard, AssetReservation};
     use super::*;
+
+    #[test]
+    fn a_spawn_error_stops_the_whole_batch() {
+        for fail_at in 0..2 {
+            let ready = Mutex::new(false);
+            let mut count = 0;
+            let error = start_workers(2, &ready, || {
+                if count == fail_at {
+                    return Err(std::io::Error::other("no thread available"));
+                }
+                count += 1;
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(error.to_string().contains("no thread available"));
+            assert!(!*ready.lock().unwrap());
+        }
+    }
 
     #[test]
     fn book_progress_is_for_human_diagnostics_only() -> Result<()> {
