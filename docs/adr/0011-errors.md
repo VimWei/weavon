@@ -14,7 +14,7 @@ When this record was written, on 2026-12-11, these commands on `origin/main` wro
 | A conversion with `--diagnostics=json` | A JSON array of diagnostics. When the run fails, the array has one diagnostic for the error, on standard error, and Weavon exits with the exit code of the error. |
 | The result of a `weavon mcp` tool that fails | `{"content": [...], "isError": true}`, with the error as text in `content` |
 
-`render_json` in `crates/weavon-core/src/diagnostics.rs` writes each diagnostic with these keys, in this order.
+On that date, `render_json` in `crates/weavon-core/src/diagnostics.rs` wrote each diagnostic with these keys, in this order.
 
 | Key | JSON type on 2026-12-11 | Content |
 | --- | --- | --- |
@@ -28,13 +28,15 @@ When this record was written, on 2026-12-11, these commands on `origin/main` wro
 
 The codes have three forms today. A lint rule has the letter `W` and three digits, for example `W005` for a `#fragment` link with no matching target. An error of a run has the prefix `E_`, for example `E_IO` and `E_UNKNOWN_WRITER`. A message of a reader or a writer has the prefix `E_`, `W_` or `I_`, for example `W_DUPLICATE_LINK_REFERENCE`.
 
-These keys leave three gaps.
+That output left three gaps.
 
 - `location` has lines and columns. A PDF page, a slide and a spreadsheet cell have no line, so a diagnostic about them has no place.
 - `suggestion` has no target. A program cannot tell if the text replaces a range of the input or an argument of the command. For example, `W005` suggests `#title` for a range of the input, and `E_UNKNOWN_WRITER` suggests `html` for the argument `-t htlm`.
-- The error of an MCP tool is text, so a client cannot read its code.
+- An MCP tool returned its error as text, so a client could not read its code.
 
-`crates/weavon-core/src/diagnostics/envelope.rs` now implements `DiagnosticEntry`, `DiagnosticFix`, `FixKind`, and `render_diagnostics_envelope` for version `"1.0"` of `"weavon.diagnostics"`. Each rule below binds public structured output.
+`crates/weavon-core/src/diagnostics/envelope.rs` implements `DiagnosticEntry`, `DiagnosticFix`, `FixKind`, and `render_diagnostics_envelope` for version `"1.0"` of `"weavon.diagnostics"`.
+
+The decision below defines the structured output contract. In `write_diagnostic`, an `E_` error with neither `loc` nor a structured fix also carries the fields of `ErrorRecord`. They are an integer `schema_version` of `1`, an `address` string or `null`, and a `fix` string or `null`. Rule 9 describes the structured `fix` object.
 
 ## Decision
 
@@ -109,14 +111,16 @@ These keys leave three gaps.
 
 ### Registered `E_` error codes
 
-12. Every existing `E_` code in the live crates keeps its exact name and meaning.
+12. Each existing `E_` code keeps its name and meaning.
     - Compatibility mode codes (`PANDOC_EXIT_CODES` in `crates/weavon-core/src/error.rs`, 34 codes) are `E_IO`, `E_FAIL_ON_WARNING`, `E_APP`, `E_TEMPLATE`, `E_OPTION`, `E_FORMAT`, `E_UNKNOWN_READER`, `E_UNKNOWN_WRITER`, `E_UNSUPPORTED_EXTENSION`, `E_CITEPROC`, `E_BIBLIOGRAPHY`, `E_EPUB_SUBDIRECTORY`, `E_PDF`, `E_XML`, `E_PDF_PROGRAM_NOT_FOUND`, `E_HTTP`, `E_SHOULD_NEVER_HAPPEN`, `E_SOME`, `E_PARSE`, `E_MAKE_PDF`, `E_SYNTAX_MAP`, `E_FILTER`, `E_LUA`, `E_NO_SCRIPTING_ENGINE`, `E_MACRO_LOOP`, `E_UTF8_DECODING`, `E_IPYNB_DECODING`, `E_UNSUPPORTED_CHARSET`, `E_INPUT_NOT_TEXT`, `E_COULD_NOT_FIND_DATA_FILE`, `E_COULD_NOT_FIND_METADATA_FILE`, `E_RESOURCE_NOT_FOUND`, `E_NO_TEMPLATE`, and `E_FATAL`.
     - Native command and MCP codes (`NATIVE` in `crates/weavon-server/src/mcp/tools/error_codes.rs`, 21 codes) are `E_ADDRESS`, `E_ADDRESS_STALE`, `E_AMBIGUOUS`, `E_BUSY`, `E_CANCELLED`, `E_CHECK`, `E_INPUT`, `E_INTERNAL`, `E_LIMIT`, `E_NO_MATCH`, `E_OCR_FAILED`, `E_OCR_PACK_MISSING`, `E_OCR_PACK_REFUSED`, `E_OUTPUT`, `E_PARTIAL`, `E_PASSWORD`, `E_PERMISSION`, `E_SANDBOX`, `E_TIMEOUT`, `E_TOOL_MISSING`, and `E_USAGE`.
     - Spine and document edit codes (`crates/weavon-core/src/spine.rs` and `crates/weavon-office/src/edit/types.rs`) add `E_LOCATOR_NOT_FOUND`, `E_INVALID_LOCATOR`, `E_AMBIGUOUS_LOCATOR`, `E_NOT_FOUND`, `E_INVALID_VALUE`, `E_UNSUPPORTED_EDIT`, `E_UNFILLED_PLACEHOLDER`, and `E_VERIFY_FAILED`.
     - Signed pack codes (`crates/weavon-core/src/pack/error.rs`) add `E_PACK_FORMAT`, `E_PACK_HASH`, `E_PACK_INDEX`, `E_PACK_LICENCE`, `E_PACK_LIMIT`, `E_PACK_NOT_FOUND`, `E_PACK_REVOKED`, `E_PACK_ROLLBACK`, `E_PACK_SIGNATURE`, and `E_PACK_UNKNOWN_KEY`.
-    - Format and feature subsystem codes (`crates/weavon/src/include/`, `crates/weavon/src/citations_lock.rs`, `crates/weavon/src/fmt.rs`, `crates/weavon-latex-reader/src/lib.rs`, `crates/weavon-archive/src/cfb/error.rs`, `crates/weavon-archive/src/message/error.rs`, and `crates/weavon-pdf/`) add `E_INCLUDE_BUDGET`, `E_INCLUDE_CYCLE`, `E_INCLUDE_DEPTH`, `E_INCLUDE_DIRECTIVE`, `E_INCLUDE_OUTSIDE_ROOT`, `E_INCLUDE_READ`, `E_CITATION_FETCH`, `E_CITATION_LOCKFILE`, `E_CITATION_NETWORK`, `E_CITATION_UNLOCKED`, `E_FMT_AST_MISMATCH`, `E_LATEX_MACRO_LIMIT`, `E_MESSAGE_LIMIT`, `E_PDF_FALLBACK_DOCUMENT`, `E_PDF_FONT_BITMAP_ONLY`, `E_PDF_PDFA_ATTACHMENT_NONCOMPLIANT`, `E_PDF_PDFA_CMYK_ATTACHMENT`, `E_CFB_LIMIT`, `E_CFB_MALFORMED`, `E_CFB_NOT_A_STREAM`, `E_CFB_NOT_COMPOUND_FILE`, `E_CFB_NOT_FOUND`, and `E_CFB_UNSUPPORTED_VERSION`.
+    - Format and feature codes (`crates/weavon/src/include.rs`, `crates/weavon/src/include/`, `crates/weavon/src/citations_lock.rs`, `crates/weavon/src/fmt.rs`, `crates/weavon-latex-reader/src/lib.rs`, `crates/weavon-archive/src/cfb/error.rs`, `crates/weavon-archive/src/message/error.rs`, and `crates/weavon-pdf/`) add `E_INCLUDE_BUDGET`, `E_INCLUDE_CYCLE`, `E_INCLUDE_DEPTH`, `E_INCLUDE_DIRECTIVE`, `E_INCLUDE_OUTSIDE_ROOT`, `E_INCLUDE_READ`, `E_CITATION_FETCH`, `E_CITATION_LOCKFILE`, `E_CITATION_NETWORK`, `E_CITATION_UNLOCKED`, `E_FMT_AST_MISMATCH`, `E_LATEX_MACRO_LIMIT`, `E_MESSAGE_LIMIT`, `E_PDF_FALLBACK_DOCUMENT`, `E_PDF_FONT_BITMAP_ONLY`, `E_PDF_PDFA_ATTACHMENT_NONCOMPLIANT`, `E_PDF_PDFA_CMYK_ATTACHMENT`, `E_CFB_LIMIT`, `E_CFB_MALFORMED`, `E_CFB_NOT_A_STREAM`, `E_CFB_NOT_COMPOUND_FILE`, `E_CFB_NOT_FOUND`, and `E_CFB_UNSUPPORTED_VERSION`.
 
-13. Resolution, policy, spreadsheet evaluation, amendment, cache, and numeric verification commands reuse `E_AMBIGUOUS`, `E_NO_MATCH`, `E_ADDRESS_STALE`, and `E_CHECK` without changing their meaning, and reserve these additive `E_` codes under rule 5.
+    The CLI also builds a code for each failed PDF compliance check in `crates/weavon-cli/src/convert/pdf_output.rs`. It replaces dots in the check identifier with underscores, converts ASCII letters to uppercase, and prefixes the result with `E_PDF_CHECK_`.
+
+13. Resolution, policy, spreadsheet evaluation, amendment, cache, and numeric verification commands reuse `E_AMBIGUOUS`, `E_NO_MATCH`, `E_ADDRESS_STALE`, and `E_CHECK` with their existing meanings. This record reserves the following codes under rule 5.
 
     | Code | Meaning |
     | --- | --- |
@@ -131,7 +135,7 @@ These keys leave three gaps.
     | `E_CHANCE_RATE` | Candidate formula or numeric link exceeds the allowed random collision rate |
     | `E_TRUTH_DISCREPANCY` | Checked numeric relation disagrees with a stated value beyond tolerance |
 
-    When these codes ship in commands, each code registers in `NATIVE` inside `crates/weavon-server/src/mcp/tools/error_codes.rs` and receives a default fix entry in `crates/weavon-data/data/cold/error_fixes.txt`.
+    When a command starts using a reserved code, add it to the `NATIVE` test list in `crates/weavon-server/src/mcp/tools/error_codes.rs`. Add its default fix to `crates/weavon-data/data/cold/error_fixes.txt`.
 
 ## Reasons
 

@@ -64,6 +64,6 @@ The tests of both scripts are in `tools/adr/`. Run them with `python3 -m unittes
 1. Use the sections `Context`, `Decision`, `Reasons` and `Rejected options` of an existing record.
 2. Add `Not decided` when a part of the question stays open, and name who decides it.
 3. Add `Later records` when a later record must decide a related question. Say in one sentence what that record decides.
-4. Give the file the next free number, for example `0011-name.md`.
+4. Use the next free four-digit number and a short name, as in `0001-commands.md`.
 5. Add a row for the file to the table of this index.
 6. Run `python3 tools/check_adrs.py`.

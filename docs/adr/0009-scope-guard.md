@@ -1,6 +1,6 @@
 # 0009. Scope guard
 
-Status. Accepted. Recorded on 2026-12-09, amended on 2026-12-25. The list of products does not depend on another record. The interfaces that it names as examples come from 0001, 0002, 0004 and 0013.
+Status. Accepted. Recorded on 2026-12-09, amended on 2026-12-25. The pack signature and executable pack rules refer to [0013](0013-pack-signatures.md), which is proposed.
 
 ## Context
 
@@ -23,22 +23,22 @@ A request for one of these products gets a reply with a link to this record. Wea
 
 ### Optional offline perception packs
 
-Amended on 2026-12-25. Weavon allows optional, offline, user-installed, SHA-256-verified deterministic perception packs for bounded document perception tasks that rule-based geometry alone cannot finish reliably. Permitted examples are fixed-architecture vision and layout packs such as `FFDetr` ONNX for flat-form widget detection and visual math optical character recognition (math-OCR) for scanned or dead STEM PDFs.
+When geometry alone cannot identify a field or formula, a user may install a pack to recognize it offline. Examples include an `FFDetr` ONNX model to locate blank fields on a flat PDF form and optical character recognition (OCR) for formulas on scanned pages.
 
-Every perception pack must satisfy all five rules.
+A perception pack must be deterministic and meet all five rules.
 
-1. **Never bundled in the core binary.** The pack lives outside the `weavon` binary as an optional pack under [0004](0004-seams.md) and [0013](0013-pack-signatures.md). A user installs it explicitly, and the core binary keeps its size budget in `spec/size-budgets.json`.
-2. **Offline and integrity-verified.** Weavon verifies each pack file against its pinned SHA-256 digest and pack signature under [0013](0013-pack-signatures.md) before loading it. Execution makes zero network calls and produces deterministic output for the same input.
-3. **Bounded fixed-architecture perception only.** A pack emits structured coordinates, widget classifications, or formula markup from page images or layout regions. Cloud LLMs, chat interfaces, generative prose rewriting, and model training remain strictly out of scope.
-4. **Never alters text silently.** Perception output feeds explicit structured diagnostics, coordinates, or verified resolution steps and never rewrites document text without explicit user or caller action. `FFDetr` may suggest blanks on flat PDFs only for interactive review. Weavon must never fill these blanks unattended.
-5. **Isolated and resource-bounded.** Execution runs outside the core binary's address space, through an executable pack or typed hook under [0004](0004-seams.md) and [0013](0013-pack-signatures.md), and obeys `Context::limits`.
+1. **Separate installation.** The user installs the pack explicitly. Its model files stay outside the `weavon` binary, which must meet the limits in `spec/size-budgets.json`.
+2. **Verification and repeatability.** Before loading a pack, Weavon checks its signature and each file's pinned SHA-256 digest as described in [0013](0013-pack-signatures.md). The pack makes no network calls and returns the same output for the same input.
+3. **Fixed architecture.** A pack accepts page images or layout regions and returns only coordinates, field types, or formula markup. The exclusions above still apply.
+4. **Explicit review.** A pack cannot change document text without an explicit request from the user or caller. `FFDetr` may suggest blanks on flat forms only for interactive review. Weavon must never fill these blanks unattended.
+5. **Process and resource limits.** The pack runs in a separate process as an executable pack or through a typed hook under [0004](0004-seams.md) and [0013](0013-pack-signatures.md). It must obey `Context::limits`.
 
 ## Reasons
 
 - Each item is a product of its own size, and other projects build it.
 - An embedded browser engine or a Turing-complete layout language would run untrusted programs inside a converter. A document converter must stop at its limits on each input.
-- Embedded model calls and chat need network access, keys and a model provider. A conversion must give the same output with no network.
-- Bounded offline perception packs follow the same executable-pack design as the offline OCR pack of [0013](0013-pack-signatures.md). Placing `FFDetr` ONNX flat-form widget detection or visual math-OCR in an optional, SHA-256-verified pack keeps the core binary small, offline, and deterministic, and it closes perception gaps on flat forms and scanned STEM PDFs.
+- Cloud model calls need network access. A conversion must give the same output offline.
+- The executable pack design for OCR in [0013](0013-pack-signatures.md) also lets users install a model for a specific task without adding it to every copy of Weavon.
 - A hosted service needs servers, accounts and storage. Weavon is a program and a library.
 - Weavon serves these products better as a dependency. Its locators, chunks, structured output and signatures are the inputs that such products need.
 
@@ -47,5 +47,5 @@ Every perception pack must satisfy all five rules.
 - **Decide each request on its own.** Each discussion would start again, and the decisions could differ.
 - **Build a small version of each product.** A small version of an editor or a chat tool still brings its dependencies and its risks into Weavon.
 - **Optional features behind Cargo features.** The code would still need tests, reviews and security fixes in this repository.
-- **Bundling perception weights inside the core binary.** Even a small ONNX model would break the binary size budgets of `spec/size-budgets.json` for users who never inspect flat forms or scanned STEM PDFs.
-- **Allowing generative prose rewriting or cloud LLMs through perception packs.** Generative models rewrite meaning silently and break offline determinism, so perception packs remain strictly limited to bounded coordinate, widget, and formula recognition.
+- **Bundle model weights with Weavon.** Every user would download the weights, even for conversions that use no model.
+- **Allow prose generation or cloud calls in a perception pack.** Rewriting prose can change the meaning of a document. Cloud calls require a connection.

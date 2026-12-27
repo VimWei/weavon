@@ -1,6 +1,6 @@
 # 0012. Revisions and anchors
 
-Status. Accepted. Recorded on 2026-12-14, accepted on 2026-12-25. It binds the locators of [0002](0002-locators.md) to a revision of the source, aligns every wire field with `crates/weavon-core/src/revision.rs` and `crates/weavon-core/src/spine.rs`, and separates non-leaking redaction receipts from edit receipts. It changes no rule and no test vector of 0002.
+Status. Accepted. Recorded on 2026-12-14, accepted on 2026-12-25. This record binds the locators of [0002](0002-locators.md) to a source revision and defines separate receipts for edits and redactions. It changes no rule or test vector of 0002.
 
 ## Context
 
@@ -14,7 +14,10 @@ An identifier made from the content does not solve this problem. One such identi
 2. A different edit inserts a third copy of the clause above the two clauses.
 3. The program sends its edit for `HASH/2`. `HASH/2` now names the clause that was first. The text matches the hash, so the check passes, and the edit changes the wrong clause with no error.
 
-When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command and no MCP tool that edited a document at a locator. No output held a revision. `crates/weavon-core/src/revision.rs` and `crates/weavon-core/src/spine.rs` now implement `Revision`, `AnalysisId`, `Selection`, `AnchorHint`, `NativeAnchor`, `Receipt`, `EditChange`, `AddressMove`, and `Spine::resolve`. Each rule below binds that wire shape.
+When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edit` command and no MCP tool that edited a document at a locator. No output held a revision.
+
+The rules below define the contract for edits that use selections. The core types and their JSON output are in `crates/weavon-core/src/revision.rs` and `crates/weavon-core/src/spine.rs`. The `weavon edit` command for Office files writes the file without printing a core receipt.
+The [MCP edit tool](../MCP.md) returns its own result. With protocol version `2025-06-18`, the result has `schema` set to `"weavon.mcp.edit"`, `schema_version` set to `"1.0"`, and `untrusted` set to `true`. It includes `old_sha256`, `new_sha256`, `output_path`, `in_place`, `dry_run`, `changes`, and an optional `undo_path`.
 
 ## Decision
 
@@ -39,7 +42,7 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
    - `digest` is the `Sha256Digest` of the bytes of the file.
    - `analysis` is an `AnalysisId`. Two runs with the same `digest` and the same `analysis` give the same blocks, the same block numbers, and the same pages.
 
-2. `AnalysisId` holds `segmentation_version`, a string matching [0003](0003-stability.md), and an optional `fingerprint` (`Option<Sha256Digest>`). Live segmentation versions include `"docx-edit-1"` in `crates/weavon-docx/src/edit.rs`, `"office-edit-1"` in `crates/weavon-office/src/edit/types.rs`, and `"understand-3"` in `crates/weavon-understand/src/lib.rs`. On a format whose pages or blocks depend on extra settings, such as fonts, layout code, page settings, or an optical character recognition model, `fingerprint` records the SHA-256 digest of those settings. Programs compare `analysis` as a value and never parse `segmentation_version`.
+2. `AnalysisId` holds `segmentation_version`, the string defined in [0003](0003-stability.md), and an optional `fingerprint` (`Option<Sha256Digest>`). Examples include `"docx-edit-1"` in `crates/weavon-docx/src/edit.rs`, `"office-edit-1"` in `crates/weavon-office/src/edit/types.rs`, and `"understand-3"` in `crates/weavon-understand/src/lib.rs`. On a format whose pages or blocks depend on extra settings, such as fonts, layout code, page settings, or an optical character recognition model, `fingerprint` records the SHA-256 digest of those settings. Programs compare `analysis` as a value and never parse `segmentation_version`.
 3. In JSON (`Revision::json` in `crates/weavon-core/src/revision.rs`), a revision has the fields `source_id`, `digest`, and `analysis`, in that order. `digest` holds 64 lowercase hexadecimal digits. `analysis` is an object with `segmentation_version`, and `fingerprint` only when present.
 
    This example shows the `weavon-core` revision. The MCP `read` response uses `source`, `source_sha256`, and a string `analysis_id` for its revision.
@@ -71,9 +74,9 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
    }
    ```
 
-   `NativeAnchor` in `crates/weavon-core/src/spine.rs` constructs the anchors of rule 10 through validated constructors (`docx_paragraph`, `pptx_shape`, `html_id`, `epub_id`, and `xlsx_name`) and rejects empty or malformed values at construction time.
+   `NativeAnchor::docx_paragraph` and `NativeAnchor::pptx_shape` take numeric identifiers. The constructors `html_id`, `epub_id`, and `xlsx_name` validate their string arguments.
 
-5. In JSON, a selection nests its revision object and carries these fields.
+5. A structured selection in JSON has these fields. The Rust method `Spine::resolve` takes the optional anchor hint separately from the `Selection`.
 
    | Field | Required | JSON type | Content |
    | --- | --- | --- | --- |
@@ -87,8 +90,8 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 ### Positional locators
 
 7. The forms `pN`, `pN/bM`, `bM`, `hNUMBER`, and `SHEET/CELL:CELL` (and single-cell `SHEET/CELL`) are positional. A positional locator is valid only for the revision of its selection.
-8. Before Weavon reads or changes the place of a selection, `Spine::resolve` in `crates/weavon-core/src/spine.rs` compares the selection's revision against the revision of the current file. When `digest` or `analysis` differs from the selection, the locator is stale. Weavon refuses it with the error `E_ADDRESS_STALE`, by the diagnostics of [0011](0011-errors.md). The diagnostic has the `loc` of the locator, and its message names the expected and current SHA-256 digests and analyses. Rule 12 gives the one exception.
-9. On the command line, `--expect-sha256 HEX` supplies the expected `digest` of the source. When the command line gives no expected digest on a copy write, Weavon binds each locator to the revision that it reads at the start of the run, and the receipt of rule 21 names that revision. An MCP edit tool has no silent default for addressed or in-place edits. Block edits on `weavon mcp` require `expect_sha256` and `analysis_id`, and structured resolution tools require the full `revision` object inside each selection.
+8. `Spine::resolve` returns `E_LOCATOR_NOT_FOUND` if the revision or locator names another source, or if a current locator has no entry. A change to `digest` or `analysis` makes the locator stale. Unless rule 12 applies, Weavon returns `E_ADDRESS_STALE`. The [diagnostic](0011-errors.md) gives the locator in `loc` and names the expected and current digests and analyses.
+9. On the command line, `--expect-sha256 HEX` supplies the expected source digest. For a copy with no expected digest, Weavon binds each locator to the revision it reads at the start of the run. The receipt of rule 21 names that revision. An MCP text edit with `address` requires `expect_sha256` and `analysis_id`. An MCP DOCX edit takes neither `address` nor `analysis_id`. Structured resolution calls must include the full `revision` in each selection.
 
 ### Native anchors
 
@@ -104,7 +107,7 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 11. An anchor is a hint, not an address. `content_sha256` is the SHA-256 of the UTF-8 text that `weavon read` prints for the anchored part, in the revision where the program read it.
 12. When rule 8 finds a stale locator and the selection has an anchor hint, Weavon finds the anchor in the current file. Weavon computes the SHA-256 of the text of the anchored part and compares it with `content_sha256`. When they are equal, Weavon uses the anchored part, and the receipt gives its current locator. When they differ, Weavon refuses the selection with `E_ADDRESS_STALE`.
 13. When the anchor is missing in the current file, or when two or more parts have it, Weavon refuses the selection with `E_ADDRESS_STALE`. Weavon never uses the nearest part, the next part or the first match. For a duplicate anchor, the `secondary` items of the diagnostic give the locator of each candidate.
-14. When the locator is not stale and the selection has an anchor hint, the anchor must name the same part as the locator. When it names a different part, Weavon refuses the selection.
+14. For a current locator, the hint must identify the same part and match its text digest. For both current and relocated selections, any `expected_digest` must match the resolved text. A mismatch gives `E_ADDRESS_STALE`.
 
 ### DOCX pages
 
@@ -126,7 +129,7 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
     7. Read the source again at the path that the rename uses. A difference from step 1 gives `E_ADDRESS_STALE`.
     8. Rename the temporary file over the source in one atomic step.
     9. On Unix, sync the folder again by the rule of step 6, and release the lock. The undo copy stays. When this sync fails, the source already holds the result, and Weavon reports the error.
-21. Each edit returns a receipt, the root object `"weavon.receipt"` of [0003](0003-stability.md), implemented by `Receipt`, `EditChange`, and `AddressMove` in `crates/weavon-core/src/revision.rs`.
+21. A selection edit returns a `"weavon.receipt"` object. It follows the version rules of [0003](0003-stability.md). `crates/weavon-core/src/revision.rs` defines these types.
 
     ```rust
     pub struct Receipt {
@@ -156,7 +159,7 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
     | `changes` | Yes | array | One object per changed part in edit order, with `change` (`"replace"`, `"insert"`, or `"remove"`), `address`, and `before`, `after`, or both |
     | `moves` | Yes | array | One object per unchanged part whose locator shifted, with non-null `old` and `new` locators |
 
-    `Receipt::to_json` in `crates/weavon-core/src/revision.rs` serializes `schema`, `schema_version`, `base`, `result`, `changes`, and `moves` in that exact order on one line.
+    `Receipt::to_json` writes `schema`, `schema_version`, `base`, `result`, `changes`, and `moves` in that order on one line with a final newline.
 
     ```json
     {
@@ -185,13 +188,16 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
     }
     ```
 
-22. `changes` records every edited part with its content digests (`before`, `after`, or both), and `moves` records every unchanged part whose positional locator shifted. A deleted part appears as `{"change": "remove", "address": ..., "before": ...}` in `changes`. An inserted part appears as `{"change": "insert", "address": ..., "after": ...}` in `changes`. A replaced part appears as `{"change": "replace", "address": ..., "before": ..., "after": ...}` in `changes`. Each entry in `moves` carries both `old` in `base` and `new` in `result`. For example, inserting one block before block 12 of `notes.md` adds an `"insert"` entry for `notes.md#b12` in `changes` and `{"old": "notes.md#b12", "new": "notes.md#b13"}` in `moves`, plus one entry in `moves` for each later block. An address absent from `changes` and `moves` names the same unchanged part in both revisions.
+22. The receipt must list each changed part in `changes` and each unchanged part that shifted in `moves`. A replacement records the address in the base revision and both content digests. A removal records the base address and `before`. An insertion records the result address and `after`. Each move pairs `old` in the base with `new` in the result. An address absent from both lists names the same unchanged part in both revisions. In the example, the new block takes position 12 and the original block 12 moves to 13.
+
+    `Spine::diff_moves` identifies a move only when both revisions have a unique matching anchor, the text digest stays the same, and the position changes. A different file path alone does not count. For parts without unique anchors, the editor must track shifts as it applies the edit.
+
 23. Rules 19 and 20 bind each edit that takes a selection. `edit --fmt` takes no selection, so rule 15 of [0001](0001-commands.md) stays as it is for `edit --fmt --in-place`.
 
 ### Redaction receipts
 
-24. `redact` never emits `"weavon.receipt"`. [0008](0008-storage-modes.md) already forbids `EditOverlay` for `redact`, and `"weavon.receipt"` records `base.digest` and per-part `before` content digests (`EditChange::Removed` and `EditChange::Replaced`). On a known template, a raw input digest or a per-part `before` hash lets an attacker recover a redacted value by hashing candidate strings offline, and comparing raw input and output byte sizes leaks the exact removed byte length.
-25. Redaction emits its own versioned schema, `"weavon.redaction_receipt"` at version `"1.0"`. A shareable `"weavon.redaction_receipt"` must contain zero raw input digests (`base.digest`, `input_digest`, or `input_digest_sha256`), zero raw input byte sizes, and zero removed text or length counts. It must also contain zero per-target `before` or removed-content hashes, zero pre-redaction geometry, and zero free-text check detail strings.
+24. `redact` must never emit `"weavon.receipt"`. [0008](0008-storage-modes.md) forbids `EditOverlay` for redaction because it keeps the original bytes. An edit receipt would also expose digests of the input and the replaced or removed content. A reader who knows the template could test guesses against those digests. Input and output sizes can also reveal the length of removed text.
+25. This record defines `"weavon.redaction_receipt"` version `"1.0"` for sharing redaction results. It is separate from the `"weavon.redact"` report defined in [0003](0003-stability.md). A receipt must omit raw input digests and byte sizes, removed text and its length, per-target hashes of removed content, original geometry, and free-text check details.
     - The required fields are `schema`, `schema_version`, `weavon_version`, `output` (`format`, `digest_sha256`, `byte_size`, and `page_count` for PDFs), `profile`, `policy`, aggregate closed-enum `counts`, and machine-checked `verification`.
     - The optional fields are an opaque `job_id` and a caller-keyed `input_commitment_hmac_sha256`. The receipt never contains the secret key.
     - `verification` carries a closed three-state `verdict` (`"passed_width_safe"`, `"passed_layout_preserved_width_unsafe"`, or `"failed"`) and check items with closed-enum `detail_code` values and optional integer counts instead of free text.
@@ -228,6 +234,6 @@ When this record was written, on 2026-12-14, Weavon on `origin/main` had no `edi
 
 ## Not decided
 
-- **The default name of the copy.** The owner decides the path that an MCP edit tool writes when the call gives no output path.
+- **A shared default name for copies.** The MCP tool adds `.edited` before the extension or at the end of a name without an extension. This record does not require other tools to use that rule.
 - **A range form of `moves`.** An insert near the start of a long document gives one `AddressMove` for each later block. The owner decides if a later minor version adds a range form.
 - **Symbolic links and file modes.** The later records of [0001](0001-commands.md) name these questions for `--in-place`. This record does not decide them.
