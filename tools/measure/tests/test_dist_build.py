@@ -256,6 +256,18 @@ class PublishedBuild(unittest.TestCase):
                     for name in sorted(set(measured) - {"RUSTFLAGS"}):
                         self.assertEqual(build.env.get(name), measured[name], name)
 
+    def test_the_library_flags_keep_the_static_runtime_and_leave_delay_loading_to_the_cli(self):
+        flags = dist_build.library_rustflags("x86_64-pc-windows-msvc", {}).split()
+        for flag in ("-Ctarget-feature=+crt-static", "-Clink-arg=/OPT:ICF=5", "-Clink-arg=/DEBUG:NONE"):
+            self.assertIn(flag, flags)
+        self.assertNotIn("-Clink-arg=/DELAYLOAD:ws2_32.dll", flags)
+        self.assertNotIn("-Clink-arg=delayimp.lib", flags)
+        arm = dist_build.library_rustflags("aarch64-apple-darwin", {}).split()
+        self.assertIn("-Cllvm-args=-machine-outliner-reruns=1", arm)
+        self.assertNotIn("-Zlocation-detail=none", arm)
+        wasm = dist_build.library_rustflags("wasm32-unknown-unknown", {"CARGO_HOME": "cargo"})
+        self.assertEqual(wasm, f"--remap-path-prefix=cargo/registry/src/= --remap-path-prefix={ROOT}=w")
+
     def test_no_workflow_builds_the_program_without_the_recipe(self) -> None:
         own = re.compile(r"cargo (?:build|rustc)\b.*--profile dist\s.*-p weavon-cli\b")
         self.assertRegex('cargo build --locked --profile dist --target "$TARGET" -p weavon-cli --bin weavon', own)

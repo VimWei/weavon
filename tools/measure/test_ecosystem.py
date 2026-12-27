@@ -1190,8 +1190,9 @@ def c_abi_builds(workflow: dict) -> dict[str, list[tuple[str, dict, str]]]:
 def c_abi_build(env: dict, script: str) -> list[str]:
     """Runs a step up to its weavon-c build and returns the cargo arguments and the build variables."""
     stub = 'cargo() { printf "arg %s\\n" "$@"; env; }\n'
+    stub += 'python() { "$PYTHON" "$@"; }\n'
     script = stub + script[: C_ABI_BUILD.search(script).end()]
-    fixed = {"PATH": os.environ["PATH"], "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
+    fixed = {"PATH": os.environ["PATH"], "PYTHON": sys.executable, "HOME": "/home/runner", "GITHUB_WORKSPACE": "/work"}
     result = subprocess.run(["bash", "-e", "-c", script], env={**fixed, **env}, cwd=ROOT, capture_output=True, text=True, check=True)
     lines = result.stdout.splitlines()
     return [line for line in lines if line.startswith("arg ")] + sorted(filter(BUILD_VARIABLE.match, lines))
@@ -1240,10 +1241,10 @@ class CAbiFlagsTest(unittest.TestCase):
             return edit
 
         changes = {
-            "outliner flag": (edit_scripts(" -Cllvm-args=-machine-outliner-reruns=1", ""), "aarch64-apple-darwin"),
+            "outliner flag": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/-Cllvm-args=-machine-outliner-reruns=1/}"'), "aarch64-apple-darwin"),
             "feature": (edit_scripts("-p weavon-c", "-p weavon-c --features x"), "x86_64-unknown-linux-gnu"),
             "profile": (edit_scripts("--profile dist-lib", "--profile dist"), "x86_64-pc-windows-msvc"),
-            "static CRT": (edit_scripts("+crt-static", "-crt-static"), "x86_64-pc-windows-msvc"),
+            "static CRT": (edit_scripts("export RUSTFLAGS", 'export RUSTFLAGS="${RUSTFLAGS/+crt-static/-crt-static}"'), "x86_64-pc-windows-msvc"),
             "deployment target": (edit_scripts("TARGET=13.0", "TARGET=14.0"), "x86_64-apple-darwin"),
             "workflow variable": (without_zopfli, "aarch64-unknown-linux-gnu"),
         }
