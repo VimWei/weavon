@@ -32,8 +32,8 @@
 use std::collections::BTreeMap;
 use weavon_core::shared::IntoText;
 
-use weavon_core::shared::is_scheme_url as is_url;
-use weavon_core::{Error, Host, PathKind, did_you_mean};
+use weavon_core::shared::{is_data_uri, is_scheme_url};
+use weavon_core::{CompatMode, Error, Host, LocalResource, PathKind, did_you_mean};
 use weavon_yaml::{Kind, Node, Value};
 
 use crate::lint::RuleLevel;
@@ -736,7 +736,12 @@ fn parse_project_text(
 fn resolve_paths(extended: &mut ExtendedConfig, dir: &str, host: &mut dyn Host) {
     let config = &mut extended.base;
     let resolve = |value: &mut String| {
-        if !value.is_empty() && value != "-" && !is_absolute_path(value) && !is_url(value) {
+        let is_file_uri = matches!(
+            weavon_core::local_resource(value, CompatMode::Native),
+            LocalResource::FileUri { .. } | LocalResource::InvalidFileUri
+        );
+        let is_url = is_scheme_url(value) || is_data_uri(value) || is_file_uri;
+        if !value.is_empty() && value != "-" && !is_absolute_path(value) && !is_url {
             *value = join_path(dir, value);
         }
     };

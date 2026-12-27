@@ -89,8 +89,8 @@ use links::{
 };
 use output_plan::{OutputPlanner, begin_book_record, plan_target_outputs};
 use paths::{
-    check_metadata_css, metadata_css_key, normalized_css, resolve_metadata_css,
-    validate_book_input_paths,
+    check_metadata_css, ensure_project_file, is_remote, metadata_css_key, normalized_css,
+    resolve_metadata_css, validate_book_input_paths, validate_project_paths,
 };
 pub(super) use paths::{ensure_within_root, resolve_real_path};
 use target_steps::{BookFilters, expand_target_figures};
@@ -220,6 +220,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     {
         apply_book_trust_policy(loaded.clone())?;
     }
+    let project_dir = loaded
+        .as_ref()
+        .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
+        .unwrap_or_else(|| ".".to_owned());
+    let canonical_project_root = resolve_real_path(Path::new(&project_dir))
+        .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
     let output_file_arg = arguments.iter().take_while(|arg| *arg != "--").find(|arg| {
         *arg == "-o"
             || *arg == "--output"
@@ -227,7 +233,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             || (arg.starts_with("-o") && !arg.starts_with("--"))
     });
     if let Some(arg) = output_file_arg {
-        return join::run(arg, arguments, &cli, loaded);
+        return join::run(arg, arguments, &cli, loaded, &canonical_project_root);
     }
     let forwarded_args: Vec<String> = {
         let mut out = Vec::with_capacity(arguments.len());
@@ -245,10 +251,6 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         }
         out
     };
-    let project_dir = loaded
-        .as_ref()
-        .map(|loaded| crate::native::config::parent_folder(&loaded.file.path))
-        .unwrap_or_else(|| ".".to_owned());
     let has_config = loaded.is_some();
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
     match crate::native_settings(
@@ -258,14 +260,13 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         weavon::NativeHost.as_dyn(),
     )? {
         crate::NativeRun::Exit(code) => Ok(code),
-        crate::NativeRun::Convert(mut settings, positional) => {
+        crate::NativeRun::Convert(mut settings, positional, paths) => {
             settings.native.json = json;
             if settings.native.output_dir.is_none() {
                 settings.native.output_dir = Some("dist".to_owned());
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
-            let canonical_project_root = resolve_real_path(Path::new(&project_dir))
-                .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
+            validate_project_paths(&canonical_project_root, &paths)?;
             if cli.output_dir.is_none() {
                 ensure_within_root(
                     &canonical_project_root,
@@ -285,6 +286,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 cli.clean_output,
                 cli.force,
                 has_config.then_some(canonical_project_root),
+                !paths.inputs.is_empty(),
             )
         }
     }

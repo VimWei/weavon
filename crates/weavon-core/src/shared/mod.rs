@@ -19,7 +19,7 @@
 //! - Inline builders and views: [`words_to_inlines`], [`ascii_words_to_inlines`],
 //!   [`drain_trimmed_exact`], [`block_kind_name`].
 //! - Text parsers: [`read_as_int`], [`normalize_line_endings`], [`parse_a1_range`].
-//! - URL tests: [`is_scheme_url`], [`is_non_local_url`].
+//! - URL tests: [`is_scheme_url`], [`is_data_uri`], [`is_non_local_url`].
 //! - The time of archive formats: [`archive_timestamp`].
 //! - The length of an image attribute: [`Dimension`], [`Unit`], [`show_fixed`].
 //! - A hasher with a fixed seed and its maps: [`FxHasher`], [`FastHashMap`], [`FastHashSet`].
@@ -94,7 +94,7 @@ pub use md5::md5_parts;
 pub use inlines::{ascii_words_to_inlines, block_kind_name, drain_trimmed_exact, words_to_inlines};
 pub use lang::Bcp47Lang;
 pub use nfc::{canonical_decomposition, combining_class, is_nfc_quick, nfc, nfc_with_spans};
-pub use schemes::{is_non_local_url, is_scheme_url, is_uri_scheme};
+pub use schemes::{is_data_uri, is_non_local_url, is_scheme_url, is_uri_scheme};
 pub use text::{
     has_byte, normalize_line_endings, parse_a1_range, parse_roman_numeral, read_as_int, stringify,
     stringify_blocks, stringify_meta,

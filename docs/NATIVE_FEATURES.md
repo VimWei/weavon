@@ -452,9 +452,9 @@ weavon build docs/ --profile web
 weavon --print-config --profile pdf
 ```
 
-When you omit input files, Weavon uses `input-files` or `input-file` from the project or profile. Files on the command line or in a defaults file supplied with `-d` take precedence. Pass `-` to read standard input. Only `weavon build` uses `chapters`. A book build uses `input-files` if you omit both `chapters` and command-line inputs.
+When you omit input files, Weavon uses `input-files` or `input-file` from the project or profile. Files on the command line or in a defaults file supplied with `-d` take precedence, and `input-files: []` in that defaults file selects standard input. With `--ignore-args`, Weavon uses the project inputs instead of the files on the command line. Pass `-` to read standard input. Only `weavon build` uses `chapters`. A book build uses `input-files` if you omit both `chapters` and command-line inputs.
 
-Set `epub-cover-image` to a cover image and `epub-fonts` to a list of font files. You can also use `epub-embed-font` for a font. These settings apply to EPUB conversions and EPUB book targets. The input, cover, and font paths start at the folder of `weavon.yaml` and need [trust](#trust-boundary-and-weavon-trust).
+Set `epub-cover-image` to a cover image and `epub-fonts` to a list of font files. You can also use `epub-embed-font` for a font. These settings apply to EPUB conversions and EPUB book targets. The input, cover, and font paths start at the folder of `weavon.yaml` and need [trust](#trust-boundary-and-weavon-trust). The cover and the fonts can also be `data:` URIs. `weavon build` accepts only files inside the project folder for these keys, so it refuses a URL, `-`, and a link to a file outside that folder.
 
 ### Supported `weavon.yaml` keys
 

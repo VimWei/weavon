@@ -439,6 +439,7 @@ fn a_multi_target_project_applies_to_a_conversion_only_for_its_usable_inputs() {
     work.write("ch.md", "*Chapter*\n");
     work.write("other.md", "*Other*\n");
     work.write("inputs.yaml", "input-files: [other.md]\n");
+    work.write("empty.yaml", "input-files: []\n");
     work.write("ignore.yaml", "ignore-args: true\n");
     let html = |text: &str| format!("<p><em>{text}</em></p>\n");
     let run = work.run(&[], "*Stdin*\n");
@@ -457,11 +458,15 @@ fn a_multi_target_project_applies_to_a_conversion_only_for_its_usable_inputs() {
             "{args:?}"
         );
     }
-    for args in [&["other.md"][..], &["-d", "inputs.yaml"]] {
+    for (args, text) in [
+        (&["other.md"][..], "Other"),
+        (&["-d", "inputs.yaml"], "Other"),
+        (&["-d", "empty.yaml"], "Stdin"),
+    ] {
         let run = work.run(args, "*Stdin*\n");
         assert_eq!(
             (run.stdout, run.stderr.as_str()),
-            (html("Other"), ""),
+            (html(text), ""),
             "{args:?}"
         );
     }
@@ -706,5 +711,18 @@ fn a_build_refuses_urls_and_standard_input_the_same_from_each_folder() {
                 "{yaml}"
             );
         }
+    }
+    for (value, key) in [
+        ("-", "template"),
+        ("-", "bibliography"),
+        ("http://127.0.0.1:9/a", "template"),
+        ("data:text/html,a", "template"),
+    ] {
+        let yaml = format!("chapters: [ch.md]\ntargets: [html]\n{key}: '{value}'\n");
+        work.write("proj/weavon.yaml", &yaml);
+        let inside = build_in(&work, "proj", &[]);
+        let above = build_in(&work, ".", &[]);
+        assert_eq!(inside.code, 6, "{yaml}: {}", inside.stderr);
+        assert_eq!(inside.stderr, above.stderr, "{yaml}");
     }
 }
