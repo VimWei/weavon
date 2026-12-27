@@ -13,11 +13,11 @@
     "reason": "I-SIZE-01. Each raised budget is 32,768 bytes above the size that the v0.3.3 release build measured. The budgets of all 7 release targets now include the parity with Pandoc 3.15. The Windows binary also contains the static CRT, so it does not need VCRUNTIME140.dll. The macOS budgets leave room for the 16 KiB page alignment of the binaries that the macos-15 runners link"
   },
   "goal_from": "0.4.0",
-  "reference_from": "0.4.0",
+  "reference_from": "0.5.0",
   "reference_record": "benchmarks/results/size-reference/4aad83e-macos-arm64.json",
   "measured_record": "benchmarks/results/3960483-macos-arm64.json",
   "targets": {
-    "aarch64-apple-darwin": {"budget": {"default": 11364848, "next": 11364848}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
+    "aarch64-apple-darwin": {"budget": {"default": 11364848, "next": 11364848}, "goal": 10000000, "reference": 8979200, "issue": "I-SIZE-01"},
     "x86_64-apple-darwin": {"budget": {"default": 15917456, "next": 15917456}, "goal": 15500000, "reference": 11821952, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-gnu": {"budget": {"default": 12223248, "next": 12223248}, "goal": 12300000, "reference": 9195640, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-musl": {"budget": {"default": 12070496, "next": 12070496}, "goal": 12100000, "reference": 9076176, "issue": "I-SIZE-01"},
