@@ -17,7 +17,7 @@ use weavon::os_path::{decode, encode};
 /// An input that does not exist, or no input, gives [`Error::Option`]. A
 /// failed file does not give an error: it gives exit code 1.
 pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> weavon::Result<i32> {
-    run_conversion_batch_inner(settings, inputs, false, false, None).map_err(Into::into)
+    run_conversion_batch_inner(settings, inputs, false, false, None, false).map_err(Into::into)
 }
 
 pub(super) fn run_conversion_batch_inner(
@@ -26,6 +26,7 @@ pub(super) fn run_conversion_batch_inner(
     clean_output: bool,
     force: bool,
     project_root: Option<PathBuf>,
+    has_project_inputs: bool,
 ) -> Result<i32> {
     let json = settings.native.json;
     refuse_single_output_options(&settings)?;
@@ -34,9 +35,7 @@ pub(super) fn run_conversion_batch_inner(
     let folder = decode(&output_dir);
     let approved_output_root = resolve_real_path(&folder)
         .map_err(|error| crate::io_error(&output_dir, "canonicalize", &error))?;
-    let mut all_inputs = settings.input_files.clone().unwrap_or_default();
-    all_inputs.extend(inputs);
-    let inputs = all_inputs;
+    let inputs = crate::convert::input_files(&settings, inputs);
     let to = settings.to.clone().unwrap_or_else(|| "html".to_owned());
     let format = crate::convert::native_format_spec(&to)
         .unwrap_or_else(|| FormatSpec::parse(&to))
@@ -45,6 +44,11 @@ pub(super) fn run_conversion_batch_inner(
     let lock = BuildLock::take(&approved_output_root, &output_dir, json)?;
     recover_interrupted_build(&approved_output_root, lock.state());
     let jobs = expand_inputs(&inputs, &folder, extension, force)?;
+    if has_project_inputs && let Some(root) = &project_root {
+        for job in &jobs {
+            ensure_project_file(root, "input-files", &job.input)?;
+        }
+    }
     if jobs.is_empty() {
         return Err(opt_err!(
             "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build ."
@@ -464,6 +468,7 @@ fn convert_one(
     let mut sources = weavon::SourceMap::default();
     let mut file_settings = settings.clone();
     file_settings.input_files = None;
+    file_settings.ignore_args = false;
     file_settings.output_file = Some(output.to_owned());
     file_settings.to = Some(to.to_owned());
     file_settings.native.output_dir = None;

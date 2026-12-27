@@ -31,7 +31,9 @@ pub(crate) use ast_cache::{finalize_recorded_deps, record_host_reads};
 pub use depfile::Depfile;
 #[cfg(feature = "lua")]
 pub(crate) use depfile::active as active_depfile;
-pub(crate) use input::{check_utf8, native_format_spec, read_stdin_limited, utf8_decoding_error};
+pub(crate) use input::{
+    check_utf8, input_files, native_format_spec, read_stdin_limited, utf8_decoding_error,
+};
 pub use input::{decode, expand_tabs};
 pub use join::JoinInputs;
 pub(crate) use join::image_document;
@@ -73,8 +75,8 @@ use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
-    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files, input_path,
-    read_inputs, reader_options,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_path, read_inputs,
+    reader_options,
 };
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,

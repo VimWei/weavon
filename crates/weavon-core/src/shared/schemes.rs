@@ -4,7 +4,8 @@
 //! Every scheme except `gemini` is also in the 267-scheme list of
 //! `commonmark-extensions` 0.2.7.3 (`RebaseRelativePaths.hs`).
 //!
-//! The file also holds the URL tests [`is_scheme_url`] and [`is_non_local_url`].
+//! The file also holds the URL tests [`is_scheme_url`], [`is_data_uri`] and
+//! [`is_non_local_url`].
 
 use super::packed::front_coded_contains;
 
@@ -43,6 +44,15 @@ pub fn is_scheme_url(value: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
+}
+
+/// Returns `true` for a `data:` URI, for example `data:image/png;base64,AA==`.
+/// A file name such as `data:notes.md` has no comma, so it is not a URI.
+pub fn is_data_uri(value: &str) -> bool {
+    value
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        && value.contains(',')
 }
 
 #[cfg(test)]

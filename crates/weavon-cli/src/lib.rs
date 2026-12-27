@@ -777,7 +777,7 @@ fn run_native_with_origin(
     )?;
     match run {
         NativeRun::Exit(code) => Ok(code),
-        NativeRun::Convert(mut settings, positional) => {
+        NativeRun::Convert(mut settings, positional, _) => {
             subcommands::extract::use_installed_ocr();
             settings.native.json = json;
             convert::native_steps::set_machine_format(settings.native.diagnostics);
@@ -798,8 +798,9 @@ fn run_native_with_origin(
 pub(crate) enum NativeRun {
     /// An information command or `--print-config` ran.
     Exit(i32),
-    /// The settings and the positional arguments of a conversion.
-    Convert(Box<Settings>, Vec<String>),
+    /// The settings and the positional arguments of a conversion, and the
+    /// paths of `weavon.yaml` that it uses.
+    Convert(Box<Settings>, Vec<String>, native::config::ProjectPaths),
 }
 
 /// Applies the native options, `weavon.yaml` and the other options of a
@@ -834,7 +835,11 @@ fn native_settings_with_origin(
         run_info(&cli::InfoCommand::HelpAll, program, &base)?;
         return Ok((NativeRun::Exit(0), false));
     }
-    let applied = native::config::select(project, &base.native, &parsed, host)?;
+    let native::config::Selected {
+        applied,
+        only_for_its_inputs,
+        has_only_chapters,
+    } = native::config::select(project, &base.native, &parsed, host)?;
     let plain = applied.as_ref().map(|_| base.clone());
     let mut config_to = None;
     let mut include_root = None;
@@ -881,9 +886,12 @@ fn native_settings_with_origin(
             .or(formats.first());
         settings.to = config_to.resolve(output_format.copied());
     }
-    // A defaults file can turn on the sandbox. The project file then does
-    // not apply.
-    let config = if settings.sandbox && config.is_some() {
+    // A defaults file can turn on the sandbox or give other inputs. The
+    // project file then does not apply.
+    let has_no_inputs =
+        settings.input_files.is_none() && (parsed.positional.is_empty() || settings.ignore_args);
+    let is_refused = settings.sandbox || only_for_its_inputs && !has_no_inputs;
+    let config = if is_refused && config.is_some() {
         if let Some(plain) = plain {
             (settings, command) = apply_actions(&parsed, plain, &mut env)?;
         }
@@ -912,6 +920,30 @@ fn native_settings_with_origin(
         run_info(&command, program, &settings)?;
         return Ok((NativeRun::Exit(0), false));
     }
+    let mut paths = native::config::ProjectPaths::default();
+    if let Some(project) = &config {
+        paths.epub_fonts.clone_from(&project.epub_fonts);
+        let cover_overridden = parsed.actions.iter().any(|action| match action.opt {
+            opts::Opt::EpubCoverImage => true,
+            opts::Opt::Defaults => settings.epub_cover_image != project.epub_cover_image,
+            _ => false,
+        });
+        if !cover_overridden {
+            paths.epub_cover_image.clone_from(&project.epub_cover_image);
+        }
+    }
+    if has_no_inputs {
+        if let Some(project) = &config
+            && !project.input_files.is_empty()
+        {
+            settings.input_files = Some(project.input_files.clone());
+            paths.inputs.clone_from(&project.input_files);
+        } else if has_only_chapters && !settings.native.print_config && !settings.sandbox {
+            native::config::warn(cold!(
+                "Only 'weavon build' uses 'chapters'. Pass input files or set 'input-files' in weavon.yaml to convert them."
+            ));
+        }
+    }
     if settings.native.print_config {
         write_stdout(native::config::print(config, &parsed, &settings).as_bytes())?;
         return Ok((NativeRun::Exit(0), false));
@@ -919,7 +951,7 @@ fn native_settings_with_origin(
     let after_separator = parsed.first_positional_after_separator;
     set_sandbox_walk(settings.sandbox);
     Ok((
-        NativeRun::Convert(Box::new(settings), parsed.positional),
+        NativeRun::Convert(Box::new(settings), parsed.positional, paths),
         after_separator,
     ))
 }
