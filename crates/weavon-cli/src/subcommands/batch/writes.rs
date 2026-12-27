@@ -198,3 +198,21 @@ pub(in crate::subcommands) fn stop_for_test(variable: &str) {
     #[cfg(not(debug_assertions))]
     let _ = variable;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_publish_preserves_the_previous_file() {
+        let root = std::env::temp_dir().join(format!("weavon-publish-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let target = root.join("page.html");
+        std::fs::write(&target, b"previous").unwrap();
+        let staged = stage_output(&target, b"new").unwrap();
+        remove_temporary_files(&root, false);
+        assert!(publish(staged).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), b"previous");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
