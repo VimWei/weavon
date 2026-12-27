@@ -461,7 +461,7 @@ fn recreating_an_output_keeps_transitive_dependencies_in_the_receipt() -> Result
     work.write("docs/snippet.txt", "other\n")?;
     work.run(&args, 0)?;
     assert_eq!(
-        fs::read_to_string(page)?,
+        fs::read_to_string(page)?.replace("\r\n", "\n"),
         "<h1 id=\"hello\">Hello</h1>\n<p>other</p>\n"
     );
     Ok(())
