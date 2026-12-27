@@ -180,7 +180,7 @@ Terminal viewers such as `clview` need fast startup and predictable memory so op
 Pick the output representation that fits your terminal renderer.
 
 - **Pandoc JSON AST (`-t json`).** Parse once with Weavon and render headings, tables, code blocks, and inline styles directly to ANSI escape sequences in your viewer.
-- **Plain text (`-t plain`) or ANSI writer.** Use `-t plain --columns=80` for quick pager previews or pipe into a custom Lua writer (`-t ansi.lua`) when you want styled terminal output without maintaining a separate parser.
+- **Plain text or ANSI.** Use `-t plain --columns=80` for a pager or `-t ansi` for colors and links. Native text output shows control characters and bidirectional overrides as visible symbols on a terminal. Files and pipes keep the original text. The native ANSI writer also cleans document text and link targets in files and pipes. Raw `{=ansi}` accepts only SGR styling codes and resets styles at block boundaries. `--compat=pandoc` keeps Pandoc's output.
 - **Clean HTML (`-t html`).** Useful when your viewer wraps an HTML-to-terminal renderer or supports Sixel or Kitty image layouts.
 
 ```sh
