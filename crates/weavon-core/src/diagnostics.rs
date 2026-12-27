@@ -933,6 +933,22 @@ error[io]: cannot read \"a\\b\"\n\u{2401}
     }
 
     #[test]
+    fn terminal_output_replaces_bidi_controls_and_keeps_rtl_text() {
+        for c in ['\u{61c}', '\u{200e}', '\u{200f}']
+            .into_iter()
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+        {
+            let input = format!("שלום{c}سلام\n\t");
+            assert_eq!(terminal_text(&input), "שלום�سلام\n\t");
+            assert_eq!(
+                &*terminal_bytes(input.as_bytes()),
+                "שלום�سلام\n\t".as_bytes()
+            );
+        }
+    }
+
+    #[test]
     fn the_bytes_of_a_stream_show_each_control_character_as_a_picture() {
         let mut controls = Vec::new();
         let mut pictures = String::new();
