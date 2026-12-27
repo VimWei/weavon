@@ -52,7 +52,12 @@ impl FontIndex {
             put_str(&mut out, root);
             out.extend_from_slice(&(*depth as u64).to_le_bytes());
         }
-        out.extend_from_slice(&self.fingerprint.to_le_bytes());
+        put_u32(&mut out, self.watched.len() as u32);
+        for stamp in &self.watched {
+            put_str(&mut out, &stamp.path);
+            out.extend_from_slice(&stamp.mtime_sec.to_le_bytes());
+            put_u32(&mut out, stamp.mtime_nsec);
+        }
         put_u32(&mut out, self.paths.len() as u32);
         for path in &self.paths {
             put_str(&mut out, path);
@@ -101,7 +106,18 @@ impl FontIndex {
                 usize::try_from(take_u64(&mut cur)?).ok()?,
             ));
         }
-        let fingerprint = take_u64(&mut cur)?;
+        let watched_count = take_u32(&mut cur)? as usize;
+        if watched_count > 69_632 {
+            return None;
+        }
+        let mut watched = Vec::with_capacity(watched_count);
+        for _ in 0..watched_count {
+            watched.push(PathStamp {
+                path: take_str(&mut cur)?,
+                mtime_sec: i64::from_le_bytes(take_bytes(&mut cur, 8)?.try_into().ok()?),
+                mtime_nsec: take_u32(&mut cur)?,
+            });
+        }
         let path_count = take_u32(&mut cur)? as usize;
         if path_count > 65_536 {
             return None;
@@ -169,7 +185,7 @@ impl FontIndex {
         }
         Some(Self {
             roots,
-            fingerprint,
+            watched,
             paths,
             faces,
         })
