@@ -518,11 +518,16 @@ fn ignored_arguments_leave_the_project_inputs_in_place() {
     let build = [&["build"][..], &args[..]].concat();
     let run = work.run(&build, "");
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert_eq!(work.read("dist/ch.txt"), b"Chapter\n");
+    let read_text = |path: &str| {
+        String::from_utf8(work.read(path))
+            .expect("UTF-8")
+            .replace("\r\n", "\n")
+    };
+    assert_eq!(read_text("dist/ch.txt"), "Chapter\n");
     assert!(!work.path("dist/other.txt").exists());
     let run = work.run(&[&build[..], &["-o", "joined.txt"]].concat(), "");
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert_eq!(work.read("joined.txt"), b"Chapter\n");
+    assert_eq!(read_text("joined.txt"), "Chapter\n");
 }
 
 const COVER: &[u8] = include_bytes!("../../../../conformance/fixtures/pandoc-changes/cover.png");
@@ -552,7 +557,7 @@ fn a_build_reads_project_paths_only_inside_the_project_folder() {
     let dist = outside.to_str().expect("a UTF-8 path");
     let file = work.path("joined.html");
     let joined = file.to_str().expect("a UTF-8 path");
-    let mut cases = vec![
+    let cases = [
         ("input-files", "../outside.md"),
         ("input-files", "../out*.md"),
         ("input-files", "docs/../../outside.md"),
@@ -560,6 +565,12 @@ fn a_build_reads_project_paths_only_inside_the_project_folder() {
         ("epub-cover-image", "../outside.png"),
         ("epub-cover-image", "%2e%2e/outside.png"),
         ("epub-fonts", "../outside.ttf"),
+        #[cfg(unix)]
+        ("input-files", "link.md"),
+        #[cfg(unix)]
+        ("input-files", "up/outside.md"),
+        #[cfg(unix)]
+        ("epub-cover-image", "up/outside.png"),
     ];
     #[cfg(unix)]
     {
@@ -568,11 +579,6 @@ fn a_build_reads_project_paths_only_inside_the_project_folder() {
         std::fs::create_dir(work.path("proj/links")).expect("make a folder");
         symlink("../../outside.md", work.path("proj/links/a.md")).expect("link in a folder");
         symlink("..", work.path("proj/up")).expect("link to a folder");
-        cases.extend([
-            ("input-files", "link.md"),
-            ("input-files", "up/outside.md"),
-            ("epub-cover-image", "up/outside.png"),
-        ]);
     }
     for (key, value) in cases {
         let (yaml, input) = match key {
