@@ -8,7 +8,8 @@ use weavon_core::byte_source::SliceSource;
 use crate::cursor::Cursor;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
-use crate::object::{Dict, Name, ObjRef, Object};
+use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::raw::RawObject;
 use crate::revision::AnomalyKind;
 use crate::syntax::{ParsePolicy, Token};
 
@@ -26,6 +27,55 @@ pub(crate) enum Parsed {
 /// [`CosError::Malformed`] when `bytes` do not start with one object, or
 /// [`CosError::Limit`] when the object passes a limit.
 pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
+    parse(bytes, limits)
+}
+
+/// Reads a direct object with every dictionary entry and the original
+/// spelling of each number. The same limits and trailing byte rules apply
+/// as for [`parse_object`]. A number need not fit in a machine type.
+///
+/// # Errors
+///
+/// The errors of [`parse_object`]. In repair mode a numeric word must
+/// still be a complete number.
+pub fn parse_raw_object(bytes: &[u8], limits: &CosLimits) -> Result<RawObject> {
+    parse(bytes, limits)
+}
+
+/// Reads one object starting at `offset`, skipping space and comments.
+/// Returns the object and the offset just past it, before any trailing
+/// space, comments or keywords.
+///
+/// # Errors
+///
+/// The errors of [`parse_object`] for the object at `offset`.
+pub fn parse_object_at(bytes: &[u8], offset: usize, limits: &CosLimits) -> Result<(Object, usize)> {
+    parse_at(bytes, offset, limits)
+}
+
+/// Reads one object as [`parse_object_at`] does, keeping every dictionary
+/// entry and the original spelling of each number. Use this after an
+/// indirect object header or a `trailer` keyword.
+///
+/// # Errors
+///
+/// The errors of [`parse_raw_object`] for the object at `offset`.
+pub fn parse_raw_object_at(
+    bytes: &[u8],
+    offset: usize,
+    limits: &CosLimits,
+) -> Result<(RawObject, usize)> {
+    parse_at(bytes, offset, limits)
+}
+
+fn parse_at<T: Build>(bytes: &[u8], offset: usize, limits: &CosLimits) -> Result<(T, usize)> {
+    let src = SliceSource(bytes);
+    let mut cur = Cursor::new(&src, offset as u64, limits);
+    let object = Parser::new(&mut cur).object(0)?;
+    Ok((object, cur.pos() as usize))
+}
+
+fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
     let src = SliceSource(bytes);
     let mut cur = Cursor::new(&src, 0, limits);
     let object = Parser::new(&mut cur).object(0)?;
@@ -116,6 +166,40 @@ fn object_ref(num: i64, generation: i64, policy: ParsePolicy) -> Option<ObjRef> 
     ))
 }
 
+pub(crate) trait Build: Sized {
+    const NULL: Self;
+    const BOOL: fn(bool) -> Self;
+    const NAME: fn(Name) -> Self;
+    const STRING: fn(PdfString) -> Self;
+    const ARRAY: fn(Vec<Self>) -> Self;
+    const REF: fn(ObjRef) -> Self;
+
+    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>>;
+    fn dict(entries: Vec<(Name, Self)>) -> Self;
+    fn number(cur: &Cursor<'_>, value: Object) -> Result<Self>;
+}
+
+impl Build for Object {
+    const NULL: Self = Self::Null;
+    const BOOL: fn(bool) -> Self = Self::Bool;
+    const NAME: fn(Name) -> Self = Self::Name;
+    const STRING: fn(PdfString) -> Self = Self::String;
+    const ARRAY: fn(Vec<Self>) -> Self = Self::Array;
+    const REF: fn(ObjRef) -> Self = Self::Ref;
+
+    fn next(cur: &mut Cursor<'_>) -> Result<Option<Token<'static>>> {
+        cur.next_token()
+    }
+
+    fn dict(entries: Vec<(Name, Self)>) -> Self {
+        Self::Dict(entries.into_iter().collect())
+    }
+
+    fn number(_: &Cursor<'_>, value: Object) -> Result<Self> {
+        Ok(value)
+    }
+}
+
 pub(crate) struct Parser<'c, 'a> {
     cur: &'c mut Cursor<'a>,
     limits: &'a CosLimits,
@@ -132,9 +216,9 @@ impl<'c, 'a> Parser<'c, 'a> {
         }
     }
 
-    pub(crate) fn object(&mut self, depth: usize) -> Result<Object> {
+    pub(crate) fn object<T: Build>(&mut self, depth: usize) -> Result<T> {
         let start = self.cur.pos();
-        match self.cur.next_token()? {
+        match T::next(self.cur)? {
             Some(token) => self.value(token, start, depth),
             None => Err(CosError::malformed(
                 start,
@@ -143,35 +227,36 @@ impl<'c, 'a> Parser<'c, 'a> {
         }
     }
 
-    fn value(&mut self, token: Token<'_>, start: u64, depth: usize) -> Result<Object> {
+    fn value<T: Build>(&mut self, token: Token<'_>, start: u64, depth: usize) -> Result<T> {
         Ok(match token {
             Token::Int(value) => self.int_or_ref(value)?,
-            Token::Real(value) => Object::Real(value),
-            Token::Name(name) => Object::Name(name),
-            Token::String(string) => Object::String(string),
+            Token::Real(value) => T::number(self.cur, Object::Real(value))?,
+            Token::Name(name) => T::NAME(name),
+            Token::String(string) => T::STRING(string),
             Token::ArrayOpen => self.array(depth + 1)?,
-            Token::DictOpen => Object::Dict(self.dict(depth + 1)?),
-            Token::Keyword(b"true") => Object::Bool(true),
-            Token::Keyword(b"false") => Object::Bool(false),
-            Token::Keyword(b"null") => Object::Null,
+            Token::DictOpen => self.dict(depth + 1)?,
+            Token::Keyword(b"true") => T::BOOL(true),
+            Token::Keyword(b"false") => T::BOOL(false),
+            Token::Keyword(b"null") => T::NULL,
             _ => return Err(CosError::malformed(start, "a token that starts no object")),
         })
     }
 
-    fn int_or_ref(&mut self, num: i64) -> Result<Object> {
+    fn int_or_ref<T: Build>(&mut self, num: i64) -> Result<T> {
+        let number = T::number(self.cur, Object::Int(num))?;
         let after = self.cur.mark();
-        if let Some(Token::Int(generation)) = self.lookahead()?
-            && let Some(Token::Keyword(b"R")) = self.lookahead()?
+        if let Some(Token::Int(generation)) = self.lookahead::<T>()?
+            && let Some(Token::Keyword(b"R")) = self.lookahead::<T>()?
             && let Some(r) = object_ref(num, generation, self.limits.policy)
         {
-            return Ok(Object::Ref(r));
+            return Ok(T::REF(r));
         }
         self.cur.reset(after);
-        Ok(Object::Int(num))
+        Ok(number)
     }
 
-    fn lookahead(&mut self) -> Result<Option<Token<'static>>> {
-        skip_damage(self.cur.next_token()).map(Option::flatten)
+    fn lookahead<T: Build>(&mut self) -> Result<Option<Token<'static>>> {
+        skip_damage(T::next(self.cur)).map(Option::flatten)
     }
 
     fn enter(&mut self, depth: usize) -> Result<()> {
@@ -189,13 +274,13 @@ impl<'c, 'a> Parser<'c, 'a> {
         Ok(())
     }
 
-    fn array(&mut self, depth: usize) -> Result<Object> {
+    fn array<T: Build>(&mut self, depth: usize) -> Result<T> {
         self.enter(depth)?;
         let mut items = Vec::new();
         loop {
             let start = self.cur.pos();
-            match self.cur.next_token()? {
-                Some(Token::ArrayClose) => return Ok(Object::Array(items)),
+            match T::next(self.cur)? {
+                Some(Token::ArrayClose) => return Ok(T::ARRAY(items)),
                 Some(token) => {
                     self.count_entry()?;
                     items.push(self.value(token, start, depth)?);
@@ -210,8 +295,8 @@ impl<'c, 'a> Parser<'c, 'a> {
         }
     }
 
-    fn dict(&mut self, depth: usize) -> Result<Dict> {
-        let mut entries: Vec<(Name, Object)> = Vec::new();
+    fn dict<T: Build>(&mut self, depth: usize) -> Result<T> {
+        let mut entries: Vec<(Name, T)> = Vec::new();
         let mut keys = self.cur.is_recording().then(CosSet::new);
         self.entries(depth, |cur, entry| {
             if let Some(keys) = &mut keys
@@ -222,18 +307,18 @@ impl<'c, 'a> Parser<'c, 'a> {
             entries.push((entry.key, entry.value));
             Ok(())
         })?;
-        Ok(entries.into_iter().collect())
+        Ok(T::dict(entries))
     }
 
-    fn entries(
+    fn entries<T: Build>(
         &mut self,
         depth: usize,
-        mut visit: impl FnMut(&mut Cursor<'a>, Entry) -> Result<()>,
+        mut visit: impl FnMut(&mut Cursor<'a>, Entry<T>) -> Result<()>,
     ) -> Result<()> {
         self.enter(depth)?;
         loop {
             let start = self.cur.pos();
-            let token = self.cur.next_token()?;
+            let token = T::next(self.cur)?;
             let key_start = self.cur.token_start();
             match token {
                 Some(Token::DictClose) => return Ok(()),
@@ -243,7 +328,7 @@ impl<'c, 'a> Parser<'c, 'a> {
                 Some(Token::Name(key)) => {
                     self.count_entry()?;
                     let after_key = self.cur.pos();
-                    let token = self.cur.next_token()?;
+                    let token = T::next(self.cur)?;
                     let value_start = self.cur.token_start();
                     let value = match token {
                         Some(Token::DictClose) | None => {
@@ -276,9 +361,9 @@ impl<'c, 'a> Parser<'c, 'a> {
     }
 }
 
-struct Entry {
+struct Entry<T> {
     key: Name,
-    value: Object,
+    value: T,
     key_start: u64,
     span: Range<u64>,
 }
@@ -294,7 +379,7 @@ pub(crate) fn entry_span(
         return Ok(None);
     }
     let mut span = None;
-    Parser::new(cur).entries(1, |_, entry| {
+    Parser::new(cur).entries::<Object>(1, |_, entry| {
         if entry.key.as_bytes() == key {
             span = Some(entry.span);
         }
