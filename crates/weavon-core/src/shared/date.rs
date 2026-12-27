@@ -15,7 +15,7 @@ pub fn archive_timestamp(context: &mut Context) -> i64 {
         context
             .host()
             .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| value.trim_matches(super::is_haskell_space).parse().ok())
     } else {
         None
     };

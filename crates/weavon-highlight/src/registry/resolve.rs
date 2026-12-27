@@ -63,7 +63,7 @@ impl Registry {
         word_limit: usize,
     ) {
         let mut shared = (word_limit, KeywordBudget::new());
-        for context in syntax.contexts.values_mut() {
+        for context in syntax::contexts_by_name(&mut syntax.contexts) {
             for rule in &mut context.rules {
                 let syntax::Matcher::Keyword(attr, list) = &mut rule.matcher else {
                     continue;

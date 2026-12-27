@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::PureHost;
+use weavon_core::{PathTimes, PureHost};
 use weavon_data::fonts::{arimo_bold, arimo_regular, cousine_regular};
 
 #[test]
@@ -80,20 +80,12 @@ fn the_index_reads_its_config_and_cache_files_as_font_files() {
         Some("/opt/fonts")
     );
 
-    let index = FontIndex {
-        roots: vec!["/fonts".to_owned()],
-        watched: vec![DirStamp {
-            path: "/fonts".to_owned(),
-            mtime_sec: 0,
-            mtime_nsec: 0,
-        }],
-        ..FontIndex::default()
-    };
+    let roots = [("/fonts".to_owned(), 1)];
+    let (index, _) = load_or_build_in(&mut ctx, &roots, None);
     let mut host = PureHost::default();
     host.files
         .insert("/font-reads/index.bin".into(), index.serialize());
     let mut ctx = Context::new(Box::new(FontReadsOnly(host)));
-    let roots = [("/fonts".to_owned(), 1)];
     let (_, hit) = load_or_build_in(&mut ctx, &roots, Some("/font-reads/index.bin"));
     assert!(hit);
 }

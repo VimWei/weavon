@@ -367,10 +367,18 @@ impl NotebookWriter<'_> {
             self.written_ids.insert(id.into());
             return id.into();
         }
-        let mut bytes = [0; 16];
-        for (byte, random) in bytes.iter_mut().zip(self.context.host().random_bytes(16)) {
-            *byte = random;
-        }
+        let mut bytes = if let Some(epoch) = self.context.source_date_epoch() {
+            weavon_core::shared::md5_parts(&[
+                &epoch.to_le_bytes(),
+                &(self.written_ids.len() as u64).to_le_bytes(),
+            ])
+        } else {
+            let mut bytes = [0; 16];
+            for (byte, random) in bytes.iter_mut().zip(self.context.host().random_bytes(16)) {
+                *byte = random;
+            }
+            bytes
+        };
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         loop {

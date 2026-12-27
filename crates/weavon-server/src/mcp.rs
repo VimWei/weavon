@@ -426,6 +426,8 @@ impl McpServer {
             }
         };
         context.set_compat_mode(CompatMode::Native);
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").ok();
+        context.set_source_date_epoch(epoch.and_then(|value| value.trim().parse().ok()));
         context.set_conversion_limits(ConversionLimits::local_server(self.config.max_input));
         context.set_deadline(deadline);
         context

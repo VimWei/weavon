@@ -89,11 +89,7 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
     let sitemap = sitemap(&sections);
     let mut remaining = limits.max_input_size;
     super::charge_output(&mut remaining, sitemap.len())?;
-    let timestamp = context
-        .host()
-        .environment_variable("SOURCE_DATE_EPOCH")
-        .and_then(|time| time.parse().ok())
-        .unwrap_or_else(|| context.host().current_time().unix_seconds);
+    let timestamp = weavon_core::shared::archive_timestamp(context);
     let mut archive = ArchiveWriter::with_input_limit(limits.max_archive_size);
     let mut used: Vec<String> = Vec::new();
     add(

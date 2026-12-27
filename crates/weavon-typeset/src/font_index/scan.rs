@@ -1,46 +1,52 @@
 use super::script_families::preferred_families;
 use super::*;
 
-pub(super) fn scan_dirs(context: &mut Context, roots: &[(String, usize)]) -> FontIndex {
-    let mut index = FontIndex {
-        roots: roots.iter().map(|(d, _)| d.clone()).collect(),
-        watched: Vec::new(),
-        paths: Vec::new(),
-        faces: Vec::new(),
-    };
+pub(super) fn scan_dirs(
+    context: &mut Context,
+    roots: &[(String, usize)],
+    mut index: Option<&mut FontIndex>,
+) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut digest = DefaultHasher::new();
     let mut seen_dirs = HashSet::new();
     let mut seen_files = HashSet::new();
     let mut remaining = MAX_SCAN_ENTRIES;
     let limits = FontLimits::default();
 
+    let mut visit = |context: &mut Context, path: &str| {
+        if !seen_files.insert(path.to_owned()) {
+            return;
+        }
+        let Ok(bytes) = context.host().read_font(path, limits.max_collection_bytes) else {
+            return;
+        };
+        path.hash(&mut digest);
+        bytes.hash(&mut digest);
+        if let Some(index) = index.as_mut() {
+            index_font_file(&bytes, path, &limits, index);
+        }
+    };
     for (dir, depth) in roots {
         scan_dir_rec(
             context,
             dir,
             *depth,
-            &limits,
             &mut seen_dirs,
-            &mut seen_files,
             &mut remaining,
-            &mut index,
+            &mut visit,
         );
     }
-    index
+    digest.finish()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "recursive directory scan carries limits, dedup sets, budget, and output index"
-)]
-pub(super) fn scan_dir_rec(
+fn scan_dir_rec(
     context: &mut Context,
     dir: &str,
     depth: usize,
-    limits: &FontLimits,
     seen_dirs: &mut HashSet<String>,
-    seen_files: &mut HashSet<String>,
     remaining: &mut usize,
-    index: &mut FontIndex,
+    visit: &mut dyn FnMut(&mut Context, &str),
 ) {
     if depth == 0 || *remaining == 0 || !seen_dirs.insert(dir.to_owned()) {
         return;
@@ -48,9 +54,6 @@ pub(super) fn scan_dir_rec(
     let Ok(mut names) = context.host().list_directory(dir) else {
         return;
     };
-    if let Some(stamp) = dir_stamp(context, dir) {
-        index.watched.push(stamp);
-    }
     names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
     let prefix = dir.trim_end_matches('/');
     for entry in names {
@@ -65,23 +68,13 @@ pub(super) fn scan_dir_rec(
         let path = weavon_ast::join_text!(prefix, "/", name);
         let lower = normalize_nfc(name).to_lowercase();
         if is_font_extension(&lower) {
-            if is_placeholder_file(&lower) || !seen_files.insert(path.clone()) {
-                continue;
+            if !is_placeholder_file(&lower) {
+                visit(context, &path);
             }
-            index_font_file(context, &path, limits, index);
         } else if depth > 1
             && context.host().path_kind(&path, true).ok() == Some(PathKind::Directory)
         {
-            scan_dir_rec(
-                context,
-                &path,
-                depth - 1,
-                limits,
-                seen_dirs,
-                seen_files,
-                remaining,
-                index,
-            );
+            scan_dir_rec(context, &path, depth - 1, seen_dirs, remaining, visit);
         }
     }
 }
@@ -98,16 +91,8 @@ pub(super) fn is_placeholder_file(lower: &str) -> bool {
     weavon_ast::is_name!(lower, "lastresort.otf" | "lastresort.ttf")
 }
 
-pub(super) fn index_font_file(
-    context: &mut Context,
-    path: &str,
-    limits: &FontLimits,
-    index: &mut FontIndex,
-) {
-    let Ok(bytes) = context.host().read_font(path, limits.max_collection_bytes) else {
-        return;
-    };
-    let Ok(collection) = Collection::parse(&bytes, limits) else {
+fn index_font_file(bytes: &[u8], path: &str, limits: &FontLimits, index: &mut FontIndex) {
+    let Ok(collection) = Collection::parse(bytes, limits) else {
         return;
     };
     let mut path_id: Option<u32> = None;

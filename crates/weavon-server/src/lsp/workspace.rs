@@ -224,9 +224,17 @@ fn walk(
                 continue;
             }
         };
-        for Entry { name, is_folder } in list {
+        let mut ordered = Vec::new();
+        for entry in list {
+            if count == MAX_ENTRIES || cancel.is_cancelled() {
+                return Some("the workspace has too many files");
+            }
             count += 1;
-            if count > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
+            ordered.push(entry);
+        }
+        ordered.sort_cold_by(|a, b| a.name.cmp(&b.name));
+        for Entry { name, is_folder } in ordered {
+            if out.len() >= MAX_FILES || cancel.is_cancelled() {
                 return Some("the workspace has too many files");
             }
             let Some(name) = name.to_str() else {

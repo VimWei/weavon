@@ -684,6 +684,15 @@ pub(crate) fn resolve_syntax_keywords<'a>(
     );
 }
 
+pub(crate) fn contexts_by_name(
+    contexts: &mut NameMap<Context>,
+) -> impl Iterator<Item = &mut Context> {
+    use weavon_ast::SortCold as _;
+    let mut ordered: Vec<_> = contexts.iter_mut().collect();
+    ordered.sort_cold_by(|a, b| a.0.cmp(b.0));
+    ordered.into_iter().map(|(_, context)| context)
+}
+
 #[inline(never)]
 pub(crate) fn resolve_syntax_keywords_parts<'a>(
     syntax_name: &str,
@@ -701,7 +710,7 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     };
     let mut resolved: HashMap<(String, bool), Arc<WordSet>> = HashMap::new();
     let mut word_budget = MAX_RESOLVED_WORDS;
-    for context in contexts.values_mut() {
+    for context in contexts_by_name(contexts) {
         for rule in &mut context.rules {
             let Matcher::Keyword(attr, list) = &mut rule.matcher else {
                 continue;

@@ -239,8 +239,11 @@ fn content_types_xml(reference: &Reference) -> String {
             .gather()
     };
     let mut overrides: Vec<_> = reference.overrides.iter().gather();
+    overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
+    if !reference.imported || reference.from_shadow {
+        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
+    }
     if reference.imported {
-        // pandoc_defaults already gives the order of Pandoc.
         if reference.from_shadow {
             defaults.sort_cold_by_key(|&(ext, _)| match ext {
                 "xml" => 0,
@@ -249,9 +252,6 @@ fn content_types_xml(reference: &Reference) -> String {
             });
         }
         overrides.sort_cold_by_key(|(path, mime)| reference.manifest_order(path, mime));
-    } else {
-        defaults.sort_cold_by(|a, b| a.0.cmp(b.0));
-        overrides.sort_cold_by(|a, b| a.0.cmp(b.0));
     }
     for (ext, mime) in defaults {
         weavon_data::push_slices(

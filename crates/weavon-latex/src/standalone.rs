@@ -275,9 +275,17 @@ impl LatexWriter<'_> {
         if let Some(value) = fields.0.get_mut("pdfstandard") {
             *value = pdf_standard(value, &mut self.warnings);
         }
-        if let Some(epoch) = context.host().environment_variable("SOURCE_DATE_EPOCH") {
-            let seconds = epoch_seconds(&epoch)
-                .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string());
+        let fixed = match context.source_date_epoch() {
+            Some(seconds) => Some(seconds.to_string()),
+            None => context
+                .host()
+                .environment_variable("SOURCE_DATE_EPOCH")
+                .map(|epoch| {
+                    epoch_seconds(&epoch)
+                        .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string())
+                }),
+        };
+        if let Some(seconds) = fixed {
             let digest: String = weavon_core::shared::md5_parts(&[
                 seconds.as_bytes(),
                 b"s",

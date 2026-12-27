@@ -5,6 +5,7 @@
 
 use crate::lists::CollectVec as _;
 use std::path::Path;
+use weavon::ast::SortCold as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -40,11 +41,12 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let entries: Vec<String> = std::fs::read_dir(parent)
+    let mut entries: Vec<String> = std::fs::read_dir(parent)
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().into_string().ok())
         .collect_vec();
+    entries.sort_cold();
     let near = did_you_mean(target, entries.iter().map(String::as_str))?;
     let (folder, _) = path.rsplit_once(target)?;
     Some(weavon_data::concat2(folder, near))

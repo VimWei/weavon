@@ -98,6 +98,7 @@ pub(super) fn take(doc: &mut Pandoc) -> Comments {
     }
     let mut take = Take(Comments::new());
     walk_mut(doc, &mut take);
+    separate(doc, &mut take.0);
     take.0
 }
 
