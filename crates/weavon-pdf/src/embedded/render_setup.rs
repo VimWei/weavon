@@ -118,8 +118,8 @@ pub(super) fn settings(
             MAX_EMBEDDED_MAX_PAGES
         )));
     }
-    if !(1..=2).contains(&options.columns) {
-        return invalid(cold!("The column count must be 1 or 2."));
+    if !(1..=6).contains(&options.columns) {
+        return invalid(cold!("The column count must be from 1 to 6."));
     }
     Ok(layout::Settings {
         width,

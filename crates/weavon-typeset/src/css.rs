@@ -704,6 +704,13 @@ fn is_slanted(style: &str) -> bool {
     matches!(style, "italic" | "oblique")
 }
 
+fn column_count(value: &str) -> Option<usize> {
+    value
+        .split_whitespace()
+        .find_map(|part| part.parse::<usize>().ok())
+        .map(|count| count.clamp(1, 6))
+}
+
 fn apply(rule: &mut Rule, decls: &[(String, String)]) {
     for (name, value) in decls {
         weavon_ast::match_name! { name.as_str(),
@@ -721,12 +728,9 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
             "color" => rule.color = parse_color(value).or(rule.color),
             "font-family" => rule.family = FontFamily::parse(value).or(rule.family.take()),
             "columns" | "column-count" => {
-                rule.columns = value
-                    .split_whitespace()
-                    .find_map(|part| part.parse::<usize>().ok())
-                    .map(|count| count.clamp(1, 2))
-                    .or(rule.columns);
+                rule.columns = column_count(value).or(rule.columns);
             },
+            "column-gap" => rule.column_gap = size(value).or(rule.column_gap),
             "text-align" => {
                 rule.text_align = Align::parse(value).or(rule.text_align);
             },

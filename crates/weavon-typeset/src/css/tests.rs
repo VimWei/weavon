@@ -177,7 +177,7 @@ fn parses_target_counter_break_and_flex_rules() {
     assert_eq!(grid.flex_direction, Some(FlexDirection::Row));
     assert_eq!(grid.flex_wrap, Some(FlexWrap::Wrap));
     assert_eq!(grid.row_gap, Some(10.0));
-    assert_eq!(grid.column_gap, Some(12.0));
+    assert_eq!(grid.column_gap, Some(Size::Points(12.0)));
     assert_eq!(grid.justify_content, Some(JustifyContent::SpaceBetween));
     assert_eq!(grid.align_items, Some(AlignItems::Stretch));
 
@@ -738,4 +738,26 @@ fn parses_page_floats_recto_breaks_and_first_except_strings() {
         .map(|b| b.content.clone());
     let name = ContentItem::StringRef("name".to_owned(), StringPolicy::FirstExcept);
     assert_eq!(content, Some(Some(Some(vec![name]))));
+}
+
+#[test]
+fn div_column_lengths_and_fill_follow_the_cascade() {
+    for (length, points) in [
+        ("25.4mm", 72.0),
+        ("2.54cm", 72.0),
+        ("1in", 72.0),
+        ("72pt", 72.0),
+        ("96px", 72.0),
+        ("2em", 22.0),
+        ("1rem", 11.0),
+    ] {
+        let sheet = parse_sheet(&format!(
+            "div {{ columns:2; column-fill:auto }} .index {{ column-count:4; gap:0 {length}; column-fill:balance }}"
+        ));
+        let attr = Attr::new("", vec!["index".into()], vec![]);
+        let style = sheet.resolve_box("div", &attr, &[]);
+        assert_eq!(style.columns, Some(4));
+        assert_eq!(style.balance, Some(true));
+        assert!((style.column_gap.unwrap().resolve(11.0) - points).abs() < 0.001);
+    }
 }

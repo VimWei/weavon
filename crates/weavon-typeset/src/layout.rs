@@ -87,6 +87,7 @@ mod links;
 mod lists;
 mod measure;
 mod media;
+mod multicol;
 mod notes;
 mod page_setup;
 mod pages;
@@ -132,6 +133,7 @@ pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
 use media::{caption_alt, image_alt, single_image, source_alt};
+use multicol::ColumnFlow;
 use notes::Footnotes;
 pub use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -334,6 +336,9 @@ struct DivStyle {
     display: Option<Display>,
     flex_direction: FlexDirection,
     flex_wrap: FlexWrap,
+    columns: usize,
+    balance: bool,
+    column_rule: Option<(Rgb, f64)>,
     column_gap: Option<f64>,
     row_gap: Option<f64>,
     justify_content: JustifyContent,
@@ -822,7 +827,7 @@ struct Layout<'d, 'c> {
     col_dx: f64,
     /// The top of the columns on the current page.
     col_top: f64,
-    columns_on: bool,
+    columns: Option<ColumnFlow>,
     /// The raw HTML tags that the PDF does not show.
     html_ignored: Vec<String>,
     /// Reference left margin of the page where the current top-level block started.

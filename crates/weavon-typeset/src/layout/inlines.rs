@@ -64,7 +64,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             col: 0,
             col_dx: 0.0,
             col_top: top0,
-            columns_on: false,
+            columns: None,
             html_ignored: Vec::new(),
             x_ref_left: geom0.left,
             w_ref: width0,
@@ -128,7 +128,15 @@ impl<'d, 'c> Layout<'d, 'c> {
         }
         if self.s.columns > 1 {
             self.flush_gap();
-            self.columns_on = true;
+            let gap = self
+                .s
+                .sheet
+                .body
+                .column_gap
+                .map_or(self.s.font_size * 2.0, |size| {
+                    size.resolve(self.s.font_size)
+                });
+            self.columns = Some(ColumnFlow::new(self.s.columns, gap));
             self.col_top = self.y;
             self.page_top = self.y;
         }

@@ -63,7 +63,12 @@ pub(super) fn div_style_with_base(mut rule: BoxRule, attr: &Attr, body_size: f64
         display: rule.display,
         flex_direction: rule.flex_direction.unwrap_or_default(),
         flex_wrap: rule.flex_wrap.unwrap_or_default(),
-        column_gap: rule.column_gap,
+        columns: rule.columns.unwrap_or(1),
+        balance: rule.balance.unwrap_or(true),
+        column_rule: rule
+            .column_rule
+            .and_then(|edge| edge.resolved(rule.color.unwrap_or(TEXT))),
+        column_gap: rule.column_gap.map(|gap| gap.resolve(body_size)),
         row_gap: rule.row_gap,
         justify_content: rule.justify_content.unwrap_or_default(),
         align_items: rule.align_items.unwrap_or_default(),
@@ -355,6 +360,7 @@ impl<'d> Layout<'d, '_> {
         idx: usize,
         w: f64,
         depth: usize,
+        after: f64,
     ) -> Result<f64> {
         let source = &self.s.source;
         let keeps = |block| source.block(block).filter(|f| f.keep_next).copied();
@@ -364,7 +370,7 @@ impl<'d> Layout<'d, '_> {
             && let Some(next) = blocks.get(index)
         {
             let format = blocks.get(at).and_then(keeps);
-            let gap = format.map_or(0.0, |f| f.after);
+            let gap = format.map_or(after, |f| f.after);
             let chained = format.is_some() && keeps(next).is_some() && index + 1 < blocks.len();
             if !chained || height > room {
                 let (first, _) = self.block_initial_fit_height(next, w, 0.0, depth)?;
@@ -418,7 +424,9 @@ impl<'d> Layout<'d, '_> {
             let res = self.callout(&callout, children, x, w, depth);
             self.pop_ancestors(prev);
             res
-        } else if attr.classes.iter().any(|class| class == "columns") {
+        } else if attr.classes.iter().any(|class| class == "columns")
+            && (style.columns <= 1 || children.iter().any(is_column_div))
+        {
             let prev = self.push_ancestors(attr);
             let res = self.columns_div(attr, children, x, w, depth);
             self.pop_ancestors(prev);
@@ -578,6 +586,17 @@ impl<'d> Layout<'d, '_> {
             self.gap(mt);
         }
         self.flush_gap();
+        let multicol = style.columns > 1
+            && !children.is_empty()
+            && !style.has_box()
+            && self.columns.is_none()
+            && self.frames.is_empty()
+            && self.frame_z == 0
+            && !self.foot.in_note()
+            && (w - self.w_ref).abs() < 0.01;
+        if multicol {
+            self.ensure(self.body_lh())?;
+        }
         let pushed = self.push_div_mods(attr, style, true);
         let start_page = self.page;
         let start_col = self.col;
@@ -591,7 +610,11 @@ impl<'d> Layout<'d, '_> {
                 self.record_string_set(&set.name, page, &text);
             }
         }
-        let result = self.blocks(children, cx, cw, depth + 1);
+        let result = if multicol {
+            self.flow_columns(style, children, cx, cw, depth + 1)
+        } else {
+            self.blocks(children, cx, cw, depth + 1)
+        };
         let mut deferred = None;
         if framed {
             self.pending_gap = 0.0;

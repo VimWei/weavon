@@ -76,9 +76,9 @@ impl<'d> Layout<'d, '_> {
             let keep_with_next = br_after == Some(BreakAfter::Avoid) && idx + 1 < blocks.len();
             if keep_inside || keep_with_next {
                 let meas_w = self.effective_width(bx, bw);
-                let mut req_h = self.measure_block_height(block, meas_w, depth)?;
+                let (mut req_h, gap) = self.measure_block_height_with_gap(block, meas_w, depth)?;
                 if keep_with_next {
-                    req_h += self.kept_height(blocks, idx, meas_w, depth)?;
+                    req_h += self.kept_height(blocks, idx, meas_w, depth, gap)?;
                 }
                 self.ensure_keep_together(req_h)?;
                 if depth == 0 {
