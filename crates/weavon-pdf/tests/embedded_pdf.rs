@@ -1173,6 +1173,8 @@ mod images_and_bates;
 mod line_breaking;
 #[path = "embedded_pdf/metadata_schemas.rs"]
 mod metadata_schemas;
+#[path = "embedded_pdf/multicol.rs"]
+mod multicol;
 #[path = "embedded_pdf/named_pages.rs"]
 mod named_pages;
 #[path = "embedded_pdf/office_slides_sheets_svg.rs"]
