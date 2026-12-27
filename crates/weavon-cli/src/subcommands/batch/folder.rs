@@ -1,5 +1,7 @@
 //! The conversion of many input files to an output folder with `--output-dir`.
 
+pub(super) mod receipts;
+
 use super::dep_hash::build_dep_hash_for_batch;
 use super::links::rewrite_folder_markdown_links;
 use super::*;
@@ -52,60 +54,42 @@ pub(super) fn run_conversion_batch_inner(
         .iter()
         .map(|job| output_path(&output_dir, &job.relative, extension))
         .collect_vec();
-    let mut planner = OutputPlanner::default();
-    let mut protected_inputs: Vec<PathBuf> = Vec::with_capacity(jobs.len());
-    for job in &jobs {
-        let p = decode(&job.input);
-        planner.register_input(weavon_data::concat3("input '", &(job.input), "'"), &p);
-        if let Ok(real) = resolve_real_path(&p) {
-            protected_inputs.push(real);
+    let persistent_cache = batch_persistent_cache(&settings);
+    let (planner, mut record, journal) = plan_outputs(
+        &jobs,
+        &outputs,
+        &approved_output_root,
+        &folder,
+        settings.native.emit_llms_txt,
+        force,
+        clean_output,
+    )
+    .inspect_err(|_| {
+        if let Some(pc) = &persistent_cache {
+            for output in &outputs {
+                pc.revoke_receipt(&receipts::output_key(&approved_output_root, output));
+            }
         }
-    }
-    let mut planned_outputs: Vec<PathBuf> = Vec::with_capacity(outputs.len() + 2);
-    // The paths as the user names them: a link at an output path stays a link.
-    let mut named_outputs: Vec<PathBuf> = outputs
-        .iter()
-        .map(|out| decode(out).into_owned())
-        .collect_vec();
-    for (job, out) in jobs.iter().zip(&named_outputs) {
-        let resolved = planner.register_output(
-            weavon_data::concat3("output for '", &job.input, "'"),
-            out,
-            &approved_output_root,
-            "output",
-        )?;
-        planned_outputs.push(resolved);
-    }
-    if settings.native.emit_llms_txt {
-        for index_name in ["llms.txt", "llms-full.txt"] {
-            let index_path = folder.join(index_name);
-            let resolved = planner.register_output(
-                weavon_data::concat3("generated index '", index_name, "'"),
-                &index_path,
-                &approved_output_root,
-                index_name,
-            )?;
-            planned_outputs.push(resolved);
-            named_outputs.push(index_path);
-        }
-    }
-    let mut record = OutputRecord::load(&approved_output_root);
-    record.check_planned(&named_outputs, &protected_inputs, force)?;
-    record.prune(&planned_outputs, prune_rule(clean_output))?;
-    if clean_output {
-        clean_planned_paths(&protected_inputs, &planned_outputs)?;
-    }
-    let journal = record.begin(&planned_outputs)?;
+    })?;
     let allowed_asset_roots = batch_allowed_asset_roots(&settings, &inputs);
     let threads = worker_count(settings.native.jobs, jobs.len());
     // The workers share each file that more than one conversion reads,
     // such as a template, a CSL style or a bibliography (ADR 32).
     let cache = BatchCache::new();
     let optimizer = batch_asset_optimizer(&settings, &inputs, &approved_output_root);
-    let persistent_cache = batch_persistent_cache(&settings);
     let build_dep_hash = persistent_cache
         .as_ref()
         .map(|_| build_dep_hash_for_batch(&settings));
+    let receipt_settings = build_dep_hash
+        .as_deref()
+        .filter(|_| format != FormatId::Chunkedhtml)
+        .and_then(|deps| receipts::settings_key(&settings, deps, project_root.as_deref()));
+    let persistent_cache = persistent_cache.map(|mut cache| {
+        if receipt_settings.is_some() {
+            cache.record_parse_reads();
+        }
+        Arc::new(cache)
+    });
     let reservations = Mutex::new(planner);
     let order = dispatch_order(jobs.len(), threads, |i| {
         std::fs::metadata(decode(&jobs.at(i).input)).map_or(0, |meta| meta.len())
@@ -133,6 +117,7 @@ pub(super) fn run_conversion_batch_inner(
                     status.detail.clone_from(&job.relative);
                 });
             }
+            let mut messages = String::new();
             let done = convert_one(
                 &settings,
                 job,
@@ -148,6 +133,9 @@ pub(super) fn run_conversion_batch_inner(
                 persistent_cache.as_ref(),
                 build_dep_hash.as_deref(),
                 &journal,
+                receipt_settings.as_deref(),
+                force,
+                &mut messages,
             );
             if done.is_err() && !settings.native.keep_going && !json.enabled() {
                 stop.store(true, Ordering::Relaxed);
@@ -156,7 +144,7 @@ pub(super) fn run_conversion_batch_inner(
                 progress.step(done.is_ok());
             }
             if let Ok(mut slot) = results.at(index).lock() {
-                *slot = Some(done);
+                *slot = Some((messages, done));
             }
         }
     };
@@ -167,16 +155,21 @@ pub(super) fn run_conversion_batch_inner(
     let mut errors = Vec::new();
     let mut entries = Vec::new();
     for (job, slot) in jobs.iter().zip(results) {
-        match slot.into_inner().ok().flatten() {
-            Some(Ok(llms)) => {
+        let Some((messages, result)) = slot.into_inner().ok().flatten() else {
+            continue;
+        };
+        if !messages.is_empty() {
+            let _ = crate::stderr::text(&messages);
+        }
+        match result {
+            Ok(llms) => {
                 converted += 1;
                 entries.push_all(llms);
             }
-            Some(Err(error)) => {
+            Err(error) => {
                 failed += 1;
                 report_file_error(json, &job.input, &error, &mut errors);
             }
-            None => {}
         }
     }
     if settings.native.emit_llms_txt {
@@ -187,6 +180,9 @@ pub(super) fn run_conversion_batch_inner(
     }
     stop_for_test("WEAVON_TEST_STOP_BEFORE_RECORD");
     journal.finish(&mut record);
+    if let Some(pc) = &persistent_cache {
+        pc.prune(256 << 20);
+    }
     let elapsed_ms = started.elapsed().as_millis();
     if !json.enabled() {
         if let Some(summary) = optimizer.as_deref().and_then(|o| o.stats().summary_line()) {
@@ -207,6 +203,62 @@ pub(super) fn run_conversion_batch_inner(
         persistent_cache.as_deref(),
     )?;
     Ok(i32::from(failed > 0 || converted < jobs.len()))
+}
+
+fn plan_outputs(
+    jobs: &[Job],
+    outputs: &[String],
+    approved_output_root: &Path,
+    folder: &Path,
+    emit_llms_txt: bool,
+    force: bool,
+    clean_output: bool,
+) -> Result<(OutputPlanner, OutputRecord, Journal)> {
+    let mut planner = OutputPlanner::default();
+    let mut protected_inputs: Vec<PathBuf> = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        let p = decode(&job.input);
+        planner.register_input(weavon_data::concat3("input '", &(job.input), "'"), &p);
+        if let Ok(real) = resolve_real_path(&p) {
+            protected_inputs.push(real);
+        }
+    }
+    let mut planned_outputs: Vec<PathBuf> = Vec::with_capacity(outputs.len() + 2);
+    // The paths as the user names them: a link at an output path stays a link.
+    let mut named_outputs: Vec<PathBuf> = outputs
+        .iter()
+        .map(|out| decode(out).into_owned())
+        .collect_vec();
+    for (job, out) in jobs.iter().zip(&named_outputs) {
+        let resolved = planner.register_output(
+            weavon_data::concat3("output for '", &job.input, "'"),
+            out,
+            approved_output_root,
+            "output",
+        )?;
+        planned_outputs.push(resolved);
+    }
+    if emit_llms_txt {
+        for index_name in ["llms.txt", "llms-full.txt"] {
+            let index_path = folder.join(index_name);
+            let resolved = planner.register_output(
+                weavon_data::concat3("generated index '", index_name, "'"),
+                &index_path,
+                approved_output_root,
+                index_name,
+            )?;
+            planned_outputs.push(resolved);
+            named_outputs.push(index_path);
+        }
+    }
+    let mut record = OutputRecord::load(approved_output_root);
+    record.check_planned(&named_outputs, &protected_inputs, force)?;
+    record.prune(&planned_outputs, prune_rule(clean_output))?;
+    if clean_output {
+        clean_planned_paths(&protected_inputs, &planned_outputs)?;
+    }
+    let journal = record.begin(&planned_outputs)?;
+    Ok((planner, record, journal))
 }
 
 fn dispatch_order(count: usize, threads: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
@@ -283,7 +335,7 @@ fn batch_asset_optimizer(
     })
 }
 
-fn batch_persistent_cache(settings: &Settings) -> Option<Arc<PersistentCache>> {
+fn batch_persistent_cache(settings: &Settings) -> Option<PersistentCache> {
     if settings.sandbox || settings.native.no_cache {
         None
     } else {
@@ -292,7 +344,7 @@ fn batch_persistent_cache(settings: &Settings) -> Option<Arc<PersistentCache>> {
             .cache_dir
             .clone()
             .unwrap_or_else(|| DEFAULT_CACHE_DIR.to_owned());
-        PersistentCache::open(&cache_dir).map(Arc::new)
+        PersistentCache::open(&cache_dir)
     }
 }
 
@@ -364,7 +416,52 @@ fn convert_one(
     persistent_cache: Option<&Arc<PersistentCache>>,
     build_dep_hash: Option<&str>,
     journal: &Journal,
+    receipt_settings: Option<&str>,
+    force: bool,
+    messages: &mut String,
 ) -> Result<Option<LlmsEntry>> {
+    let key = persistent_cache.map(|_| receipts::output_key(approved_output_root, output));
+    let receipt = persistent_cache.zip(key.as_deref()).zip(receipt_settings);
+    if let Some((pc, key)) = persistent_cache.zip(key.as_deref()) {
+        if !force
+            && let Some(settings_key) = receipt_settings
+            && let Some(data) = pc.receipt(key)
+            && let Some((text, warning)) = receipts::verify(
+                &data,
+                settings_key,
+                &job.input,
+                output,
+                approved_output_root,
+                reservations,
+            )
+        {
+            messages.push_str(text);
+            if warning && settings.fail_if_warnings {
+                pc.revoke_receipt(key);
+                return Err(Error::FailOnWarning.into());
+            }
+            return Ok(None);
+        }
+        pc.revoke_receipt(key);
+    }
+    let buffer_messages = settings.native.mode.is_native()
+        && settings.native.diagnostics.is_none()
+        && !settings.native.json.enabled()
+        && settings.verbosity >= Verbosity::Warning;
+    let log = weavon::DependencyLog::default();
+    let mut files = receipt.map(|_| receipts::Files::default());
+    let host = |policy| {
+        let inner =
+            crate::cached_host(Box::new(ScopedNativeHost::new()), Arc::clone(cache), policy);
+        if buffer_messages {
+            log.batch_host(inner)
+        } else {
+            inner
+        }
+    };
+    let mut warning = false;
+    let mut diagnostics = Vec::new();
+    let mut sources = weavon::SourceMap::default();
     let mut file_settings = settings.clone();
     file_settings.input_files = None;
     file_settings.output_file = Some(output.to_owned());
@@ -411,23 +508,35 @@ fn convert_one(
         }
         if !settings.sandbox && !formats::is_lua_script(to) {
             let policy = crate::convert::build_read_policy(settings, &read_roots, ctx);
-            let inner = Box::new(ScopedNativeHost::new());
-            ctx.replace_host(crate::cached_host(inner, Arc::clone(cache), Some(policy)));
+            ctx.replace_host(host(Some(policy)));
         }
         if html_output {
             rewrite_folder_markdown_links(doc);
         }
         if let Some(opt) = optimizer {
+            if let Some(files) = &mut files {
+                files.optimize_inputs(doc, ctx, &source_dir, allowed_asset_roots);
+            }
             opt.optimize_document(doc, &source_dir, &out_dir, ctx)?;
+            if let Some(files) = &mut files {
+                files.optimized_products(doc, ctx, &out_dir);
+            }
         } else if copy_local_assets {
-            copy_referenced_local_assets(
+            super::links::copy_assets(
                 doc,
                 &source_dir,
                 &out_dir,
                 approved_output_root,
                 allowed_asset_roots,
                 reservations,
+                files.as_mut(),
             )?;
+        }
+        if buffer_messages {
+            warning = collect_reader_warnings(ctx, messages);
+            if warning && settings.fail_if_warnings {
+                return Err(Error::FailOnWarning.into());
+            }
         }
         Ok(())
     };
@@ -440,24 +549,68 @@ fn convert_one(
             .then_some(&mut bytes),
         // Each worker has its own working directory and environment, so a
         // filter of one worker does not change the paths of another worker.
-        host: Some(crate::cached_host(
-            Box::new(ScopedNativeHost::new()),
-            Arc::clone(cache),
-            None,
-        )),
+        host: Some(host(None)),
         process_exits: false,
         loss_report: None,
-        diagnostics: None,
-        persistent_cache: persistent_cache.cloned(),
+        diagnostics: receipt.map(|_| (&mut diagnostics, &mut sources)),
+        persistent_cache: persistent_cache
+            .filter(|_| {
+                !force
+                    && (receipt.is_none()
+                        || settings.native.cache_dir.is_some()
+                        || formats::format_from_extension(&job.input).and_then(FormatId::from_name)
+                            != Some(FormatId::Markdown))
+            })
+            .cloned(),
         build_dep_hash: build_dep_hash.map(str::to_owned),
     };
-    crate::convert::run_with(file_settings, vec![job.input.clone()], hooks)?;
+    let result = crate::convert::run_with(file_settings, vec![job.input.clone()], hooks);
+    let (logged, logged_warning) = log.take_messages();
+    messages.insert_str(0, &logged);
+    result?;
     if let Some(bytes) = bytes {
         journal.write(&output_path, Some(&input_path), &bytes)?;
+        if let Some(((pc, key), settings_key)) = receipt
+            && let Some(mut files) = files
+        {
+            files.product(&output_path, Some(weavon::shared::sha256_hex(&bytes)), None);
+            diagnostics.retain(|d| {
+                matches!(
+                    d.severity,
+                    weavon::Severity::Warning | weavon::Severity::Error
+                )
+            });
+            warning |= logged_warning || !diagnostics.is_empty();
+            let mut replay = messages.clone();
+            replay.push_str(weavon::render_terminal(&diagnostics, &sources, false).as_str());
+            if let Some(data) = files.encode(&log, settings_key, &replay, warning) {
+                let _ = pc.put_receipt(key, &data);
+            }
+        }
     }
     document
         .map(|doc| llms_entry(settings, job, output, doc))
         .transpose()
+}
+
+fn collect_reader_warnings(ctx: &mut Context, messages: &mut String) -> bool {
+    if ctx.diagnostics().is_empty() {
+        return false;
+    }
+    let shown = ctx
+        .diagnostics()
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.severity,
+                weavon::Severity::Warning | weavon::Severity::Error
+            )
+        })
+        .cloned()
+        .collect_vec();
+    messages.push_str(weavon::render_terminal(&shown, ctx.source_map(), false).as_str());
+    ctx.clear_diagnostics();
+    !shown.is_empty()
 }
 
 /// Writes the document of the conversion again as clean Markdown for
