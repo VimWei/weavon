@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import re
+import subprocess
 import tomllib
 from dataclasses import dataclass
 from datetime import date
@@ -139,9 +140,24 @@ class Policy:
         return (self.baseline, self.release) == ("0.3.3", "0.4.0")
 
 
-def read_policy(root, baseline):
+def baseline_tag(root, baseline):
+    if not (root / ".git").exists():
+        return ""
+    tags = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD", "--list", f"v{baseline}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    return tags.stdout.strip() if tags.returncode == 0 else ""
+
+
+def read_policy(root, baseline, *, tag=None):
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    return parse_policy((root / "spec/api-breaks.toml").read_text(encoding="utf-8"), baseline, workspace)
+    policy = parse_policy((root / "spec/api-breaks.toml").read_text(encoding="utf-8"), baseline, workspace)
+    if policy.breaking_window and tag == f"v{baseline}":
+        if workspace != baseline or baseline_tag(root, baseline) != tag:
+            raise ValueError(f"expected the {tag} checkout for the baseline comparison")
+        return Policy(baseline, policy.release, [], None)
+    return policy
 
 
 def parse_policy(text, baseline, workspace):

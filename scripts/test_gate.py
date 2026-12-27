@@ -882,10 +882,11 @@ class MsrvMetadataTests(GateTestCase):
 
 
 class ReleaseManifestsTests(GateTestCase):
-    def _seed_manifests(self, root: Path, version: str = "0.3.0") -> None:
+    def _seed_manifests(self, root: Path, version: str = "0.3.0", *, historical: bool = False) -> None:
+        pin = version if historical else f"={version}"
         (root / "Cargo.toml").write_text(
             f'[workspace]\n[workspace.package]\nversion = "{version}"\n'
-            f'[workspace.dependencies]\nweavon-core = {{ path = "crates/weavon-core", version = "={version}" }}\n',
+            f'[workspace.dependencies]\nweavon-core = {{ path = "crates/weavon-core", version = "{pin}" }}\n',
             encoding="utf-8",
         )
         (root / "bindings/python/weavon").mkdir(parents=True)
@@ -971,7 +972,8 @@ class ReleaseManifestsTests(GateTestCase):
         self.assertEqual(seen, ["vX.Y.Z"])
 
     def test_repo_manifests_agree(self) -> None:
-        self.assertPasses(gate.check_release_manifests(gate.GateContext(root=gate.ROOT, profile="ci")))
+        tag = gate.api_breaks.baseline_tag(gate.ROOT, gate.SEMVER_BASELINE)
+        self.assertPasses(gate.check_release_manifests(gate.GateContext(root=gate.ROOT, profile="ci", tag=tag)))
 
     @planted_fault("release-manifests")
     def test_planted_fault_tag_mismatch_fails(self) -> None:
@@ -1010,10 +1012,35 @@ class ReleaseManifestsTests(GateTestCase):
                     self.assertIn("alias", reason)
                     self.assertIn("=0.3.0", reason)
 
+    def test_only_an_explicit_old_tag_accepts_the_original_bare_pin(self) -> None:
+        for version in ("0.3.3", "0.4.0", "0.4.0-rc.1", "1.0.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                self._seed_manifests(root, version, historical=True)
+                self.assertFails(gate.check_release_manifests(gate.GateContext(root=root)))
+                ctx = gate.GateContext(root=root, profile="release", tag=f"v{version}")
+                if version == "0.3.3":
+                    self.assertPasses(gate.check_release_manifests(ctx))
+                    cargo = root / "Cargo.toml"
+                    bare = cargo.read_text(encoding="utf-8")
+                    cargo.write_text(bare.replace("weavon-core", "weavon-ast-core"), encoding="utf-8")
+                self.assertIn(f"expected '={version}'", self.assertFails(gate.check_release_manifests(ctx)))
+
+    def test_every_untagged_profile_rejects_a_bare_pin(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self._seed_manifests(root, "0.3.3", historical=True)
+        for profile in ("local", "ci", "quick", "precheck", "semver"):
+            with self.subTest(profile=profile):
+                name = "binding-locks" if profile == "precheck" else "release-manifests"
+                check = gate.CHECKS_BY_NAME[name]
+                self.assertIn(check, gate.checks_for_profile(profile))
+                reason = self.assertFails(gate.evaluate(check, gate.GateContext(root=root, profile=profile)))
+                self.assertIn("expected '=0.3.3'", reason)
+
     def test_planted_fault_prerelease_tag_rejected_for_stable_publish(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-pre-") as tmp:
             root = Path(tmp)
-            self._seed_manifests(root, "0.3.1-rc.1")
+            self._seed_manifests(root, "0.3.1-rc.1", historical=True)
             reason = gate.check_release_manifests(
                 gate.GateContext(root=root, profile="publish", tag="v0.3.1-rc.1")
             )
@@ -1037,7 +1064,7 @@ class ReleaseManifestsTests(GateTestCase):
             self.assertNotIn("--dry-run", line)
         with tempfile.TemporaryDirectory(prefix="weavon-pre-dry-") as tmp:
             root = Path(tmp)
-            self._seed_manifests(root, "0.3.1")
+            self._seed_manifests(root, "0.3.1", historical=True)
             reason = self.assertFails(
                 gate.check_release_manifests(gate.GateContext(root=root, profile="publish", tag="v0.3.1-rc.1"))
             )
@@ -1597,7 +1624,7 @@ class CargoSemverChecksTests(GateTestCase):
     def test_breaking_window_requires_one_comparison_and_consumer_at_either_workspace_version(self) -> None:
         self.assertIn("semver", gate.STRICT_PROFILES)
         checks = [check for check in gate.CHECKS if "semver" in check.profiles]
-        self.assertEqual([c.name for c in checks], ["cargo-semver-checks", "api-breaks"])
+        self.assertEqual([c.name for c in checks], ["release-manifests", "cargo-semver-checks", "api-breaks"])
         for version in ("0.3.3", "0.4.0"):
             seed_api_policy(self.root, version, "0.4.0")
             ctx = gate.GateContext(root=self.root, profile="semver")
@@ -1608,9 +1635,30 @@ class CargoSemverChecksTests(GateTestCase):
                 self.assertIn("minor lint did not run", result.reason)
                 self.assertIn("api-breaks", result.reason)
                 (self.root / "spec/api-breaks.toml").unlink()
-                self.assertPasses(gate.evaluate(checks[1], ctx))
+                self.assertPasses(gate.evaluate(gate.CHECKS_BY_NAME["api-breaks"], ctx))
                 compare.assert_called_once()
                 run.assert_called_once_with(["cargo", "check", "--package", "weavon", "--test", gate.SEMVER_CONSUMER], ctx)
+
+    def test_only_the_verified_baseline_tag_ignores_next_release_approvals(self) -> None:
+        release = "0.4.0"
+        baseline_tag = f"v{gate.SEMVER_BASELINE}"
+        seed_api_policy(self.root, gate.SEMVER_BASELINE, release)
+        change = "weavon: removed feature old-format"
+        with (self.root / "spec/api-breaks.toml").open("a", encoding="utf-8") as policy:
+            policy.write(f'[[break]]\nchange = "{change}"\nreason = "Obsolete."\nmigrate = "Use new-format."\n')
+        guide = self.root / "docs/UPGRADE-0.4.md"
+        with mock.patch.object(gate.api_breaks, "baseline_tag", return_value=baseline_tag):
+            for tag in ("", f"v{release}"):
+                policy = gate.GateContext(root=self.root, tag=tag).api_policy
+                self.assertIn(f"approval with no breaking change: {change}", gate.api_breaks.approval_errors([], policy, guide))
+            replay = gate.GateContext(root=self.root, profile="publish", tag=baseline_tag)
+            self.assertEqual(gate.api_breaks.approval_errors([], replay.api_policy, guide), [])
+            self.assertIn(change, gate.api_breaks.approval_errors([change], replay.api_policy, guide)[0])
+            with mock.patch.object(gate, "compare_release", return_value=1) as compare:
+                self.assertFails(gate.evaluate(self.CHECK, replay))
+                compare.assert_called_once_with(replay, replay.api_policy, gate.SEMVER_CRATES)
+        fake = gate.GateContext(root=self.root, tag=baseline_tag)
+        self.assertIn("checkout", self.assertFails(gate.evaluate(self.CHECK, fake)))
 
     def test_explicit_semver_check_cannot_bypass_the_comparison_or_consumer(self) -> None:
         seed_api_policy(self.root, "0.3.3", "0.4.0")

@@ -227,7 +227,7 @@ class GateContext:
     @cached_property
     def api_policy(self) -> api_breaks.Policy | Result:
         try:
-            return api_breaks.read_policy(self.root, SEMVER_BASELINE)
+            return api_breaks.read_policy(self.root, SEMVER_BASELINE, tag=self.tag)
         except (OSError, ValueError, KeyError, TypeError) as error:
             return failed(f"cannot apply spec/api-breaks.toml: {error}")
 
@@ -873,7 +873,7 @@ def check_release_manifests(ctx: GateContext) -> Result:
             return failed(f"version mismatch in {rel}: expected '{workspace_version}', found {', '.join(wrong)}")
 
     dependencies = cargo["workspace"].get("dependencies", {})
-    if errors := verify_versions.pin_errors("Cargo.toml", "workspace.dependencies", dependencies, workspace_version):
+    if errors := verify_versions.pin_errors("Cargo.toml", "workspace.dependencies", dependencies, workspace_version, tag=tag):
         return failed(errors[0])
 
     verify_script = root / "tools/verify_versions.py"
@@ -1915,6 +1915,13 @@ def is_offline_cache_miss(cargo_error: str) -> bool:
     return not stale and "offline" in cargo_error.lower()
 
 
+def check_pins_and_binding_locks(ctx: GateContext) -> Result:
+    manifests = check_release_manifests(ctx)
+    if manifests.status is not Status.PASS:
+        return manifests
+    return check_binding_locks(ctx)
+
+
 def check_binding_locks(ctx: GateContext) -> Result:
     if shutil.which("cargo") is None:
         return skipped("cargo is not on the PATH")
@@ -2550,10 +2557,10 @@ def check_trust_check_cost(ctx: GateContext) -> Result:
 CHECKS: list[Check] = [
     Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
     Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
-    Check("binding-locks", check_binding_locks, ("precheck",), "Each Cargo.lock under bindings/ is current (cargo metadata --locked --offline)"),
+    Check("binding-locks", check_pins_and_binding_locks, ("precheck",), "Check package versions and internal pins, then each binding lockfile with cargo metadata --locked --offline"),
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
-    Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
+    Check("release-manifests", check_release_manifests, ("local", "quick", "ci", "semver", "release", "publish", "measure"), "Package manifest versions and internal workspace pins"),
     Check("release-docs", check_release_docs, ("local", "quick", "ci", "release", "publish", "measure"), "docs/CONTRIBUTING.md names SEMVER_BASELINE and each file of the release-manifests check"),
     Check("packaging-scratch", cmd_check([PYTHON, "-B", "packaging/verify_scratch.py"]), ("local", "quick", "ci", "release", "publish", "precheck"), "The Dockerfile makes a scratch image, and update_manifests.py writes a release into each package manifest"),
     Check("notices-check", cmd_check([PYTHON, "-B", "tools/check_notices.py"]), ("local", "ci", "release", "publish", "publish-crates", "measure"), "Crate third-party NOTICE.md coverage"),

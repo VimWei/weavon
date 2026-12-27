@@ -19,8 +19,16 @@ STABLE_TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
 SHA40_RE = re.compile(r"[0-9a-f]{40}")
 
 
-def pin_errors(manifest: str, section: str, table: dict, target: str) -> list[str]:
+def historical_pins(tag: str) -> bool:
+    if not SEMVER_TAG_RE.fullmatch(tag):
+        return False
+    version = tag[1:].partition("-")[0]
+    return tuple(map(int, version.split("."))) < (0, 4, 0)
+
+
+def pin_errors(manifest: str, section: str, table: dict, target: str, *, tag: str = "") -> list[str]:
     errors = []
+    historical = historical_pins(tag)
     workspace = section == "workspace.dependencies"
     found = False
     for key, spec in table.items():
@@ -31,11 +39,13 @@ def pin_errors(manifest: str, section: str, table: dict, target: str) -> list[st
         version = spec.get("version") if isinstance(spec, dict) else spec
         if version is None and not workspace:
             continue
-        if version != f"={target}":
+        split = package.endswith("-cold") or (package.endswith("-core") and package != "weavon-core")
+        expected = target if historical and not split else f"={target}"
+        if version != expected:
             label = f"{key} ({package})" if key != package else package
             errors.append(
                 f"Internal pin mismatch in {manifest} [{section}.{label}]: "
-                f"expected '={target}', found '{version}'."
+                f"expected '{expected}', found '{version}'."
             )
     if workspace and not found:
         errors.append("Cargo.toml [workspace.dependencies] has no internal weavon dependencies.")
@@ -72,6 +82,8 @@ def check_manifests_and_pins(
     }
 
     target = expected if expected is not None else manifests["Cargo.toml [workspace.package]"]
+    if tag and tag != f"v{target}":
+        errors.append(f"Release tag '{tag}' does not match version '{target}'.")
 
     for name, version in manifests.items():
         if "-" in version and not allow_prerelease:
@@ -82,7 +94,8 @@ def check_manifests_and_pins(
                 f"Version mismatch in {name}: expected '{target}'{label}, found '{version}'."
             )
 
-    errors.extend(pin_errors("Cargo.toml", "workspace.dependencies", cargo["workspace"].get("dependencies", {}), target))
+    dependencies = cargo["workspace"].get("dependencies", {})
+    errors.extend(pin_errors("Cargo.toml", "workspace.dependencies", dependencies, target, tag=tag))
 
     def check_crate_manifest(manifest_rel: str) -> None:
         manifest_path = root / manifest_rel
@@ -92,7 +105,7 @@ def check_manifests_and_pins(
         sections = [("", data), *((f"target.{cfg}.", table) for cfg, table in data.get("target", {}).items())]
         for prefix, section in sections:
             for table in ("dependencies", "dev-dependencies", "build-dependencies"):
-                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target))
+                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target, tag=tag))
 
     # Check member and native binding manifests for hardcoded internal dependency versions.
     for member in cargo.get("workspace", {}).get("members", []):

@@ -335,11 +335,12 @@ def check_release(root, target, policy, crates, report=print):
 def main(argv):
     parser = argparse.ArgumentParser(description="Compares the public API with a release on crates.io.")
     parser.add_argument("--baseline", required=True, metavar="VERSION")
+    parser.add_argument("--tag", help="Release tag checked out for a manual publish")
     parser.add_argument("crates", nargs="+", metavar="CRATE")
     args = parser.parse_args(argv)
     paths = load_module("paths", REPO / "tools" / "paths.py")
     try:
-        policy = api_breaks.read_policy(REPO, args.baseline)
+        policy = api_breaks.read_policy(REPO, args.baseline, tag=args.tag)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"api-breaks: {error}", file=sys.stderr)
         return 2
