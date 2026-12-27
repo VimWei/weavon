@@ -59,8 +59,8 @@ env:
   # A tag push publishes for real. A manual run follows its dry-run input.
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && 'true' || 'false' }}
   # A manual run checks an existing tag with these files of its own commit.
-  # The packages are built from the tag.
-  GATE_FILES: scripts/gate.py scripts/test_gate.py spec/api-breaks.toml docs/CONTRIBUTING.md
+  # The packages are built from the tag, with the build flags of dist_build.py.
+  GATE_FILES: scripts/gate.py scripts/test_gate.py .github/workflows/ci.yml .github/workflows/recipes.yml tools/measure/dist_build.py spec/api-breaks.toml docs/CONTRIBUTING.md
 
 jobs:
   verify-version:
