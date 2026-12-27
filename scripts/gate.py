@@ -1625,7 +1625,7 @@ def check_musl_binary(ctx: GateContext) -> Result:
     env = {
         "CC_x86_64_unknown_linux_musl": "musl-gcc",
         "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER": "musl-gcc",
-        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS": "-C target-feature=+crt-static",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS": dist_build.STATIC_CRT,
     }
     if shutil.which("musl-gcc") is None or shutil.which("readelf") is None:
         return skipped("musl-gcc or readelf is not on PATH")
@@ -1688,7 +1688,7 @@ def build_dist(ctx: GateContext, source: Path, features: str) -> int:
         "CARGO_TARGET_DIR": str(target_dir),
         "CARGO_ENCODED_RUSTFLAGS": None,
     }
-    argv = [*recipe.cargo_command(host), *cargo_features(features)]
+    argv = recipe.cargo_command(host, features)
     code, _ = run_cmd(argv, ctx, cwd=source, env=env)
     if code == 0 and host:
         program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)

@@ -185,16 +185,9 @@ jobs:
             export MACOSX_DEPLOYMENT_TARGET=12.0
           elif [[ "$TARGET" == x86_64-apple-darwin ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
-          elif [[ "$TARGET" == x86_64-pc-windows-msvc ]]; then
-            export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          if [[ "$TARGET" == *-pc-windows-msvc ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=/OPT:REF -C link-arg=/OPT:ICF=5 -C link-arg=/INCREMENTAL:NO -C link-arg=/DEBUG:NONE"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
           cp "target/$TARGET/dist-lib/$LIB_NAME" "bindings/python/weavon/$LIB_NAME"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/python/
@@ -288,10 +281,8 @@ jobs:
       - name: Build libweavon_c with unwind support
         shell: bash
         run: |
-          if [[ "$TARGET" == aarch64-* ]]; then
-            RUSTFLAGS="${RUSTFLAGS:-} -Cllvm-args=-homogeneous-prolog-epilog -Cllvm-args=-machine-outliner-reruns=1"
-          fi
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python -B tools/measure/dist_build.py library-rustflags --target "$TARGET")"
+          export RUSTFLAGS
           cargo build --locked --profile dist-lib --target "$TARGET" -p weavon-c
           cp "target/$TARGET/dist-lib/$LIB_NAME" "bindings/python/weavon/$LIB_NAME"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/python/
@@ -427,7 +418,8 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - name: Build the WebAssembly module
         run: |
-          export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src/= --remap-path-prefix=${GITHUB_WORKSPACE:-$(pwd)}=w"
+          RUSTFLAGS="$(python3 -B tools/measure/dist_build.py library-rustflags --target wasm32-unknown-unknown)"
+          export RUSTFLAGS
           cargo build --locked -p weavon-wasm --target wasm32-unknown-unknown --profile dist --features all-formats
           cp target/wasm32-unknown-unknown/dist/weavon_wasm.wasm bindings/node/
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md bindings/node/

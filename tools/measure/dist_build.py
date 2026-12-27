@@ -79,6 +79,7 @@ def apple_icf(target: str) -> tuple[str, ...]:
     return apple_link_flags(target, linker, alternatives)
 
 
+AARCH64_OUTLINER = ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")
 MERGE_FUNCTIONS = ("-Cllvm-args=-enable-global-merge-func",)
 BLOCK_LAYOUT = ("-Cllvm-args=-apply-ext-tsp-for-size",)
 # On Apple silicon, LLVM gives a larger alignment to a function that has a `cmp`
@@ -106,7 +107,7 @@ SIZE_STEPS = (
     SizeStep("block-layout", "aarch64-apple-darwin", BLOCK_LAYOUT),
     SizeStep("block-layout", "x86_64-apple-darwin", BLOCK_LAYOUT),
     SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
-    SizeStep("aarch64-outliner", "aarch64-", ("-Cllvm-args=-homogeneous-prolog-epilog", "-Cllvm-args=-machine-outliner-reruns=1")),
+    SizeStep("aarch64-outliner", "aarch64-", AARCH64_OUTLINER),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
     SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
@@ -152,8 +153,8 @@ HOT_CRATES = (
 HOT_FLAGS = ("-Zinline-mir=yes", "-Zshare-generics=no")
 NO_PANIC_POSITIONS = "-Zlocation-detail=none"
 
-# Windows loads the network library at the first network call, not at each start.
-WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO", "/DELAYLOAD:ws2_32.dll", "delayimp.lib")
+WINDOWS_LINK = ("/OPT:REF", "/OPT:ICF=5", "/INCREMENTAL:NO")
+STATIC_CRT = "-Ctarget-feature=+crt-static"
 C_RUNTIME_DLL = re.compile(r"(?:vcruntime|msvc[pr]|ucrtbase|api-ms-win-crt-).*", re.IGNORECASE)
 # The largest page size of Linux on arm64. The kernel starts a program only when
 # its LOAD segments align to the page size of the system.
@@ -207,19 +208,35 @@ def musl_env(target: str, environ: Mapping[str, str]) -> dict[str, str]:
     return {tool: environ.get(tool, "musl-gcc") for tool in tools}
 
 
-def link_flags(target: str, environ: Mapping[str, str]) -> list[str]:
+def link_flags(target: str, environ: Mapping[str, str], *, library: bool = False) -> list[str]:
     flags = []
     if target.endswith("-linux-musl"):
-        flags.append("-Ctarget-feature=+crt-static")
+        flags.append(STATIC_CRT)
     if target == "aarch64-unknown-linux-musl":
         # `musl-gcc` asks for a dynamic loader also in this static program.
         flags += ["-Clink-arg=-Wl,--no-dynamic-linker", f"-Clink-arg=-Wl,-z,max-page-size={ARM64_LINUX_PAGE}"]
     if target.endswith("-windows-msvc"):
-        flags.append("-Ctarget-feature=+crt-static")
+        flags.append(STATIC_CRT)
         flags += [f"-Clink-arg={flag}" for flag in WINDOWS_LINK]
-        if environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
+        # Only the CLI delays loading Winsock until the first network call.
+        if not library:
+            flags += ["-Clink-arg=/DELAYLOAD:ws2_32.dll", "-Clink-arg=delayimp.lib"]
+        if library or environ.get("CARGO_PROFILE_DIST_DEBUG") != "true":
             flags.append("-Clink-arg=/DEBUG:NONE")
     return flags
+
+
+def remap_paths(root: Path, environ: Mapping[str, str]) -> str:
+    cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    return f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w"
+
+
+def library_rustflags(target: str, environ: Mapping[str, str]) -> str:
+    flags = [environ.get("RUSTFLAGS", ""), *link_flags(target, environ, library=True)]
+    if target.startswith("aarch64-"):
+        flags.extend(AARCH64_OUTLINER)
+    flags.append(remap_paths(ROOT, environ))
+    return " ".join(flag for flag in flags if flag)
 
 
 def build_env(root: Path, target: str, environ: Mapping[str, str], without: str | None = None) -> dict[str, str]:
@@ -238,8 +255,7 @@ def build_env(root: Path, target: str, environ: Mapping[str, str], without: str 
         flags.append(f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld")
     flags += rustflags(target, without)
     flags.append(NO_PANIC_POSITIONS)
-    cargo_home = environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
-    flags.append(f"--remap-path-prefix={cargo_home}/registry/src/= --remap-path-prefix={root}=w")
+    flags.append(remap_paths(root, environ))
     env["RUSTFLAGS"] = " ".join(flag for flag in flags if flag)
     return env
 
@@ -354,7 +370,12 @@ def main() -> int:
     command = commands.add_parser("build", help="Build and sign the program into TARGET/dist of the build folder")
     command.add_argument("--target", required=True, help="Target triple of the build")
     command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
+    flags = commands.add_parser("library-rustflags", help="Print RUSTFLAGS for the C and WebAssembly libraries")
+    flags.add_argument("--target", required=True)
     args = parser.parse_args()
+    if args.command == "library-rustflags":
+        print(library_rustflags(args.target, os.environ))
+        return 0
     try:
         return build(args.target, args.features)
     except OSError as error:
