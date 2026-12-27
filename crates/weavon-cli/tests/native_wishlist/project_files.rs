@@ -609,6 +609,99 @@ fn a_build_reads_project_paths_only_inside_the_project_folder() {
 }
 
 #[test]
+fn joined_project_inputs_reject_uris_before_globs() {
+    let work = Work::new("project-join-uris");
+    work.write("outside.md", "Outside\n");
+    std::fs::create_dir(work.path("proj")).expect("create project");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        symlink("../outside.md", work.path("proj/link.md")).expect("link to a file");
+        work.write(
+            "curl",
+            &tool_path::sh_script(": > \"$CURL_CALLED\"\nexit 1\n"),
+        );
+        std::fs::set_permissions(work.path("curl"), std::fs::Permissions::from_mode(0o755))
+            .expect("make curl executable");
+    }
+    for value in [
+        #[cfg(unix)]
+        "file:link.md?x=1",
+        "file:%2e%2e%2foutside.md?x=1",
+        "file:..%2foutside.md?x=1",
+        "FILE:%2e%2e%2foutside.md?x=1",
+        "http://127.0.0.1:9?x=1",
+        "https://127.0.0.1:9?x=1",
+        "http:foo",
+        "http:/",
+        "data:text/plain,hi?x=1",
+    ] {
+        work.write("proj/weavon.yaml", &format!("input-files: ['{value}']\n"));
+        for (folder, config) in [("proj", "weavon.yaml"), (".", "proj/weavon.yaml")] {
+            let args = ["build", "--config", config, "-o", "joined.html"];
+            let run = work.run_with(&args, "", |command| {
+                command
+                    .current_dir(work.path(folder))
+                    .env("PATH", work.path("."))
+                    .env("CURL_CALLED", work.path("called"));
+            });
+            assert!(
+                !work.path("called").exists(),
+                "curl ran for {value} in {folder}"
+            );
+            assert_eq!(run.code, 6, "{value} in {folder}: {}", run.stderr);
+            assert!(run.stderr.contains(value), "{}", run.stderr);
+            assert!(!work.path(folder).join("joined.html").exists());
+        }
+    }
+}
+
+#[test]
+fn explicit_epub_assets_can_match_a_project_cover_path() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    let work = Work::new("project-explicit-assets");
+    work.write("proj/ch.md", "# Chapter\n");
+    work.write("proj/face.ttf", "project font");
+    work.write("outside.ttf", "explicit font");
+    std::fs::write(work.path("outside.png"), COVER).expect("write cover");
+    work.write(
+        "proj/weavon.yaml",
+        "epub-cover-image: ../outside.png\nepub-fonts: [face.ttf]\n",
+    );
+    let args = [
+        "ch.md",
+        "--epub-cover-image",
+        "../outside.png",
+        "--epub-embed-font",
+        "../outside.ttf",
+        "-o",
+        "joined.epub",
+    ];
+    let run = build_in(&work, "proj", &args);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let bytes = work.read("proj/joined.epub");
+    let mut epub = Archive::open(&bytes, ArchiveLimits::default()).expect("read EPUB");
+    assert_eq!(
+        epub.read("EPUB/media/file0.png").expect("cover"),
+        Some(COVER.to_vec())
+    );
+    for (name, contents) in [
+        ("face.ttf", "project font"),
+        ("outside.ttf", "explicit font"),
+    ] {
+        assert_eq!(
+            epub.read(&format!("EPUB/fonts/{name}")).expect("font"),
+            Some(contents.as_bytes().to_vec())
+        );
+    }
+    work.write("proj/weavon.yaml", "epub-fonts: [../other.ttf]\n");
+    let run = build_in(&work, "proj", &args);
+    assert_eq!(run.code, 6, "{}", run.stderr);
+    assert!(run.stderr.contains("epub-fonts"), "{}", run.stderr);
+}
+
+#[test]
 fn a_build_reads_files_outside_the_project_that_the_command_names() {
     let work = Work::new("project-build-explicit");
     work.write("outside.md", "Outside\n");
@@ -646,25 +739,22 @@ fn project_data_uris_give_the_same_epub_from_each_folder() {
     let input = input.to_str().expect("a UTF-8 path");
     let output = work.path("out.epub");
     let output = output.to_str().expect("a UTF-8 path");
-    for folder in ["proj", "."] {
-        work.write(
-            "proj/weavon.yaml",
-            &format!(
-                "chapters: [ch.md]\ntargets: [epub]\nepub-cover-image: {COVER_URI}\nepub-fonts: ['data:font/ttf,abc']\n"
-            ),
-        );
-        let run = build_in(&work, folder, &[]);
-        assert_eq!(run.code, 0, "{folder}: {}", run.stderr);
-        assert!(cover_of("proj/dist/ch.epub").is_some(), "{folder}");
-        std::fs::remove_dir_all(work.path("proj/dist")).expect("remove the output");
-        work.write(
-            "proj/weavon.yaml",
-            &format!("epub-cover-image: {COVER_URI}\n"),
-        );
-        let run = build_in(&work, folder, &[input, "-o", output]);
-        assert_eq!(run.code, 0, "{folder}: {}", run.stderr);
-        assert!(cover_of("out.epub").is_some(), "{folder}");
-        std::fs::remove_file(output).expect("remove the output");
+    for cover in [COVER_URI, &COVER_URI.replacen("data:", "DATA:", 1)] {
+        for folder in ["proj", "."] {
+            let yaml = format!(
+                "chapters: [ch.md]\ntargets: [epub]\nepub-cover-image: {cover}\nepub-fonts: ['data:font/ttf,abc']\n"
+            );
+            work.write("proj/weavon.yaml", &yaml);
+            let run = build_in(&work, folder, &[]);
+            assert_eq!(run.code, 0, "{folder}: {}", run.stderr);
+            assert!(cover_of("proj/dist/ch.epub").is_some(), "{folder}");
+            std::fs::remove_dir_all(work.path("proj/dist")).expect("remove the output");
+            work.write("proj/weavon.yaml", &format!("epub-cover-image: {cover}\n"));
+            let run = build_in(&work, folder, &[input, "-o", output]);
+            assert_eq!(run.code, 0, "{folder}: {}", run.stderr);
+            assert!(cover_of("out.epub").is_some(), "{folder}");
+            std::fs::remove_file(output).expect("remove the output");
+        }
     }
 }
 
@@ -717,6 +807,8 @@ fn a_build_refuses_urls_and_standard_input_the_same_from_each_folder() {
         ("-", "bibliography"),
         ("http://127.0.0.1:9/a", "template"),
         ("data:text/html,a", "template"),
+        ("http:foo", "template"),
+        ("http:/", "template"),
     ] {
         let yaml = format!("chapters: [ch.md]\ntargets: [html]\n{key}: '{value}'\n");
         work.write("proj/weavon.yaml", &yaml);
