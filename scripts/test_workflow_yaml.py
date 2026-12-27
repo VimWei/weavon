@@ -104,6 +104,7 @@ class PublishManualRunTests(unittest.TestCase):
         step = next((s for s in self.workflow["jobs"]["verify-version"]["steps"] if s.get("name") == self.STEP), None)
         self.assertIsNotNone(step, f"publish.yml has no step {self.STEP!r}")
         gate_files = self.workflow["env"]["GATE_FILES"].split()
+        self.assertEqual([name for name in gate_files if not (ROOT / name).is_file()], [])
         base = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         base |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
