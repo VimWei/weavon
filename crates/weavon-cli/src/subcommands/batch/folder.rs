@@ -107,6 +107,9 @@ pub(super) fn run_conversion_batch_inner(
         .as_ref()
         .map(|_| build_dep_hash_for_batch(&settings));
     let reservations = Mutex::new(planner);
+    let order = dispatch_order(jobs.len(), threads, |i| {
+        std::fs::metadata(decode(&jobs.at(i).input)).map_or(0, |meta| meta.len())
+    });
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let results: Vec<_> = jobs.iter().map(|_| Mutex::new(None)).collect_vec();
@@ -120,10 +123,11 @@ pub(super) fn run_conversion_batch_inner(
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(job) = jobs.get(index) else {
+            let slot = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&index) = order.get(slot) else {
                 return;
             };
+            let job = jobs.at(index);
             if let Some(progress) = &progress {
                 progress.update(|status| {
                     status.detail.clone_from(&job.relative);
@@ -203,6 +207,15 @@ pub(super) fn run_conversion_batch_inner(
         persistent_cache.as_deref(),
     )?;
     Ok(i32::from(failed > 0 || converted < jobs.len()))
+}
+
+fn dispatch_order(count: usize, threads: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
+    let mut order: Vec<_> = (0..count).collect();
+    if threads > 1 {
+        let sizes = (0..count).map(size).collect_vec();
+        order.sort_cold_by_key(|&i| std::cmp::Reverse(*sizes.at(i)));
+    }
+    order
 }
 
 fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: &mut Vec<String>) {
@@ -756,4 +769,35 @@ fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, Write as _};
+
+    #[test]
+    fn parallel_dispatch_starts_with_large_inputs_and_keeps_ties_stable() {
+        let size = |i: usize| [1, 200, 2, 200][i];
+        assert_eq!(dispatch_order(4, 1, size), [0, 1, 2, 3]);
+        assert_eq!(dispatch_order(4, 2, size), [1, 3, 2, 0]);
+    }
+
+    #[test]
+    fn stdout_reports_short_writes_and_a_full_disk() {
+        let mut short = [0; 2];
+        for result in [
+            short.as_mut_slice().write_all(b"long"),
+            Err(io::ErrorKind::StorageFull.into()),
+        ] {
+            let kind = result.as_ref().err().map(io::Error::kind);
+            assert!(matches!(
+                kind,
+                Some(io::ErrorKind::WriteZero | io::ErrorKind::StorageFull)
+            ));
+            assert!(
+                matches!(crate::stdout_result(result), Err(err) if matches!(*err, Error::Io(_)))
+            );
+        }
+    }
 }
