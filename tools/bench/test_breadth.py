@@ -105,6 +105,15 @@ class RunTest(ProgramTest):
                 self.assertEqual(record.error, "output mismatch on run 2")
                 self.assertEqual(len(record.cpu_ms), 1)
 
+    def test_missing_or_invalid_timed_output_names_the_run(self):
+        document = b'{"pandoc-api-version":[1,24],"blocks":[],"meta":{}}'
+        job = breadth.Job("read:csv", "matrix", "in", ("-t", "json"))
+        for changed in (None, b"{}", b""):
+            with self.subTest(changed=changed):
+                record = self.run_outputs(job, [document, changed])
+                self.assertIn("output mismatch on run 1", record.error)
+                self.assertEqual(record.cpu_ms, [])
+
     def test_a_changed_pdf_page_count_invalidates_the_sample(self):
         (job,) = breadth_inputs.pdf_jobs()
         with mock.patch.object(breadth.pdf_engines, "count_pdf_pages", side_effect=[2, 1]):
@@ -117,7 +126,8 @@ class RunTest(ProgramTest):
         data = iter(outputs)
 
         def run_once(*args, **kwargs):
-            (self.dir / job.output).write_bytes(next(data))
+            if (output := next(data)) is not None:
+                (self.dir / job.output).write_bytes(output)
             return 0, breadth.bench_run.Sample(1, 1, 0, 1, 1)
 
         tool = breadth.Tool("weavon", self.weavon)
