@@ -3,11 +3,13 @@
 use super::{NodeKind, NoteSide, StateDiagram, StateScope};
 use crate::diagrams::budget::Budget;
 use crate::diagrams::graph::{
-    BoxLayout, Direction, EdgeLabel, End, Endpoint, Shape, compute_layout, label_room,
-    node_boxes as place_boxes, route,
+    BoxLayout, Connections, Direction, EdgeLabel, End, Endpoint, Layout, Shape, compute_layout,
+    label_room, node_boxes as place_boxes, route,
 };
+use crate::diagrams::metrics::MERMAID_LINE_HEIGHT as LINE_HEIGHT;
+use crate::diagrams::metrics::Metrics;
 use crate::diagrams::svg::{
-    Anchor, FONT_SIZE, LINE_HEIGHT, Marker, Paint, Stroke, Svg, label_lines, label_size, text_width,
+    Anchor, FONT_SIZE, Marker, Paint, Stroke, Svg, label_lines, text_width,
 };
 
 const COMP_HEADER_H: f64 = 28.0;
@@ -27,11 +29,6 @@ pub(super) struct ScopeLayout {
     dividers: Vec<Divider>,
 }
 
-fn label_texts(scope: &StateScope) -> Vec<Option<&str>> {
-    let labels = scope.edges.iter().map(|edge| edge.label.as_deref());
-    labels.collect()
-}
-
 pub(super) fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
@@ -46,7 +43,13 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let label_room = label_room(&label_texts(scope));
+    let label_room = label_room(
+        &scope
+            .edges
+            .iter()
+            .map(|edge| edge.label.as_deref())
+            .collect::<Vec<_>>(),
+    );
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
         edge_middle: vec![Vec::new(); scope.edges.len()],
@@ -60,23 +63,22 @@ pub(super) fn compute_scope_layout(
     // is a straight line.
     for region in scope.regions() {
         budget.step()?;
-        let (inside, pairs): (Vec<usize>, Vec<(Endpoint, Endpoint)>) = scope
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| region.contains(&e.from) && region.contains(&e.to))
-            .map(|(i, e)| {
-                (
-                    i,
-                    (
-                        Endpoint::Node(e.from - region.start),
-                        Endpoint::Node(e.to - region.start),
-                    ),
-                )
-            })
-            .unzip();
+        let mut inside = Vec::new();
+        let mut pairs = Vec::new();
+        for (i, edge) in scope.edges.iter().enumerate() {
+            if region.contains(&edge.from) && region.contains(&edge.to) {
+                inside.push(i);
+                pairs.push((
+                    Endpoint::Node(edge.from - region.start),
+                    Endpoint::Node(edge.to - region.start),
+                ));
+            }
+        }
         let part = compute_layout(
-            scope.direction,
+            Layout {
+                direction: scope.direction,
+                metrics: &Metrics::MERMAID,
+            },
             sizes.get(region.clone()).unwrap_or_default(),
             &pairs,
             &[],
@@ -102,10 +104,12 @@ pub(super) fn compute_scope_layout(
                 *center = (x + dx, y + dy);
             }
         }
-        for (&edge, middle) in inside.iter().zip(part.edge_middle) {
-            if let Some(slot) = layout.edge_middle.get_mut(edge) {
-                *slot = middle.into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
+        for (&edge, mut middle) in inside.iter().zip(part.edge_middle) {
+            for (x, y) in &mut middle {
+                *x += dx;
+                *y += dy;
             }
+            layout.edge_middle[edge] = middle;
         }
         let (x0, y0, x1, y1) = extent;
         let moved = (x0 + dx, y0 + dy, x1 + dx, y1 + dy);
@@ -195,13 +199,13 @@ fn measure_node(node: &NodeKind, children: &[Option<ScopeLayout>]) -> (f64, f64)
     clippy::too_many_arguments,
     reason = "the recursion passes one drawing state as separate parts"
 )]
-pub(super) fn draw_scope(
-    diagram: &StateDiagram,
+pub(super) fn draw_scope<'a>(
+    diagram: &'a StateDiagram,
     scope_idx: usize,
     layouts: &[Option<ScopeLayout>],
     offset: (f64, f64),
     svg: &mut Svg,
-    edge_labels: &mut Vec<EdgeLabel>,
+    edge_labels: &mut Vec<EdgeLabel<'a>>,
     node_boxes: &mut Vec<(f64, f64, f64, f64)>,
     budget: &Budget,
 ) -> crate::StrResult<()> {
@@ -347,24 +351,32 @@ pub(super) fn draw_scope(
     }
 
     // Draw transitions in this scope.
-    let pairs: Vec<(Endpoint, Endpoint)> = scope
-        .edges
-        .iter()
-        .map(|edge| (Endpoint::Node(edge.from), Endpoint::Node(edge.to)))
-        .collect();
+    let mut edges = Connections::new(scope.edges.len());
+    for edge in &scope.edges {
+        edges.push(
+            Endpoint::Node(edge.from),
+            Endpoint::Node(edge.to),
+            edge.label.as_deref(),
+        );
+    }
     let boxes = place_boxes(&sl.layout.node_center, &sl.sizes);
     let routes = route(
-        scope.direction,
-        &pairs,
+        Layout {
+            direction: scope.direction,
+            metrics: &Metrics::MERMAID,
+        },
+        &edges.pairs,
         &sl.layout.edge_middle,
         &|end| state_end(scope, sl, end.node()?),
-        &label_texts(scope),
+        &edges.labels,
         &boxes,
         budget,
     )?;
-    for (edge, points) in scope.edges.iter().zip(routes) {
+    for (edge, mut points) in scope.edges.iter().zip(routes) {
         budget.step()?;
-        let points: Vec<(f64, f64)> = points.into_iter().map(shift).collect();
+        for point in &mut points {
+            *point = shift(*point);
+        }
         svg.polyline_rounded(
             &points,
             Paint::default(),
@@ -373,7 +385,7 @@ pub(super) fn draw_scope(
             Some(Marker::Arrow),
         );
         if let Some(label) = &edge.label {
-            edge_labels.push((points, label.clone()));
+            edge_labels.push((points, label.as_str()));
         }
     }
 
@@ -392,7 +404,7 @@ fn draw_notes(scope: &StateScope, sl: &ScopeLayout, offset: (f64, f64), svg: &mu
         };
         let (cx, cy) = (center.0 + offset.0, center.1 + offset.1);
         let lines = label_lines(&note.text);
-        let (text_w, text_h) = label_size(&lines);
+        let (text_w, text_h) = Metrics::MERMAID.label_size(&lines);
         let note_w = text_w + 20.0;
         let note_h = text_h + 10.0;
         let left = match note.side {

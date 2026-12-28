@@ -1,5 +1,3 @@
-/// The space around a drawing in pixels.
-const MARGIN: f64 = 16.0;
 /// The largest width and height of a drawing in pixels.
 pub(crate) const MAX_CANVAS: f64 = 16_384.0;
 /// The largest distance of a shape from the origin in pixels. A viewer can
@@ -62,7 +60,7 @@ impl Area {
         }
     }
 
-    pub(super) fn view_box(self) -> crate::StrResult<[f64; 4]> {
+    pub(super) fn view_box(self, margin: f64) -> crate::StrResult<[f64; 4]> {
         let (min, max) = match self {
             Area::Empty => ((0.0, 0.0), (0.0, 0.0)),
             Area::Covered { min, max } => (min, max),
@@ -72,9 +70,9 @@ impl Area {
                 );
             }
         };
-        let (x, y) = ((min.0 - MARGIN).floor(), (min.1 - MARGIN).floor());
-        let width = (max.0 + MARGIN).ceil() - x;
-        let height = (max.1 + MARGIN).ceil() - y;
+        let (x, y) = ((min.0 - margin).floor(), (min.1 - margin).floor());
+        let width = (max.0 + margin).ceil() - x;
+        let height = (max.1 + margin).ceil() - y;
         if width > MAX_CANVAS || height > MAX_CANVAS {
             return Err("the drawing is larger than 16384 pixels (the size limit)".into());
         }
@@ -89,7 +87,7 @@ mod tests {
     #[test]
     fn a_shape_without_a_usable_place_does_not_make_an_empty_drawing() {
         assert_eq!(
-            Area::Empty.view_box().ok(),
+            Area::Empty.view_box(16.0).ok(),
             Some([-16.0, -16.0, 32.0, 32.0])
         );
         for place in [f64::NAN, f64::INFINITY, -1e20, 1e7] {
@@ -97,10 +95,10 @@ mod tests {
                 let mut area = Area::Empty;
                 area.include(x, y);
                 area.include(1.0, 1.0);
-                assert!(area.view_box().is_err(), "{x} {y}");
+                assert!(area.view_box(16.0).is_err(), "{x} {y}");
                 let mut outer = Area::Empty;
                 outer.include_area(area);
-                assert!(outer.view_box().is_err(), "{x} {y}");
+                assert!(outer.view_box(16.0).is_err(), "{x} {y}");
             }
         }
     }

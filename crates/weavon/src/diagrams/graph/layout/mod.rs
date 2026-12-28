@@ -1,6 +1,7 @@
 //! The layered layout engine that places the nodes, edges and groups of a diagram.
 
 mod block;
+mod column;
 mod coordinate;
 mod cycle;
 mod group;
@@ -17,20 +18,19 @@ use rank::{rank_nodes, tighten_ranks};
 use weavon_ast::SortCold as _;
 
 use crate::diagrams::budget::Budget;
-use crate::diagrams::svg::{LINE_HEIGHT, bold_text_width, label_lines, label_size};
+use crate::diagrams::metrics::Metrics;
+use crate::diagrams::svg::{bold_text_width, label_lines};
 
 use super::{Direction, Endpoint, Group, Limits, Node, Shape, VIRTUAL_POINTS_PER_EDGE, one_line};
 
-/// The space between two ranks.
-const RANK_GAP: f64 = 60.0;
-/// The space between two nodes in one rank.
-const NODE_GAP: f64 = 36.0;
+#[derive(Clone, Copy)]
+pub(crate) struct Layout<'a> {
+    pub(crate) direction: Direction,
+    pub(crate) metrics: &'a Metrics,
+}
+
 /// The width of a virtual point.
 const VIRTUAL_WIDTH: f64 = 12.0;
-/// The space between a group border and its members.
-const GROUP_PAD: f64 = 14.0;
-/// The space between two sibling group borders.
-const GROUP_GAP: f64 = 12.0;
 /// The horizontal padding before and after a group title.
 pub(crate) const GROUP_TITLE_PAD: f64 = 8.0;
 
@@ -59,6 +59,7 @@ struct Item {
     across: f64,
     /// The group key that keeps group members together.
     group: Option<usize>,
+    order: usize,
 }
 
 impl Item {
@@ -69,17 +70,22 @@ impl Item {
 }
 
 /// A size of a node: width and height.
-pub(super) fn node_size(node: &Node) -> (f64, f64) {
+pub(super) fn node_size(node: &Node, metrics: &Metrics) -> (f64, f64) {
     let lines = label_lines(&node.label);
-    let (width, height) = label_size(&lines);
-    let (width, height) = (width.max(24.0), height.max(LINE_HEIGHT));
+    let (width, height) = metrics.label_size(&lines);
+    let width = width.max(24.0);
+    let pad_x = metrics.node_pad_x;
+    let pad_y = metrics.node_pad_y;
     let (width, height) = match node.shape {
-        Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => {
-            (width + 28.0, height + 18.0)
+        Shape::Box | Shape::Rounded | Shape::Plain | Shape::Asymmetric => (
+            width.max(metrics.node_min_width) + 2.0 * pad_x,
+            height + 2.0 * pad_y,
+        ),
+        Shape::Hexagon | Shape::Parallelogram | Shape::Subroutine => {
+            (width + 2.0 * pad_x + 8.0, height + 2.0 * pad_y)
         }
-        Shape::Hexagon | Shape::Parallelogram | Shape::Subroutine => (width + 36.0, height + 18.0),
-        Shape::Stadium => (width + 40.0, height + 18.0),
-        Shape::Database => (width + 28.0, height + 30.0),
+        Shape::Stadium => (width + 2.0 * pad_x + 12.0, height + 2.0 * pad_y),
+        Shape::Database => (width + 2.0 * pad_x, height + 2.0 * pad_y + 12.0),
         Shape::Diamond => (width * 1.5 + 30.0, height * 1.5 + 28.0),
         Shape::Ellipse => (width * 1.3 + 24.0, height + 24.0),
         Shape::Circle => {
@@ -107,7 +113,7 @@ pub(crate) struct BoxLayout {
 /// Runs the layered layout over pre-measured node boxes, edges, and
 /// groups. Shared by flowcharts, DOT, D2, ER, Class, and State diagrams.
 pub(crate) fn compute_layout(
-    direction: Direction,
+    layout: Layout<'_>,
     sizes: &[(f64, f64)],
     edges: &[(Endpoint, Endpoint)],
     groups: &[Group],
@@ -115,6 +121,7 @@ pub(crate) fn compute_layout(
     limits: Limits,
     budget: &Budget,
 ) -> crate::StrResult<BoxLayout> {
+    let Layout { direction, metrics } = layout;
     if sizes.is_empty() {
         return Ok(BoxLayout {
             node_center: Vec::new(),
@@ -125,7 +132,7 @@ pub(crate) fn compute_layout(
         });
     }
     budget.check()?;
-    let mut collapsed = collapse(direction, sizes, edges, groups, label_room, limits, budget)?;
+    let mut collapsed = collapse(layout, sizes, edges, groups, label_room, limits, budget)?;
     let outer_sizes = &collapsed.sizes;
     let count = outer_sizes.len();
     let mut oriented = std::mem::take(&mut collapsed.edges);
@@ -139,26 +146,19 @@ pub(crate) fn compute_layout(
     let rank = rank_nodes(count, &oriented);
     let rank = tighten_ranks(count, &oriented, &rank, budget);
     budget.check()?;
-    let outer_groups = collapsed.outer_groups(groups, budget)?;
-    let tree = Tree::new(&outer_groups, count, budget)?;
-    let ranks = insert_virtual_points(
-        direction,
-        outer_sizes,
-        &oriented,
-        &tree,
-        &rank,
-        limits,
-        budget,
-    )?;
+    let members = collapsed.outer_members(groups, budget)?;
+    let tree = Tree::new(groups, &members, count, budget)?;
+    let ranks =
+        insert_virtual_points(layout, outer_sizes, &oriented, &tree, &rank, limits, budget)?;
     budget.check()?;
     let place = order_layers(&ranks.layers, &ranks.chains, &tree.paths, budget);
     budget.check()?;
-    let mut bounds = Bounds::new(direction, &ranks.layers, &outer_groups, &tree.paths);
-    let grid = assign_coordinates(
+    let mut bounds = Bounds::new(layout, &ranks.layers, groups, &tree.paths);
+    let mut grid = assign_coordinates(
         direction,
         label_room,
         &ranks.layers,
-        &place,
+        place,
         &ranks.chains,
         &mut bounds,
         budget,
@@ -166,12 +166,28 @@ pub(crate) fn compute_layout(
     budget.check()?;
     let mut group_order: Vec<usize> = (0..groups.len()).collect();
     group_order.sort_cold_by_key(|&index| groups[index].depth);
+    let router = route::Router {
+        ranks: &ranks,
+        reversed: &reversed,
+        edges,
+        sizes,
+        metrics,
+        budget,
+    };
+    if metrics.drawing.orthogonal_edges && groups.is_empty() {
+        coordinate::align_chains(&ranks, &oriented, &mut grid, budget);
+        router.optimize_columns(&mut grid);
+        budget.check()?;
+    }
     let item_centers = node_centers(&grid, &ranks.position);
-    let node_center = collapsed.place_members(&item_centers, budget)?;
     let mut group_boxes = bounds.boxes(&grid);
-    collapsed.place_groups(&item_centers, &mut group_boxes);
+    let node_center = collapsed.place_members(groups, &mut group_boxes, &item_centers, budget)?;
 
-    let mut edge_middle = route::edge_middle(&ranks.chains, &reversed, &grid);
+    let mut edge_middle = if metrics.drawing.orthogonal_edges {
+        router.route(&grid, &node_center, &group_boxes)?
+    } else {
+        route::edge_middle(&ranks.chains, &reversed, &grid)
+    };
     collapsed.place_edges(&item_centers, &mut edge_middle, budget)?;
     budget.check()?;
 
@@ -202,7 +218,7 @@ struct Ranks {
 }
 
 fn insert_virtual_points(
-    direction: Direction,
+    layout: Layout<'_>,
     sizes: &[(f64, f64)],
     oriented: &[(usize, usize)],
     tree: &Tree,
@@ -211,7 +227,7 @@ fn insert_virtual_points(
     budget: &Budget,
 ) -> crate::StrResult<Ranks> {
     let count = sizes.len();
-    let rank_of = |node: usize| rank.get(node).copied().unwrap_or(0);
+    let rank_of = |node: usize| rank[node];
     let virtual_points: usize = oriented
         .iter()
         .map(|&(from, to)| rank_of(to).saturating_sub(rank_of(from) + 1))
@@ -225,7 +241,7 @@ fn insert_virtual_points(
         )
         .into());
     }
-    let horizontal = direction.horizontal();
+    let horizontal = layout.direction.horizontal();
     let rank_count = rank.iter().copied().max().map_or(0, |max| max + 1);
     let mut layers: Vec<Vec<Item>> = vec![Vec::new(); rank_count];
     let mut position = vec![(0, 0); count];
@@ -238,21 +254,30 @@ fn insert_virtual_points(
         } else {
             (width, height)
         };
-        if let Some(layer) = layers.get_mut(rank) {
-            position[node] = (rank, layer.len());
-            layer.push(Item {
-                node: Some(node),
-                along,
-                across,
-                group,
-            });
-        }
+        let layer = &mut layers[rank];
+        position[node] = (rank, layer.len());
+        layer.push(Item {
+            node: Some(node),
+            along,
+            across,
+            group,
+            order: if layout.metrics.drawing.orthogonal_edges {
+                node
+            } else {
+                layer.len()
+            },
+        });
     }
     let mut chains: Vec<Vec<(usize, usize)>> = Vec::with_capacity(oriented.len());
     for &(from, to) in oriented {
         budget.step()?;
-        let mut chain = vec![position.get(from).copied().unwrap_or((0, 0))];
-        let shared = tree.shared(tree.node_group[from], tree.node_group[to]);
+        let mut chain = Vec::with_capacity(rank_of(to).saturating_sub(rank_of(from)).max(1) + 1);
+        chain.push(position[from]);
+        let (a, b) = (tree.node_group[from], tree.node_group[to]);
+        let mut shared = tree.shared(a, b);
+        if layout.metrics.drawing.orthogonal_edges {
+            shared = shared.or(b).or(a);
+        }
         for (layer_index, layer) in layers
             .iter_mut()
             .enumerate()
@@ -265,10 +290,15 @@ fn insert_virtual_points(
                 along: VIRTUAL_WIDTH,
                 across: 0.0,
                 group: shared,
+                order: if layout.metrics.drawing.orthogonal_edges {
+                    to
+                } else {
+                    layer.len()
+                },
             });
             chain.push((layer_index, layer.len() - 1));
         }
-        chain.push(position.get(to).copied().unwrap_or((0, 0)));
+        chain.push(position[to]);
         chains.push(chain);
     }
     fill_spans(&mut layers, &tree.paths);

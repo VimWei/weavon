@@ -38,6 +38,7 @@ mod gantt;
 mod git_graph;
 mod graph;
 mod mermaid;
+mod metrics;
 mod mindmap;
 mod pie;
 mod pikchr;
@@ -67,7 +68,7 @@ use weavon_core::{ByteSpan, Context, Diagnostic, FormatId, MediaItem, Result};
 
 /// The version of the renderers. A change of the output changes this value,
 /// so old cache files do not match.
-pub const RENDERER_VERSION: &str = "weavon-diagrams-35";
+pub const RENDERER_VERSION: &str = "weavon-diagrams-42";
 
 /// The code block classes that name a diagram language.
 const CLASSES: &str = "mermaid dot graphviz d2 pikchr";
@@ -214,10 +215,26 @@ fn render_diagram_svg_until(
     };
     let drawn = match kind {
         "mermaid" => render_mermaid(source, limits, ids, &theme, budget),
-        "dot" | "graphviz" => dot::parse_dot(source, limits, budget)
-            .and_then(|graph| graph::render(&graph, "Graphviz diagram", ids, &theme, budget)),
-        "d2" => d2::parse_d2(source, limits, budget)
-            .and_then(|graph| graph::render(&graph, "D2 diagram", ids, &theme, budget)),
+        "dot" | "graphviz" => dot::parse_dot(source, limits, budget).and_then(|graph| {
+            graph::render(
+                &graph,
+                "Graphviz diagram",
+                ids,
+                &theme,
+                &metrics::Metrics::weavon(),
+                budget,
+            )
+        }),
+        "d2" => d2::parse_d2(source, limits, budget).and_then(|graph| {
+            graph::render(
+                &graph,
+                "D2 diagram",
+                ids,
+                &theme,
+                &metrics::Metrics::weavon(),
+                budget,
+            )
+        }),
         "pikchr" => pikchr::render_pikchr(source, limits, ids, &theme, budget),
         other => Err(
             weavon_ast::join_text!("the diagram language '", other, "' is not supported").into(),
@@ -279,7 +296,7 @@ fn render_mermaid(
                 limits,
                 budget,
             )?;
-            return graph::render(&graph, "Flowchart", ids, &theme, budget);
+            return graph::render(&graph, "Flowchart", ids, &theme, &metrics::Metrics::mermaid(), budget);
         },
         "sequenceDiagram" => {
             return sequence::render_sequence(&source.body, &source.config, limits, ids, &theme, budget);

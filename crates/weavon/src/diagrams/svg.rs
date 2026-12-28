@@ -5,7 +5,11 @@
 //! output bytes are the same on each platform.
 
 mod area;
+mod path;
 mod text;
+
+use super::metrics::{DrawingMetrics, Metrics};
+pub(crate) use path::{push_command, push_polyline};
 
 use crate::util::{cat3, push_parts, push_u64};
 use weavon_ast::slicing::SliceExt as _;
@@ -27,8 +31,6 @@ const TITLE_FONT: f64 = 16.0;
 /// The distance from the top of the content to the middle of a diagram
 /// title, in pixels.
 const TITLE_GAP: f64 = 18.0;
-/// The size of a round corner of a line, in pixels.
-const CORNER: f64 = 10.0;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint<'a> {
@@ -249,18 +251,25 @@ pub(crate) struct Svg {
     ids: String,
     /// The colors of the drawing.
     theme: Theme,
+    pub(super) metrics: &'static DrawingMetrics,
 }
 
 impl Svg {
     /// Starts a drawing. `ids` is the identifier prefix of its markers and
     /// `theme` gives its colors.
     pub(crate) fn new(ids: &str, theme: Theme) -> Svg {
+        Self::with_metrics(ids, theme, &Metrics::WEAVON)
+    }
+
+    #[inline(never)]
+    pub(crate) fn with_metrics(ids: &str, theme: Theme, metrics: &Metrics) -> Self {
         Svg {
             body: String::new(),
             area: Area::Empty,
             markers: [false; Marker::COUNT],
             ids: ids.to_owned(),
             theme,
+            metrics: metrics.drawing,
         }
     }
 
@@ -478,7 +487,7 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.bent_line(points, 0.0, paint, stroke, (start, end));
+        self.bent_line(points, 0.0, &[], paint, stroke, (start, end));
     }
 
     /// Adds an open polyline with a round corner at each bend.
@@ -490,13 +499,32 @@ impl Svg {
         start: Option<Marker>,
         end: Option<Marker>,
     ) {
-        self.bent_line(points, CORNER, paint, stroke, (start, end));
+        self.graph_edge(points, &[], paint, stroke, (start, end));
+    }
+
+    pub(crate) fn graph_edge(
+        &mut self,
+        points: &[(f64, f64)],
+        bridges: &[(f64, f64)],
+        paint: Paint<'_>,
+        stroke: Stroke,
+        ends: (Option<Marker>, Option<Marker>),
+    ) {
+        self.bent_line(
+            points,
+            self.metrics.bend_radius,
+            bridges,
+            paint,
+            stroke,
+            ends,
+        );
     }
 
     fn bent_line(
         &mut self,
         points: &[(f64, f64)],
         corner: f64,
+        bridges: &[(f64, f64)],
         paint: Paint<'_>,
         stroke: Stroke,
         ends: (Option<Marker>, Option<Marker>),
@@ -508,7 +536,17 @@ impl Svg {
             self.area.include(x, y);
         }
         let mut data = String::new();
-        push_polyline(&mut data, points, corner);
+        if bridges.is_empty() {
+            push_polyline(&mut data, points, corner);
+        } else {
+            path::push_path_data(
+                &mut data,
+                points,
+                corner,
+                bridges,
+                self.metrics.bridge_radius,
+            );
+        }
         self.open_path(&data, paint, stroke, ends);
     }
 
@@ -594,7 +632,7 @@ impl Svg {
         anchor: Anchor,
         paint: TextPaint<'_>,
     ) {
-        let mut size = label_size(lines);
+        let mut size = self.metrics.label_size(lines);
         if paint.mono {
             size.0 = lines
                 .iter()
@@ -606,7 +644,11 @@ impl Svg {
             push_esc(&mut self.body, lines.first().map_or("", String::as_str));
         } else {
             for (index, line) in lines.iter().enumerate() {
-                let dy = if index == 0 { 0.0 } else { LINE_HEIGHT * scale };
+                let dy = if index == 0 {
+                    0.0
+                } else {
+                    self.metrics.line_height * scale
+                };
                 self.body.push_str("<tspan");
                 push_attr_num(&mut self.body, "x", x);
                 push_attr_num(&mut self.body, "dy", dy);
@@ -638,7 +680,7 @@ impl Svg {
         self.start_text(
             x,
             y,
-            (text_width(text), LINE_HEIGHT),
+            (text_width(text), self.metrics.line_height),
             anchor,
             TextPaint {
                 font_size: Some(font_size),
@@ -681,7 +723,7 @@ impl Svg {
                 }
             }
         }
-        let first = y - (height - LINE_HEIGHT * scale) / 2.0;
+        let first = y - (height - self.metrics.line_height * scale) / 2.0;
         let anchor = match anchor {
             Anchor::Start => "start",
             Anchor::Middle => "middle",
@@ -769,7 +811,7 @@ impl Svg {
     /// because a browser can run out of memory when it draws it. A shape that
     /// is too far from the origin also gives an error.
     pub(crate) fn finish(self, label: &str) -> crate::StrResult<String> {
-        let [x, y, width, height] = self.area.view_box()?;
+        let [x, y, width, height] = self.area.view_box(self.metrics.canvas_margin)?;
         let mut out = String::with_capacity(self.body.len() + 1024);
         push_svg_header(&mut out, x, y, width, height, label, Some(self.theme.ink));
         if self.markers.iter().any(|used| *used) {
@@ -924,45 +966,6 @@ fn marker_body(marker: Marker, theme: Theme) -> String {
         ),
     }
     out
-}
-
-/// Appends a path command with its points, for example `M1 2` or `Q1 2 3 4`.
-pub(crate) fn push_command(out: &mut String, command: char, points: &[(f64, f64)]) {
-    if !out.is_empty() {
-        out.push(' ');
-    }
-    out.push(command);
-    for (index, &(x, y)) in points.iter().enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        push_num(out, x);
-        out.push(' ');
-        push_num(out, y);
-    }
-}
-
-/// Appends a polyline whose bends are curves of the size `corner`.
-pub(crate) fn push_polyline(out: &mut String, points: &[(f64, f64)], corner: f64) {
-    for (index, &point) in points.iter().enumerate() {
-        let neighbours = index
-            .checked_sub(1)
-            .map(|i| points[i])
-            .zip(points.get(index + 1));
-        match neighbours.filter(|_| corner > 0.0) {
-            Some((before, &after)) => {
-                let toward = |other: (f64, f64)| {
-                    let (dx, dy) = (other.0 - point.0, other.1 - point.1);
-                    let length = dx.hypot(dy).max(1e-9);
-                    let part = (corner / length).min(0.5);
-                    (point.0 + dx * part, point.1 + dy * part)
-                };
-                push_command(out, 'L', &[toward(before)]);
-                push_command(out, 'Q', &[point, toward(after)]);
-            }
-            None => push_command(out, if index == 0 { 'M' } else { 'L' }, &[point]),
-        }
-    }
 }
 
 fn push_point_list(out: &mut String, points: &[(f64, f64)]) {

@@ -50,7 +50,10 @@ fn an_expired_deadline_stops_the_expansion() {
 fn the_layout_checks_the_budget() {
     let budget = budget::ending_at(budget::past());
     let Err(error) = graph::compute_layout(
-        graph::Direction::TopBottom,
+        graph::Layout {
+            direction: graph::Direction::TopBottom,
+            metrics: &metrics::Metrics::mermaid(),
+        },
         &[(40.0, 20.0)],
         &[],
         &[],

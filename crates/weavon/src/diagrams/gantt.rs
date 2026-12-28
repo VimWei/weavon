@@ -760,7 +760,7 @@ fn draw_gantt(
         grid_bottom,
     };
 
-    let mut svg = Svg::new(ids, *theme);
+    let mut svg = Svg::with_metrics(ids, *theme, &super::metrics::Metrics::MERMAID);
 
     // Clean white backdrop.
     svg.rect_styled(
