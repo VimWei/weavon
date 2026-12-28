@@ -11,6 +11,21 @@ mod raw_tex;
 
 pub(super) use raw_tex::{TexBlocks, raw_tex_commands};
 
+/// Returns the length of the superscript or subscript at the start of `text`
+/// that has no white space in it, or 1 for a delimiter that opens none.
+fn script_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let delimiter = bytes.first();
+    let mut i = 1;
+    while let Some(b) = bytes.get(i).filter(|b| !b.is_ascii_whitespace()) {
+        if Some(b) == delimiter {
+            return i + 1;
+        }
+        i += if *b == b'\\' { 2 } else { 1 };
+    }
+    1
+}
+
 fn div_closer_scan(
     lines: &[Ln],
     rules: TokenRules,
@@ -452,13 +467,19 @@ impl Cold<'_> {
         found
     }
 
-    /// Returns the index of the line of `lines` that ends a TeX environment
-    /// that the paragraph lines `range` leave open: the first line below
-    /// them with its `\end`.
+    /// Returns the index of the line of `lines` that ends the raw TeX that
+    /// the paragraph lines `range` leave open at a blank line. The raw TeX
+    /// is a TeX environment without its `\end`, or a command whose option
+    /// reads on to a `]` in a later paragraph.
     pub(super) fn open_tex_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         if !self.ext(Extension::RawTex) {
             return None;
         }
+        self.open_tex_env_end(lines, range.clone())
+            .or_else(|| self.open_tex_option_end(lines, range))
+    }
+
+    fn open_tex_env_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
         let (start, end) = (range.start, range.end);
         let slice = lines.get(range)?;
         if !slice
@@ -505,6 +526,78 @@ impl Cold<'_> {
                 .raw_ends
                 .tex_env_end(lines, lines.len(), open, &name)?;
         (close > end).then_some(close)
+    }
+
+    /// Returns the index of the line of `lines` that ends the option of a
+    /// raw TeX command of the paragraph lines `range`, when the option reads
+    /// on across the blank line after them. The search stops one raw TeX
+    /// window past the paragraph, because the inline parse reads no more of
+    /// the command.
+    fn open_tex_option_end(&mut self, lines: &[Ln], range: Range<usize>) -> Option<usize> {
+        let paragraph = lines.get(range.clone())?;
+        if !paragraph.iter().any(|l| l.has_bslash() && l.has_lbracket()) {
+            return None;
+        }
+        let length: usize = paragraph.iter().map(|l| l.t().len() + 1).sum();
+        let mut text = String::new();
+        let mut starts = Vec::new();
+        for line in lines.get(range.start..)? {
+            if text.len() > length + crate::inline::RAW_TEX_WINDOW {
+                break;
+            }
+            starts.push(text.len());
+            text.push_str(line.t());
+            text.push('\n');
+        }
+        crate::step(text.len());
+        if !text.get(length..)?.contains(']') {
+            return None;
+        }
+        // Code, math, tags and link destinations hold no raw TeX command, and
+        // the inline parse reads a script without white space on its own.
+        let view = View {
+            lines: lines.get(range.start..range.start + starts.len())?,
+            at: 0,
+        };
+        let rules = self.token_rules(true);
+        let html_tag_len = self.cold.html_tag_len;
+        let superscript = self.ext(Extension::Superscript);
+        let subscript = self.ext(Extension::Subscript);
+        let clock = self.clock();
+        let mut tokens = TokenIndex::default();
+        let mut line = 0;
+        let mut i = 0;
+        while i < length && clock.can_read() {
+            crate::step(1);
+            while starts.get(line + 1).is_some_and(|start| *start <= i) {
+                line += 1;
+            }
+            let here = (line, i - starts.copy_at(line));
+            let absolute = |(line, byte): (usize, usize)| starts.copy_at(line) + byte;
+            if let Some(end) = tokens.end(view, here, rules) {
+                i = absolute(end);
+                continue;
+            }
+            i += match text.as_bytes().copy_at(i) {
+                b'\\' => match crate::raw_tex::inline_command(text.get(i..)?) {
+                    Some(raw) if i + raw.len > length => {
+                        let end = i + raw.len;
+                        let line = starts.partition_point(|start| *start < end) - 1;
+                        return Some(range.start + line);
+                    }
+                    Some(raw) => raw.len,
+                    None => 2,
+                },
+                b'<' => tokens.tag_end(view, here).map_or_else(
+                    || crate::inline::autolink_len(text.at(i..), html_tag_len).unwrap_or(1),
+                    |end| absolute(end) - i,
+                ),
+                b'^' if superscript => script_len(text.at(i..)),
+                b'~' if subscript => script_len(text.at(i..)),
+                _ => 1,
+            };
+        }
+        None
     }
 
     pub(super) fn literate_code(&mut self, lines: &[Ln], out: &mut Vec<Block>) -> Option<usize> {
