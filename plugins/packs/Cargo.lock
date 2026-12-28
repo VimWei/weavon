@@ -472,6 +472,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -481,6 +482,7 @@ name = "weavon-plugin-kit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -508,6 +510,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-plugin-kit",
  "weavon-plugin-sdk",
  "weavon-wasm-filter",
 ]
@@ -517,6 +520,7 @@ name = "weavon-plugin-provenance"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -530,6 +534,7 @@ name = "weavon-plugin-regional"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
@@ -546,6 +551,7 @@ version = "0.1.0"
 name = "weavon-plugin-study"
 version = "0.1.0"
 dependencies = [
+ "weavon-alloc",
  "weavon-archive",
  "weavon-ast",
  "weavon-commonmark",
