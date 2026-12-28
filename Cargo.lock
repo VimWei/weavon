@@ -774,6 +774,9 @@ dependencies = [
 [[package]]
 name = "weavon-alloc"
 version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
 
 [[package]]
 name = "weavon-archive"
@@ -812,6 +815,10 @@ version = "0.3.3"
 dependencies = [
  "compact_str",
 ]
+
+[[package]]
+name = "weavon-base"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-bibtex"
@@ -935,6 +942,7 @@ dependencies = [
  "serde_json",
  "weavon-alloc",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-data",
  "weavon-layout",
@@ -1043,6 +1051,7 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon-ast",
+ "weavon-base",
  "weavon-buildutil",
  "weavon-core",
  "weavon-highlight-core",
