@@ -11,7 +11,7 @@ use weavon::ast::{Pandoc, SortCold as _};
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
     FsPackStore, PackError, PackIndex, PackKind, PackLimits, PackName, PackStore as _,
-    PluginDescriptor, PluginFormat, PublicKey, RootKeyRing, VerifiedPack,
+    PluginDescriptor, PluginFormat, PublicKey, RootKeyRing, StagedPack, VerifiedPack,
     unverified_plugin_descriptor, verify_pack,
 };
 use weavon::shared::IntoText;
@@ -24,6 +24,46 @@ static OFFICIAL_ROOT_KEYS: &[&str] = &[];
 
 pub(crate) const ROOT_KEY_VARIABLE: &str = "WEAVON_PACK_ROOT_KEY";
 pub(crate) const PACK_PATH_VARIABLE: &str = "WEAVON_PACK_PATH";
+
+pub(crate) struct StagedInstall<'s> {
+    store: &'s FsPackStore,
+    pub(crate) packs: Vec<(PackName, StagedPack)>,
+    pub(crate) folders: Vec<ocr::NewFolder>,
+}
+
+impl Drop for StagedInstall<'_> {
+    fn drop(&mut self) {
+        for (_, staged) in self.packs.drain(..) {
+            let _ = self.store.remove_tmp(staged);
+        }
+        for ocr::NewFolder(folder) in &self.folders {
+            let _ = ocr::remove_tree(folder);
+        }
+    }
+}
+
+impl<'s> StagedInstall<'s> {
+    pub(crate) fn new(store: &'s FsPackStore) -> Self {
+        Self {
+            store,
+            packs: Vec::new(),
+            folders: Vec::new(),
+        }
+    }
+
+    pub(crate) fn commit(
+        mut self,
+        roots: &RootKeyRing,
+        index: &[u8],
+        signature: &[u8],
+        limits: &PackLimits,
+    ) -> Result<(), PackError> {
+        self.store
+            .commit_generation(roots, index, signature, limits, &mut self.packs)?;
+        self.folders.clear();
+        Ok(())
+    }
+}
 
 pub(crate) fn packs_dir() -> PathBuf {
     match std::env::var_os(PACK_PATH_VARIABLE) {
@@ -51,21 +91,26 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     Ok(RootKeyRing::new(keys))
 }
 
-/// Returns `true` when the environment or this build names a root key. The
-/// key of the environment can still be invalid.
 pub(crate) fn has_root_key() -> bool {
-    std::env::var_os(ROOT_KEY_VARIABLE).is_some() || !OFFICIAL_ROOT_KEYS.is_empty()
+    trusted_roots().is_ok()
 }
 
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
-    if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
+    configured_roots(
+        std::env::var_os(ROOT_KEY_VARIABLE).as_deref(),
+        OFFICIAL_ROOT_KEYS,
+    )
+}
+
+fn configured_roots(value: Option<&std::ffi::OsStr>, official: &[&str]) -> Result<RootKeyRing> {
+    if let Some(value) = value {
         return Ok(parse_root_keys(&value.to_string_lossy())
             .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error))?);
     }
-    if OFFICIAL_ROOT_KEYS.is_empty() {
+    if official.is_empty() {
         return Err(app_err!("This build trusts no root key for signed packs. Set {} to the root public key of the pack index.", ROOT_KEY_VARIABLE).into());
     }
-    Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
+    Ok(parse_root_keys(&official.join(" "))
         .map_err(|error| failed(&cold!("the official root keys"), &error))?)
 }
 
@@ -124,14 +169,11 @@ impl Installed {
             .store
             .open_installed(name)?
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
-        if pack.manifest().name != *name {
-            return Err(PackError::InvalidManifest(say!(
-                "The file {}.wvpk is the pack {}.",
-                display: name,
-                pack.manifest().name
-            )));
-        }
+        let entry = self
+            .index
+            .pack(name)
+            .ok_or_else(|| PackError::UnknownPack(name.to_string()))?;
+        let pack = verify_pack(&*source, &self.index, Some(entry), &self.limits)?;
         Ok(LoadedPack { source, pack })
     }
 
@@ -211,6 +253,8 @@ pub(crate) fn plugin_descriptor(
     pack: &VerifiedPack,
     source: &dyn ByteSource,
 ) -> Result<PluginDescriptor, PackError> {
+    pack.manifest()
+        .check_host(weavon::WEAVON_VERSION, None, false)?;
     let bytes = pack.read_file(source, PluginDescriptor::PATH, PluginDescriptor::MAX_BYTES)?;
     let descriptor = PluginDescriptor::parse(&bytes)?;
     descriptor.validate_against(pack.manifest())?;
@@ -443,8 +487,22 @@ mod tests {
 
     #[test]
     fn each_official_root_key_is_valid() {
-        if !OFFICIAL_ROOT_KEYS.is_empty() {
-            parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" ")).unwrap();
+        for key in OFFICIAL_ROOT_KEYS {
+            parse_root_keys(key).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_malformed_explicit_root_does_not_select_another_key() {
+        let key = weavon::pack::SigningKey::from_seed([7; 32])
+            .public_key()
+            .to_string();
+        let trusted = [key.as_str()];
+        assert!(configured_roots(None, &[]).is_err());
+        assert!(configured_roots(None, &trusted).is_ok());
+        assert!(configured_roots(Some(key.as_ref()), &[]).is_ok());
+        for invalid in ["", "bad", &"0".repeat(64)] {
+            assert!(configured_roots(Some(invalid.as_ref()), &trusted).is_err());
         }
     }
 }

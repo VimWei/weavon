@@ -956,10 +956,12 @@ dependencies = [
  "weavon-bibtex",
  "weavon-buildutil",
  "weavon-citeproc",
+ "weavon-companion-ipc",
  "weavon-cos",
  "weavon-data",
  "weavon-docx",
  "weavon-embed",
+ "weavon-folio",
  "weavon-font",
  "weavon-harness",
  "weavon-highlight",
@@ -999,6 +1001,13 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
  "weavon-yaml",
+]
+
+[[package]]
+name = "weavon-companion-ipc"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]
@@ -1093,6 +1102,10 @@ dependencies = [
  "weavon-tagsoup",
  "weavon-templates",
 ]
+
+[[package]]
+name = "weavon-folio"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-font"
@@ -1508,6 +1521,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-citeproc",
+ "weavon-companion-ipc",
  "weavon-core",
  "weavon-data",
  "weavon-docx",

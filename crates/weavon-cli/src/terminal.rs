@@ -10,8 +10,6 @@
 mod canvas;
 mod line;
 mod live;
-mod mark;
-mod palette;
 mod reader;
 mod welcome;
 
@@ -65,8 +63,9 @@ impl Surface {
             .into_iter()
             .find_map(|name| var(name).filter(|value| !value.is_empty()))
             .is_some_and(|locale| {
-                let locale = locale.to_string_lossy().to_ascii_lowercase();
-                locale.contains("utf-8") || locale.contains("utf8")
+                let locale = locale.as_encoded_bytes();
+                locale.windows(5).any(|s| s.eq_ignore_ascii_case(b"utf-8"))
+                    || locale.windows(4).any(|s| s.eq_ignore_ascii_case(b"utf8"))
             });
         let windows_terminal = windows && set("WT_SESSION");
         if ci || still || !(utf8 || windows_terminal) {
@@ -215,7 +214,7 @@ fn size() -> Option<(usize, usize)> {
 }
 
 /// The widths of the mark, from the largest. Each width gives a different
-/// [`mark::height`].
+/// [`weavon_folio::command::height`].
 const MARK_WIDTHS: [usize; 4] = [24, 20, 16, 12];
 
 /// Returns the largest mark width up to `largest` whose mark leaves
@@ -225,7 +224,7 @@ fn mark_fit(largest: usize, columns: usize, rows: usize) -> Option<(usize, usize
     MARK_WIDTHS
         .into_iter()
         .filter(|width| *width <= largest)
-        .map(|width| (width, mark::height(width)))
+        .map(|width| (width, weavon_folio::command::height(width)))
         .find(|&(width, height)| width <= columns && height <= rows)
 }
 
