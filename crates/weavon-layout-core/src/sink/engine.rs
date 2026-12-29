@@ -55,12 +55,7 @@ impl Run {
 
 /// What a level restores when it ends.
 pub(super) enum Restore {
-    Prefix {
-        len: usize,
-        width: isize,
-        trimmed: usize,
-        owned: usize,
-    },
+    Prefix(usize),
     UsePrefix(bool),
 }
 
@@ -132,11 +127,7 @@ pub(super) struct Engine {
     pub(super) column: isize,
     pub(super) newlines: usize,
     pub(super) prefix: String,
-    pub(super) prefix_width: isize,
-    prefix_trimmed: usize,
     pub(super) use_prefix: bool,
-    /// The bytes of the joined prefixes, which count against the limit.
-    prefix_owned: usize,
     /// The pending breaks of each open level; the first is the root.
     pub(super) runs: Vec<Run>,
     pub(super) restores: Vec<Restore>,
@@ -175,10 +166,7 @@ impl Engine {
             column: 0,
             newlines: 2,
             prefix: String::new(),
-            prefix_width: 0,
-            prefix_trimmed: 0,
             use_prefix: true,
-            prefix_owned: 0,
             runs: vec![Run::default()],
             restores: Vec::new(),
             pending: Vec::new(),
@@ -257,17 +245,16 @@ impl Engine {
         }
     }
 
-    fn stopped(&mut self) -> bool {
-        self.stop.as_mut().is_some_and(Stop::step)
+    pub(super) fn stopped(&mut self) -> bool {
+        if !self.exceeded && self.stop.as_mut().is_some_and(Stop::step) {
+            self.exceeded = true;
+        }
+        self.exceeded
     }
 
     /// Executes or buffers one event.
     pub(super) fn step(&mut self, ev: Ev<'_>, source: Source<'_>) {
-        if self.exceeded {
-            return;
-        }
         if self.stopped() {
-            self.exceeded = true;
             return;
         }
         if self.in_place.is_some() {
@@ -372,7 +359,7 @@ impl Engine {
         let now_all_text = look.all_text;
         match term {
             None => {
-                if now_all_text && self.stop.is_none() && !self.count_only {
+                if now_all_text && !self.count_only {
                     if let Ev::Text(parts, _) = ev {
                         for part in parts {
                             self.buffer.text.push_str(part);
@@ -466,29 +453,12 @@ impl Engine {
     }
 
     fn open_prefix(&mut self, prefix: &str) {
-        let joined = !self.prefix.is_empty();
-        if joined {
-            let len = self.prefix.len().saturating_add(prefix.len());
-            if !self.fits(self.prefix_owned.saturating_add(len)) {
-                return;
-            }
+        let saved = self.prefix.len();
+        if saved != 0 && !self.fits(saved.saturating_add(prefix.len())) {
+            return;
         }
-        self.restores.push(Restore::Prefix {
-            len: self.prefix.len(),
-            width: self.prefix_width,
-            trimmed: self.prefix_trimmed,
-            owned: if joined {
-                self.prefix.len() + prefix.len()
-            } else {
-                0
-            },
-        });
+        self.restores.push(Restore::Prefix(saved));
         self.prefix.push_str(prefix);
-        if joined {
-            self.prefix_owned += self.prefix.len();
-        }
-        self.prefix_width = str_length(&self.prefix);
-        self.prefix_trimmed = self.prefix.trim_end_matches(is_space).len();
         self.runs.push(Run::default());
     }
 
@@ -496,17 +466,7 @@ impl Engine {
         let run = self.runs.pop().unwrap_or_default();
         self.execute(run, true);
         match self.restores.pop() {
-            Some(Restore::Prefix {
-                len,
-                width,
-                trimmed,
-                owned,
-            }) => {
-                self.prefix.truncate(len);
-                self.prefix_width = width;
-                self.prefix_trimmed = trimmed;
-                self.prefix_owned -= owned;
-            }
+            Some(Restore::Prefix(len)) => self.prefix.truncate(len),
             Some(Restore::UsePrefix(use_prefix)) => self.use_prefix = use_prefix,
             None => {}
         }
@@ -608,7 +568,7 @@ impl Engine {
 
     pub(super) fn newline(&mut self) {
         if self.column == 0 && self.use_prefix && !self.prefix.is_empty() {
-            let len = self.prefix_trimmed;
+            let len = self.prefix.trim_end_matches(is_space).len();
             if !self.fits(len.saturating_add(1)) {
                 return;
             }
@@ -637,7 +597,7 @@ impl Engine {
             let prefix = std::mem::take(&mut self.prefix);
             self.emit(&prefix);
             self.prefix = prefix;
-            self.column = self.prefix_width.wrapping_add(width);
+            self.column = str_length(&self.prefix).wrapping_add(width);
         } else {
             self.column = self.column.wrapping_add(width);
         }

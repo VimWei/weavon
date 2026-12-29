@@ -77,7 +77,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
             inline
                 .clone()
                 .or_else(|| iter.next().cloned())
-                .ok_or_else(|| option_error(&say!("{} needs a value.", &*name)))
+                .ok_or_else(|| option_error(&say!("{} needs a value.", name)))
         };
         weavon::ast::match_name! { name,
             "--once" => options.once = true,
@@ -253,6 +253,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut first = true;
     let mut progress: Option<Progress> = None;
     loop {
+        crate::termination::check()?;
         let started = Instant::now();
         let pass = match build(&options.rest, &tracked, &mut progress) {
             Step::Exit(code) => return Ok(code),
@@ -328,7 +329,10 @@ fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Op
 fn wait_for_change(before: &Snapshot, interval: Duration) {
     let mut current = before.clone();
     loop {
-        std::thread::sleep(interval);
+        std::thread::park_timeout(interval);
+        if crate::termination::interrupted() {
+            return;
+        }
         // Check each path, also after the first change, so that each hash
         // that a later check does not need is removed.
         let mut any = false;

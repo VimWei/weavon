@@ -11,6 +11,40 @@ use crate::lists::{CollectVec as _, PushAll as _};
 /// The start of the name of a temporary file.
 pub(crate) const TEMPORARY: &str = ".weavon-";
 
+static ACTIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn register(path: &Path) {
+    ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.to_owned());
+}
+
+fn retire(path: &Path) {
+    let mut active = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = active.iter().rposition(|p| p == path) {
+        active.swap_remove(i);
+    }
+}
+
+fn remove(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(crate) fn cleanup() {
+    if let Ok(mut active) = ACTIVE.try_lock() {
+        for path in active.drain(..) {
+            remove(&path);
+        }
+    }
+}
+
 /// A new file beside its target. [`StagedFile::publish`] moves it to the
 /// target, and a drop before that removes it.
 pub(crate) struct StagedFile {
@@ -27,12 +61,48 @@ impl StagedFile {
         replaced: Option<Permissions>,
     ) -> io::Result<(Self, File)> {
         let temporary = temp_path(prefix, target)?;
+        crate::memory::child::record_output(&temporary);
         let file = create_output(&temporary, replaced)?;
+        register(&temporary);
         let staged = Self {
             temporary,
             target: target.to_path_buf(),
         };
         Ok((staged, file))
+    }
+
+    pub(crate) fn directory(target: &Path) -> io::Result<Self> {
+        if std::fs::symlink_metadata(target).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let temporary = temp_path(TEMPORARY, target)?;
+        crate::memory::child::record_output(&temporary);
+        std::fs::create_dir(&temporary)?;
+        register(&temporary);
+        Ok(Self {
+            temporary,
+            target: target.to_owned(),
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.temporary
+    }
+
+    pub(crate) fn spool() -> io::Result<(Self, File)> {
+        let target = std::env::temp_dir().join("stdout");
+        let temporary = temp_path(TEMPORARY, &target)?;
+        crate::memory::child::record_output(&temporary);
+        let mut options = File::options();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        register(&temporary);
+        Ok((Self { temporary, target }, file))
     }
 
     /// As [`StagedFile::create`], with the missing folders and with `bytes` in
@@ -60,8 +130,10 @@ impl StagedFile {
     }
 
     pub(crate) fn publish(&mut self) -> Result<()> {
+        crate::termination::check()?;
         std::fs::rename(&self.temporary, &self.target)
             .map_err(|error| crate::io_error(&self.target.to_string_lossy(), "withFile", &error))?;
+        retire(&self.temporary);
         self.temporary.clear();
         Ok(())
     }
@@ -70,7 +142,8 @@ impl StagedFile {
 impl Drop for StagedFile {
     fn drop(&mut self) {
         if !self.temporary.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.temporary);
+            remove(&self.temporary);
+            retire(&self.temporary);
         }
     }
 }
@@ -146,8 +219,12 @@ pub(crate) fn create_output(path: &Path, replaced: Option<Permissions>) -> io::R
         options.mode(0o600);
     }
     let file = options.open(path)?;
-    if let Some(permissions) = replaced {
-        file.set_permissions(permissions)?;
+    if let Some(permissions) = replaced
+        && let Err(error) = file.set_permissions(permissions)
+    {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
     }
     Ok(file)
 }

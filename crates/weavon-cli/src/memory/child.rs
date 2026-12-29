@@ -159,7 +159,7 @@ pub(crate) fn record_output(path: &Path) {
         .and_then(|mut file| file.write_all(&bytes));
 }
 
-fn remove_recorded(record: &Path) {
+pub(crate) fn remove_recorded(record: &Path) {
     let Ok(bytes) = fs::read(record) else {
         return;
     };
@@ -180,6 +180,27 @@ fn remove_recorded(record: &Path) {
             Err(_) => Ok(()),
         };
     }
+}
+
+static RUNNING: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+pub(crate) fn interrupt() -> bool {
+    if let Ok(mut slot) = RUNNING.try_lock()
+        && let Some(child) = slot.as_mut()
+    {
+        #[cfg(unix)]
+        {
+            use nix::sys::signal::{Signal, kill};
+            use nix::unistd::Pid;
+            if let Ok(pid) = i32::try_from(child.id()) {
+                let _ = kill(Pid::from_raw(pid), Signal::SIGINT);
+            }
+        }
+        #[cfg(windows)]
+        let _ = child.kill();
+        return true;
+    }
+    false
 }
 
 fn run_child(args: &[OsString], report: &str) -> io::Result<i32> {
@@ -209,12 +230,24 @@ fn run_child(args: &[OsString], report: &str) -> io::Result<i32> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped())
         .spawn()?;
-    let stderr = child
-        .stderr
-        .take()
+    let stderr = child.stderr.take();
+    let running = || {
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    *running() = Some(child);
+    let stderr = stderr
         .map(|stderr| forward(stderr, drawing))
         .unwrap_or_default();
+    let mut child = running()
+        .take()
+        .ok_or_else(|| io::Error::other("missing conversion child"))?;
     let code = child.wait().map(|status| {
+        if crate::termination::interrupted() {
+            remove_recorded(&record);
+            return 130;
+        }
         if memory_stop(status, &stderr) {
             remove_recorded(&record);
             let _ = crate::stderr::text(report);
