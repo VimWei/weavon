@@ -587,3 +587,59 @@ fn deeply_nested_changes_diff_in_time_linear_in_the_depth() {
 fn an_unchanged_block_beside_each_level_keeps_the_diff_linear_in_the_depth() {
     assert_linear_in_the_depth(|block| Block::BlockQuote(vec![para("same text"), block]));
 }
+
+#[test]
+fn structural_changes_without_word_edits_keep_both_versions() {
+    let title = |id: &str| Block::header(1, Attr::new(id, vec![], vec![]), words("Details"));
+    let before = table(&[["Apple", "1"]]);
+    let mut after = before.clone();
+    if let Block::Table(t) = &mut after {
+        t.col_specs[0].align = Alignment::AlignRight;
+    }
+    for (old, new) in [(title("old"), title("new")), (before, after)] {
+        let result = diff_documents(
+            &doc(vec![old.clone()]),
+            &doc(vec![new.clone()]),
+            &DiffOptions::default(),
+        );
+        assert_eq!(result.stats.blocks_modified, 1);
+        let [Block::Div(deleted), Block::Div(inserted)] = result.document.blocks.as_slice() else {
+            panic!("expected a deletion and an insertion");
+        };
+        assert_eq!(deleted.0.classes, [DELETION_CLASS]);
+        assert_eq!(inserted.0.classes, [INSERTION_CLASS]);
+        assert_eq!(deleted.1, [old]);
+        assert_eq!(inserted.1, [new]);
+    }
+}
+
+#[test]
+fn a_null_column_width_is_unchanged_even_inside_a_quote() {
+    let Block::Table(mut t) = table(&[["Apple", "1"]]) else {
+        unreachable!()
+    };
+    t.col_specs[0].width = crate::ColWidth::ColWidth(f64::NAN);
+    let blocks = vec![Block::BlockQuote(vec![Block::Table(t)])];
+    let (_, counts) = run(blocks.clone(), blocks);
+    assert_eq!(counts, stats(1, 0, 0, 0));
+}
+
+#[test]
+fn a_cell_span_change_keeps_the_old_and_new_rows() {
+    let old = table(&[["Apple", "1"]]);
+    let mut new = old.clone();
+    if let Block::Table(t) = &mut new {
+        t.bodies[0].body[0].cells[0].row_span = 2;
+    }
+    let result = diff_documents(&doc(vec![old]), &doc(vec![new]), &DiffOptions::default());
+    let [Block::Table(t)] = result.document.blocks.as_slice() else {
+        panic!("expected the edits in one table");
+    };
+    let [before, after] = t.bodies[0].body.as_slice() else {
+        panic!("expected two versions of the row");
+    };
+    assert!(before.attr.has_class(DELETION_CLASS));
+    assert!(after.attr.has_class(INSERTION_CLASS));
+    assert_eq!(before.cells[0].row_span, 1);
+    assert_eq!(after.cells[0].row_span, 2);
+}

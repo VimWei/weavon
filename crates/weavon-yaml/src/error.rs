@@ -132,7 +132,7 @@ fn render(out: &mut String, located: &Located, name: &str, offset: usize) {
     let number = line.to_string();
     let gutter = " ".repeat(number.len());
     let chars: Vec<char> = located.source.chars().collect();
-    let caret_at = located.mark.column.saturating_sub(1);
+    let caret_at = located.mark.column.saturating_sub(1).min(chars.len());
     // A long line shows a window of 80 characters. The window moves when
     // the caret is right of its middle, and `...` marks each cut end.
     let start = if chars.len() <= WINDOW || caret_at <= WINDOW / 2 {
@@ -151,12 +151,11 @@ fn render(out: &mut String, located: &Located, name: &str, offset: usize) {
         })
         .collect();
     let mut caret: String = chars
-        .get(start..caret_at.min(end))
+        .get(start..caret_at)
         .unwrap_or(&[])
         .iter()
         .map(|c| if *c == '\t' { '\t' } else { ' ' })
         .collect();
-    caret.extend(std::iter::repeat_n(' ', caret_at.saturating_sub(end)));
     if start > 0 {
         shown.insert_str(0, "...");
         caret.insert_str(0, "   ");
@@ -263,6 +262,19 @@ impl<'a> LineIndex<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_column_past_the_source_shows_the_caret_at_the_end() {
+        let error = super::YamlError::new(super::Located {
+            mark: crate::Mark {
+                line: 1,
+                column: usize::MAX,
+            },
+            message: "missing value".into(),
+            source: "名:\t".into(),
+        });
+        assert!(error.to_string().ends_with("1 | 名:\t\n  |   \t^"));
+    }
+
     #[test]
     fn unexpected_characters_use_the_pinned_printable_categories() {
         for (character, shown) in [
