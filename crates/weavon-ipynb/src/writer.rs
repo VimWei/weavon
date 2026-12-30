@@ -130,13 +130,12 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn uuid_text(bytes: &[u8; 16]) -> String {
-    use std::fmt::Write;
     let mut id = String::with_capacity(36);
-    for (index, byte) in bytes.iter().enumerate() {
+    for (index, &byte) in bytes.iter().enumerate() {
         if matches!(index, 4 | 6 | 8 | 10) {
             id.push('-');
         }
-        let _ = write!(id, "{byte:02x}");
+        weavon_data::push_hex(&mut id, u64::from(byte), 2, false);
     }
     id
 }
@@ -239,7 +238,10 @@ impl NotebookWriter<'_> {
 
     fn number(&mut self, key: &str, value: Option<i64>) -> Result<()> {
         self.key(key)?;
-        self.push_str(&value.map_or_else(|| "null".to_owned(), |value| value.to_string()))
+        match value {
+            Some(value) => self.push_str(&weavon_data::i64_str(value)),
+            None => self.push_str("null"),
+        }
     }
 
     fn lines(&mut self, key: &str, text: &str) -> Result<()> {
@@ -657,7 +659,7 @@ fn guess_mime(path: &str) -> &str {
 }
 
 fn count(attr: &Attr) -> Option<i64> {
-    attr.get("execution_count").and_then(|s| s.parse().ok())
+    attr.get("execution_count").and_then(weavon_data::parse_i64)
 }
 
 fn mime_for_format(format: &str) -> Option<&'static str> {

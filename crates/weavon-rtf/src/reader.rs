@@ -3,7 +3,7 @@ use weavon_core::shared::PushCold as _;
 
 mod destinations;
 
-use std::collections::HashMap;
+use destinations::Table;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
@@ -128,9 +128,10 @@ impl Runs {
         let mut inlines = Vec::new();
         let mut outer = 0;
         for (style, span, mut items) in self.parts.drain(..) {
-            for (flag, mark) in MARKS {
-                if style & !self.plain & flag != 0 {
-                    items = vec![mark(items)];
+            let active = style & !self.plain;
+            for flag in [UNDERLINE, CAPS, SUPER, SUB, STRIKE, ITALIC, BOLD] {
+                if active & flag != 0 {
+                    items = vec![wrap_mark(flag, items)];
                 }
             }
             let traced = &mut self.traced;
@@ -182,19 +183,18 @@ fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
     kinds
 }
 
-type Mark = fn(Vec<Inline>) -> Inline;
-
-/// Pandoc nests the marks of a run in this order, from the innermost mark to the
-/// outermost mark.
-const MARKS: [(u8, Mark); 7] = [
-    (UNDERLINE, Inline::Underline),
-    (CAPS, Inline::SmallCaps),
-    (SUPER, Inline::Superscript),
-    (SUB, Inline::Subscript),
-    (STRIKE, Inline::Strikeout),
-    (ITALIC, Inline::Emph),
-    (BOLD, Inline::Strong),
-];
+/// Pandoc nests the marks of a run from the innermost mark to the outermost.
+fn wrap_mark(flag: u8, items: Vec<Inline>) -> Inline {
+    match flag {
+        UNDERLINE => Inline::Underline(items),
+        CAPS => Inline::SmallCaps(items),
+        SUPER => Inline::Superscript(items),
+        SUB => Inline::Subscript(items),
+        STRIKE => Inline::Strikeout(items),
+        ITALIC => Inline::Emph(items),
+        _ => Inline::Strong(items),
+    }
+}
 
 fn extend(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
     if items.is_empty() {
@@ -387,32 +387,7 @@ struct Definitions {
     lists: Table<Vec<Level>>,
     overrides: Table<(i64, Option<i64>)>,
     /// The levels of the numbering groups that come before a paragraph.
-    legacy: HashMap<i64, HashMap<usize, Level>>,
-}
-
-struct Table<V> {
-    index: HashMap<i64, usize>,
-    values: Vec<V>,
-}
-
-impl<V> Default for Table<V> {
-    fn default() -> Self {
-        Self {
-            index: HashMap::new(),
-            values: Vec::new(),
-        }
-    }
-}
-
-impl<V> Table<V> {
-    fn set(&mut self, id: i64, value: V) {
-        self.index.insert(id, self.values.len());
-        self.values.push(value);
-    }
-
-    fn get(&self, id: i64) -> Option<&V> {
-        self.values.get(*self.index.get(&id)?)
-    }
+    legacy: Table<Vec<(usize, Level)>>,
 }
 
 impl Definitions {
@@ -451,8 +426,12 @@ impl Definitions {
     /// Returns the properties of a list level. Pandoc uses the last definition,
     /// which can be a numbering group. Word prefers the list table.
     fn list(&self, id: i64, level: usize, native: bool) -> Option<Level> {
-        let legacy = self.legacy.get(&id);
-        let group = |level| legacy.and_then(|levels| levels.get(&level)).copied();
+        let legacy = self.legacy.get(id);
+        let group = |level| {
+            legacy
+                .and_then(|levels| levels.iter().find(|(k, _)| *k == level))
+                .map(|&(_, props)| props)
+        };
         let table = self.overrides.get(id).map(|&(list, start)| {
             let mut properties = *self.lists.get(list)?.get(level)?;
             if native && level == 0 {
@@ -570,7 +549,7 @@ impl Parser<'_> {
                 id,
                 level,
                 separate: compat,
-                marker: marker.is_some() || self.definitions.legacy.contains_key(&id),
+                marker: marker.is_some() || self.definitions.legacy.get(id).is_some(),
                 ordered: props.and_then(Level::attributes),
             })
         });

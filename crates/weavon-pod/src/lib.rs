@@ -12,7 +12,7 @@ mod inlines;
 mod tests;
 mod trace;
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -49,7 +49,6 @@ pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
-#[inline(never)]
 fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
     result.map_err(Into::into)
 }
@@ -63,8 +62,9 @@ use CrateResult as Result;
 
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let mut remaining = context.limits.max_input_size;
-    let mut input = String::new();
-    let mut names = Vec::new();
+    let total_len: usize = sources.0.iter().map(|s| s.text.len() + 2).sum();
+    let mut input = String::with_capacity(total_len);
+    let mut names = Vec::with_capacity(sources.0.len());
     let mut trace = context.span_recorder().map(Trace::new);
     for source in &sources.0 {
         let open = !source.text.is_empty() && !source.text.ends_with('\n');
@@ -73,13 +73,17 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
             weavon_core::error::app_err("the POD document exceeds the input size limit")
         })?;
         names.push((input.len(), source.name.as_str()));
-        for (index, ch) in source.text.char_indices() {
-            if ch == '\r' || (index == 0 && ch == '\u{feff}') {
-                if let Some(trace) = &mut trace {
-                    trace.removed(input.len(), ch.len_utf8());
+        if !source.text.contains('\r') && !source.text.starts_with('\u{feff}') {
+            input.push_str(&source.text);
+        } else {
+            for (index, ch) in source.text.char_indices() {
+                if ch == '\r' || (index == 0 && ch == '\u{feff}') {
+                    if let Some(trace) = &mut trace {
+                        trace.removed(input.len(), ch.len_utf8());
+                    }
+                } else {
+                    input.push(ch);
                 }
-            } else {
-                input.push(ch);
             }
         }
         if open {
@@ -110,7 +114,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
 }
 
 fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
-    let mut ids = BTreeMap::new();
+    let mut ids: HashMap<weavon_ast::Text, weavon_ast::Text> = HashMap::new();
     if native {
         query_blocks(blocks, |block| {
             if let Block::Header(header) = block {
@@ -130,7 +134,7 @@ fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
         {
             let (_, section) = link.0.attributes.remove_at(index);
             if let Some(id) = ids.get(&section) {
-                link.2.url = weavon_ast::join_text!("#", id).into_text();
+                link.2.url = weavon_data::concat2("#", id).into_text();
             }
         }
     });
@@ -666,12 +670,10 @@ impl<'a> Parser<'a> {
     }
 
     fn unknown_command(&self, command: &str) -> BoxError {
-        let commands = [
-            "pod", "encoding", "cut", "head1", "head2", "head3", "head4", "head5", "head6", "over",
-            "item", "back", "begin", "for", "end",
-        ];
-        let longest = commands
-            .into_iter()
+        const COMMANDS: &str =
+            "pod encoding cut head1 head2 head3 head4 head5 head6 over item back begin for end";
+        let longest = COMMANDS
+            .split(' ')
             .map(|known| common_prefix_length(known, command))
             .max()
             .unwrap_or(0);
@@ -719,18 +721,25 @@ impl<'a> Parser<'a> {
                 .bytes()
                 .filter(|&byte| byte == b'\n')
                 .count();
-        let name = if name.is_empty() {
-            String::new()
-        } else {
-            format!("{name:?} ")
-        };
-        let mut message =
-            format!("Error at {name}(line {row}, column {column}):\nunexpected {unexpected}");
-        if let Some(expected) = expected {
-            message.push_str("\nexpecting ");
-            message.push_str(expected);
+        let mut message = String::from("Error at ");
+        if !name.is_empty() {
+            weavon_data::push_debug_str(&mut message, name);
+            message.push(' ');
         }
-        message.push_str(&format!("\n{text}\n{:>column$}", "^"));
+        message.push_str("(line ");
+        weavon_data::push_usize(&mut message, row);
+        message.push_str(", column ");
+        weavon_data::push_usize(&mut message, column);
+        weavon_data::push2(&mut message, "):\nunexpected ", unexpected);
+        if let Some(expected) = expected {
+            weavon_data::push2(&mut message, "\nexpecting ", expected);
+        }
+        weavon_data::push2(&mut message, "\n", text);
+        message.push('\n');
+        for _ in 1..column {
+            message.push(' ');
+        }
+        message.push('^');
         Error::Parse(weavon_core::shared::text_owned(message)).into()
     }
 }

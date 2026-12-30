@@ -391,9 +391,7 @@ impl Edges {
                 let (_, body, target) = &**b;
                 let url = target.url.strip_prefix("mailto:").unwrap_or(&target.url);
                 let autolink = matches!(body.as_slice(), [Inline::Str(label)] if label == url);
-                let explicit = ["--", "__", "[", "]"]
-                    .iter()
-                    .any(|s| target.url.contains(s));
+                let explicit = super::inlines::is_explicit_url(&target.url);
                 if autolink && !explicit {
                     return text(url);
                 }

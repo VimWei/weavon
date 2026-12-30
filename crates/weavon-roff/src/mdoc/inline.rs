@@ -1,7 +1,5 @@
 //! The macros of a line and their inline output.
 
-use std::collections::BTreeMap;
-
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
 use weavon_core::Error;
@@ -83,10 +81,10 @@ pub(super) fn is_macro(arg: &Arg<'_>) -> bool {
 
 /// Tells if the last macro in the text of an enclosure reads the delimiters after it.
 fn keeps_delimiters(tokens: &[Arg<'_>]) -> bool {
-    const OTHERS: &[&str] = &[
-        "Pf", "Ns", "Ap", "Fc", "Ac", "Bc", "Brc", "Oc", "Pc", "Qc", "Sc", "Dc", "Ec", "Xc",
-    ];
-    let other = |token: &Arg<'_>| encloses_line(token.text) || OTHERS.contains(&token.text);
+    const OTHERS: &str = "Pf Ns Ap Fc Ac Bc Brc Oc Pc Qc Sc Dc Ec Xc";
+    let other = |token: &Arg<'_>| {
+        encloses_line(token.text) || OTHERS.split(' ').any(|name| name == token.text)
+    };
     let last = tokens
         .iter()
         .rfind(|token| is_macro(token) || !token.quoted && other(token));
@@ -118,7 +116,7 @@ pub(super) struct InlineTokens<'a, 'text> {
     line_ends: Vec<usize>,
     /// The index of each `Sm off` and of the `Sm on` that ends it in the same
     /// enclosure.
-    unspaced: BTreeMap<usize, usize>,
+    unspaced: Vec<(usize, usize)>,
 }
 
 /// An open enclosure, or the whole range of tokens.
@@ -127,7 +125,7 @@ struct Level {
     /// The index of the macro that opens the enclosure.
     open: usize,
     close: &'static str,
-    /// The `Sm off` that has no `Sm on` yet.
+    /// The slot in `InlineTokens::unspaced` for an open `Sm off` without `Sm on` yet.
     off: Option<usize>,
     /// The tokens of the current line that are not in an inner enclosure.
     line: Vec<usize>,
@@ -135,7 +133,7 @@ struct Level {
 
 impl<'a, 'text> InlineTokens<'a, 'text> {
     fn new(tokens: &'a [Arg<'text>]) -> Self {
-        let mut unspaced = BTreeMap::new();
+        let mut unspaced = Vec::new();
         let mut closes = vec![tokens.len(); tokens.len()];
         let mut line_ends = closes.clone();
         let mut content_ends = Vec::with_capacity(tokens.len().saturating_add(1));
@@ -176,10 +174,15 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
                 outer.push(std::mem::replace(&mut level, inner));
             } else if token.text == "Sm" && starts_line(token) {
                 match tokens.get(index + 1).map(|arg| arg.text) {
-                    Some("off") => level.off = level.off.or(Some(index)),
+                    Some("off") => {
+                        if level.off.is_none() {
+                            level.off = Some(unspaced.len());
+                            unspaced.push((index, usize::MAX));
+                        }
+                    }
                     Some("on") => {
-                        if let Some(start) = level.off.take() {
-                            unspaced.insert(start, index);
+                        if let Some(slot) = level.off.take() {
+                            unspaced.at_mut(slot).1 = index;
                         }
                     }
                     _ => {}
@@ -366,9 +369,15 @@ impl<'a> Parser<'a> {
                         if off && !self.spacing && self.compat {
                             out.push(repeated_sm_off());
                         }
-                        let on = line.unspaced.get(&start).filter(|&&on| self.spacing && on < end);
+                        let on = line
+                            .unspaced
+                            .binary_search_by_key(&start, |&(s, _)| s)
+                            .ok()
+                            .and_then(|i| line.unspaced.get(i))
+                            .map(|&(_, on)| on)
+                            .filter(|&on| self.spacing && on < end);
                         self.spacing = !off;
-                        if let Some(&on) = on {
+                        if let Some(on) = on {
                             if !matches!(out.last(), Some(Inline::Space | Inline::LineBreak)) {
                                 out.push(Inline::Space);
                             }
@@ -466,8 +475,7 @@ impl<'a> Parser<'a> {
             let start = *index;
             while let Some(arg) = tokens.get(*index).filter(|_| *index - start < limit) {
                 if is_macro(arg)
-                    || !whole
-                        && !(name == "Lk" && *index > start)
+                    || !(whole || name == "Lk" && *index > start)
                         && (name != "St" && delimiter(arg.text) || opens_or_joins(arg))
                 {
                     break;
@@ -545,7 +553,7 @@ impl<'a> Parser<'a> {
             }
             out
         };
-        match name {
+        weavon_ast::match_name! { name,
             "Nm" => {
                 if self.section == "NAME" && self.name.is_empty() {
                     self.name.clone_from(&text);
@@ -558,18 +566,43 @@ impl<'a> Parser<'a> {
                         text
                     },
                 )]
-            }
-            "Nd" if self.section == "NAME" => words(&weavon_data::concat2("— ", &text)),
-            "Nd" => Vec::new(),
-            "Fl" if values.is_empty() => vec![code("Fl", "-".into())],
-            "Fl" => spaced(
-                values
-                    .iter()
-                    .map(|v| code("Fl", weavon_data::concat2("-", v))),
-            ),
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" | "Fd" if values.is_empty() => Vec::new(),
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => vec![code("variable", text)],
-            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" | "Fd" => vec![code(name, text)],
+            },
+            "Nd" => {
+                if self.section == "NAME" {
+                    words(&weavon_data::concat2("— ", &text))
+                } else {
+                    Vec::new()
+                }
+            },
+            "Fl" => {
+                if values.is_empty() {
+                    vec![code("Fl", "-".into())]
+                } else {
+                    let mut out = Vec::with_capacity(values.len().saturating_mul(2));
+                    for v in values {
+                        if !out.is_empty() {
+                            out.push(Inline::Space);
+                        }
+                        out.push(code("Fl", weavon_data::concat2("-", v)));
+                    }
+                    out
+                }
+            },
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![code("variable", text)]
+                }
+            },
+            "Fd" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![code(name, text)]
+                }
+            },
+            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" => vec![code(name, text)],
             "In" => vec![code(name, weavon_data::concat3("<", &text, ">"))],
             "Fn" => {
                 let arguments = values.iter().skip(1);
@@ -577,36 +610,43 @@ impl<'a> Parser<'a> {
                     arg.into(),
                     arguments.map(|value| vec![code("variable", value.clone())]),
                 )
-            }
+            },
             "St" => {
                 let mut standard = words(standard_name(arg));
                 for value in values.iter().skip(1) {
                     attach(&mut standard, words(value), self.spacing);
                 }
                 standard
-            }
+            },
             "Em" => vec![Inline::Emph(strings(values))],
             "Sy" => vec![Inline::Strong(strings(values))],
-            "An" if arg.starts_with('-') => {
-                self.author_split = arg == "-split";
-                Vec::new()
-            }
             "An" => {
-                let mut out = Vec::new();
-                if self.author_split {
-                    out.push(Inline::LineBreak);
+                if arg.starts_with('-') {
+                    self.author_split = arg == "-split";
+                    Vec::new()
+                } else {
+                    let mut out = Vec::new();
+                    if self.author_split {
+                        out.push(Inline::LineBreak);
+                    }
+                    out.push(Inline::span(attr(name), strings(values)));
+                    out
                 }
-                out.push(Inline::span(attr(name), strings(values)));
-                out
-            }
-            "Pa" if values.is_empty() => Vec::new(),
-            "Pa" | "Sx" | "Ad" | "Ms" => vec![Inline::span(attr(name), strings(values))],
+            },
+            "Pa" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Inline::span(attr(name), strings(values))]
+                }
+            },
+            "Sx" | "Ad" | "Ms" => vec![Inline::span(attr(name), strings(values))],
             "Xr" => {
                 let label = values
                     .get(1)
-                    .map_or_else(|| arg.into(), |s| weavon_data::concat4(&*arg, "(", s, ")"));
+                    .map_or_else(|| arg.into(), |s| weavon_data::concat4(arg, "(", s, ")"));
                 vec![Inline::span(attr(name), vec![Inline::Str(label.into())])]
-            }
+            },
             "Lk" | "Mt" => {
                 let (label, url) = if name == "Mt" {
                     (values, weavon_data::concat2("mailto:", &text))
@@ -620,7 +660,7 @@ impl<'a> Parser<'a> {
                     strings(label),
                     Target::new(url, ""),
                 )]
-            }
+            },
             "Ux" | "Ox" | "Fx" | "Nx" | "Dx" | "Bx" | "At" => {
                 let system = weavon_ast::match_name! { name,
                     "Ux" => "UNIX",
@@ -636,7 +676,7 @@ impl<'a> Parser<'a> {
                 } else {
                     words(&weavon_data::concat3(system, " ", &text))
                 }
-            }
+            },
             "Ex" => {
                 let mut out = if let Some(utility) = values.get(1) {
                     vec![
@@ -655,7 +695,7 @@ impl<'a> Parser<'a> {
                     true,
                 );
                 out
-            }
+            },
             "Lb" => vec![
                 Inline::Str(weavon_core::shared::text_from("library")),
                 Inline::Space,
@@ -684,23 +724,6 @@ fn surround(left: &str, value: Vec<Inline>, right: &str) -> Vec<Inline> {
     out
 }
 
-fn spaced(iter: impl IntoIterator<Item = Inline>) -> Vec<Inline> {
-    let mut iter = iter.into_iter();
-    spaced_dyn(&mut iter)
-}
-
-#[inline(never)]
-fn spaced_dyn(iter: &mut dyn Iterator<Item = Inline>) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for inline in iter {
-        if !out.is_empty() {
-            out.push(Inline::Space);
-        }
-        out.push(inline);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,5 +735,28 @@ mod tests {
         for name in list.lines() {
             assert!(callable(name), "{name}");
         }
+    }
+
+    #[test]
+    fn nested_sm_off_pairs_stay_sorted_for_binary_search() {
+        let arg = |text, offset| Arg {
+            text,
+            quoted: false,
+            offset,
+        };
+        let tokens = [
+            arg("Sm", 1),
+            arg("off", 4),
+            arg("Bo", 1),
+            arg("Sm", 1),
+            arg("off", 4),
+            arg("Sm", 1),
+            arg("on", 4),
+            arg("Bc", 1),
+            arg("Sm", 1),
+            arg("on", 4),
+        ];
+        let indexed = InlineTokens::new(&tokens);
+        assert_eq!(indexed.unspaced, vec![(0, 8), (3, 5)]);
     }
 }

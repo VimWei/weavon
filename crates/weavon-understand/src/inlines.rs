@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use weavon_ast::{Attr, Inline};
 
@@ -10,15 +10,18 @@ const SUPERSCRIPT_RISE: f32 = 0.15;
 const SUBSCRIPT_DROP: f32 = 0.1;
 const SOFT_HYPHEN: char = '\u{ad}';
 const HYPHENS: [char; 2] = ['-', '\u{2010}'];
-const LIGATURES: &[(char, &str)] = &[
-    ('\u{fb00}', "ff"),
-    ('\u{fb01}', "fi"),
-    ('\u{fb02}', "fl"),
-    ('\u{fb03}', "ffi"),
-    ('\u{fb04}', "ffl"),
-    ('\u{fb05}', "st"),
-    ('\u{fb06}', "st"),
-];
+
+fn ligature_expansion(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{fb00}' => "ff",
+        '\u{fb01}' => "fi",
+        '\u{fb02}' => "fl",
+        '\u{fb03}' => "ffi",
+        '\u{fb04}' => "ffl",
+        '\u{fb05}' | '\u{fb06}' => "st",
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Script {
@@ -39,16 +42,16 @@ enum Token {
 }
 
 pub(crate) struct Lexicon {
-    compounds: BTreeSet<String>,
+    compounds: HashSet<String>,
 }
 
 impl Lexicon {
     pub(crate) fn new(runs: &[TextRun<'_>]) -> Self {
-        let mut compounds = BTreeSet::new();
+        let mut compounds = HashSet::new();
         for run in runs {
             for word in run.text.split_whitespace() {
                 let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-                if word.contains('-') && word.split('-').all(|part| !part.is_empty()) {
+                if word.as_bytes().contains(&b'-') && word.split('-').all(|part| !part.is_empty()) {
                     compounds.insert(word.to_lowercase());
                 }
             }
@@ -82,9 +85,7 @@ impl Tokens {
                     self.word(std::mem::take(&mut word), style);
                 }
                 self.space();
-            } else if let Some((_, expansion)) =
-                LIGATURES.iter().find(|(ligature, _)| *ligature == c)
-            {
+            } else if let Some(expansion) = ligature_expansion(c) {
                 word.push_str(expansion);
             } else {
                 word.push(c);
@@ -117,7 +118,7 @@ impl Tokens {
                 let right_word: String = next.chars().take_while(|c| c.is_alphanumeric()).collect();
                 let compound = weavon_ast::join_text!(left_word, "-", right_word).to_lowercase();
                 let keep = next_char.is_some_and(char::is_uppercase)
-                    || left_word.contains('-')
+                    || left_word.as_bytes().contains(&b'-')
                     || lexicon.compounds.contains(&compound);
                 !keep
             }

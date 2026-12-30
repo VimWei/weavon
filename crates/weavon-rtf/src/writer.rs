@@ -18,7 +18,7 @@ use weavon_core::{Context, LogMessage, WriterOptions};
 use weavon_layout::Doc;
 use weavon_templates::Val;
 
-use self::lists::{HANGING, add_spacing, bullet};
+use self::lists::{add_spacing, bullet, has_hanging};
 
 #[derive(Clone, Copy)]
 struct Paragraph<'a> {
@@ -151,11 +151,7 @@ impl Renderer<'_> {
     fn paragraph_start(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
         self.paragraph_prefix(out, p, plain);
         out.push_str(p.lead);
-        out.push_str(if p.lead.contains(HANGING) {
-            " "
-        } else {
-            "\\fi0 "
-        });
+        out.push_str(if has_hanging(p.lead) { " " } else { "\\fi0 " });
     }
 
     fn paragraph_prefix(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
@@ -199,12 +195,8 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn blocks<'b>(
-        &mut self,
-        out: &mut String,
-        blocks: impl IntoIterator<Item = &'b Block>,
-        mut p: Paragraph<'_>,
-    ) -> Result<()> {
+    #[inline(never)]
+    fn blocks(&mut self, out: &mut String, blocks: &[Block], mut p: Paragraph<'_>) -> Result<()> {
         for block in blocks {
             let start = out.len();
             self.block(out, block, p)?;
@@ -288,7 +280,13 @@ impl Renderer<'_> {
             }
             Block::Figure(b) => {
                 let (_, caption, items) = &**b;
-                self.blocks(out, items.iter().chain(&caption.long), nested)?;
+                let start = out.len();
+                self.blocks(out, items, nested)?;
+                let mut rest = nested;
+                if out.len() > start {
+                    rest.lead = "";
+                }
+                self.blocks(out, &caption.long, rest)?;
             }
             Block::BulletList(items) => self.list(out, items, None, nested)?,
             Block::OrderedList(b) => {
@@ -806,13 +804,19 @@ fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {
         .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
         .unwrap_or(value.len());
     let number = weavon_data::parse_f64(weavon_core::shared::str_to(value, end))?;
-    let factor = match weavon_core::shared::str_from(value, end) {
+    let factor = weavon_ast::match_name! { weavon_core::shared::str_from(value, end),
         "in" => 1440.0,
         "cm" => 1440.0 / 2.54,
         "mm" => 1440.0 / 25.4,
         "pt" => 20.0,
         "pc" => 240.0,
-        "" | "px" if dpi > 0 => 1440.0 / dpi as f64,
+        "" | "px" => {
+            if dpi > 0 {
+                1440.0 / dpi as f64
+            } else {
+                return None;
+            }
+        },
         _ => return None,
     };
     Some(number * factor)

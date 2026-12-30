@@ -40,9 +40,9 @@ impl<'a> Read<'a, '_> {
                     if let Some(wrap) = inline_wrapper(el) {
                         let inner = self.inline_content_inner(&el.children, next_depth, false)?;
                         let before = out.len();
-                        let mark = wrap(inner);
+                        let mark = wrap_inline(wrap, inner);
                         let kind = NodeKind::of_inline(&mark);
-                        append(&mut out, [mark]);
+                        push_inline(&mut out, mark);
                         if let Some(span) = self.trace.as_ref().and_then(|trace| trace.element(el))
                         {
                             let joined = out.len() == before;
@@ -86,52 +86,59 @@ impl<'a> Read<'a, '_> {
     ) -> Result<()> {
         let tag = name(el);
         let docbook = self.dialect.docbook();
-        let item = match tag {
-            "indexterm" if docbook => Inline::span(self.index_term(el), Vec::new()),
-            "anchor" if docbook => Inline::span(id(el), Vec::new()),
-            "phrase" if docbook && el.attr_local("role").is_some() => {
-                let role = attr(el, "role");
-                let mut attributes = id(el);
-                add_class(&mut attributes, role);
-                set(&mut attributes, "role", role);
-                Inline::span(attributes, self.inline_content(&el.children, depth)?)
-            }
+        let item = weavon_ast::match_name! { tag,
+            "indexterm" => docbook.then(|| Inline::span(self.index_term(el), Vec::new())),
+            "anchor" => docbook.then(|| Inline::span(id(el), Vec::new())),
+            "phrase" => {
+                if docbook && el.attr_local("role").is_some() {
+                    let role = attr(el, "role");
+                    let mut attributes = id(el);
+                    add_class(&mut attributes, role);
+                    set(&mut attributes, "role", role);
+                    Some(Inline::span(
+                        attributes,
+                        self.inline_content(&el.children, depth)?,
+                    ))
+                } else {
+                    None
+                }
+            },
             "email" => {
                 let addr = el.all_text();
-                Inline::link(
+                Some(Inline::link(
                     self.with_role(Attr::default(), el),
                     words(&addr),
                     Target::new(weavon_data::concat2("mailto:", &addr), ""),
-                )
-            }
-            "equation" | "informalequation" if docbook => {
-                let math = self.docbook_equation(el);
-                if !math.is_empty() {
-                    self.mark(NodeKind::Math, el);
+                ))
+            },
+            "equation" | "informalequation" | "math" | "inlineequation" | "inline-formula"
+            | "disp-formula" | "alternatives" => {
+                if docbook && matches!(tag, "equation" | "informalequation") {
+                    let math = self.docbook_equation(el);
+                    if !math.is_empty() {
+                        self.mark(NodeKind::Math, el);
+                    }
+                    if let Some(role) = el.attr_local("role") {
+                        self.mark(NodeKind::Span, el);
+                        out.push(Inline::span(docbook::role_wrapper(role), math));
+                    } else {
+                        out.extend(math);
+                    }
+                    return Ok(());
                 }
-                if let Some(role) = el.attr_local("role") {
-                    self.mark(NodeKind::Span, el);
-                    out.push(Inline::span(docbook::role_wrapper(role), math));
-                } else {
-                    out.extend(math);
+                // Pandoc reads a DocBook formula only in an equation.
+                if docbook && tag == "math" {
+                    extend_inlines(out, self.inline_content(&el.children, depth)?);
+                    return Ok(());
                 }
-                return Ok(());
-            }
-            // Pandoc reads a DocBook formula only in an equation.
-            "math" if docbook => {
-                append(out, self.inline_content(&el.children, depth)?);
-                return Ok(());
-            }
-            "inlineequation" | "informalequation" | "equation" | "inline-formula"
-            | "disp-formula" | "math" | "alternatives" => {
                 if let Some(math) = self.math(el) {
-                    math
+                    Some(math)
                 } else if let Some(image) = self.inline_formula_image(el, depth)? {
-                    image
+                    Some(image)
                 } else {
                     return Ok(());
                 }
-            }
+            },
             "imagedata" | "inlinemediaobject" | "mediaobject" | "graphic" | "inline-graphic"
             | "image" => {
                 if self.dialect == Dialect::Fb2 {
@@ -139,48 +146,66 @@ impl<'a> Read<'a, '_> {
                     out.push(fb2::image(el, false));
                     return Ok(());
                 }
-                self.image(el, depth)?
-            }
-            "footnote" | "fn" => Inline::Note(self.blocks(&el.children, 1, depth)?),
-            "xref" => self.xref(el, depth)?,
-            "link" | "ulink" | "ext-link" | "uri" | "a" => self.link(el, depth)?,
-            "sbr" | "break" | "br" if self.literal_layout => return Ok(()),
-            "sbr" | "break" | "br" => Inline::LineBreak,
-            "quote" if docbook => {
-                let kind = if self.quote_depth.is_multiple_of(2) {
-                    QuoteType::DoubleQuote
-                } else {
-                    QuoteType::SingleQuote
-                };
-                self.quote_depth += 1;
-                let inlines = self.inline_content(&el.children, depth);
-                self.quote_depth -= 1;
-                Inline::Quoted(kind, inlines?)
-            }
-            "replaceable" if docbook => {
-                append(out, [str("<")]);
-                append(out, self.inlines(&el.children, depth)?);
-                append(out, [str(">")]);
-                return Ok(());
-            }
-            "simplelist" if docbook && attr(el, "type") == "inline" => {
-                let mut first = true;
-                for member in el.children_local("member") {
-                    if !first {
-                        append(out, [str(","), Inline::Space]);
-                    }
-                    first = false;
-                    append(out, self.inlines(&member.children, depth)?);
+                Some(self.image(el, depth)?)
+            },
+            "footnote" | "fn" => Some(Inline::Note(self.blocks(&el.children, 1, depth)?)),
+            "xref" => Some(self.xref(el, depth)?),
+            "link" | "ulink" | "ext-link" | "uri" | "a" => Some(self.link(el, depth)?),
+            "sbr" | "break" | "br" => {
+                if self.literal_layout {
+                    return Ok(());
                 }
-                return Ok(());
-            }
-            "optional" if docbook => {
-                append(out, [str("[")]);
-                append(out, self.inline_content(&el.children, depth)?);
-                append(out, [str("]")]);
-                return Ok(());
-            }
-            "citerefentry" if docbook => {
+                Some(Inline::LineBreak)
+            },
+            "quote" => {
+                if docbook {
+                    let kind = if self.quote_depth.is_multiple_of(2) {
+                        QuoteType::DoubleQuote
+                    } else {
+                        QuoteType::SingleQuote
+                    };
+                    self.quote_depth += 1;
+                    let inlines = self.inline_content(&el.children, depth);
+                    self.quote_depth -= 1;
+                    Some(Inline::Quoted(kind, inlines?))
+                } else {
+                    None
+                }
+            },
+            "replaceable" => {
+                if docbook {
+                    push_inline(out, str("<"));
+                    extend_inlines(out, self.inlines(&el.children, depth)?);
+                    push_inline(out, str(">"));
+                    return Ok(());
+                }
+                None
+            },
+            "simplelist" => {
+                if docbook && attr(el, "type") == "inline" {
+                    let mut first = true;
+                    for member in el.children_local("member") {
+                        if !first {
+                            push_inline(out, str(","));
+                            push_inline(out, Inline::Space);
+                        }
+                        first = false;
+                        extend_inlines(out, self.inlines(&member.children, depth)?);
+                    }
+                    return Ok(());
+                }
+                None
+            },
+            "optional" => {
+                if docbook {
+                    push_inline(out, str("["));
+                    extend_inlines(out, self.inline_content(&el.children, depth)?);
+                    push_inline(out, str("]"));
+                    return Ok(());
+                }
+                None
+            },
+            "citerefentry" => docbook.then(|| {
                 let text = |tag| {
                     el.child_local(tag)
                         .map(Element::all_text)
@@ -193,30 +218,46 @@ impl<'a> Read<'a, '_> {
                         &title, "(", &volume, ")",
                     )),
                 )
-            }
-            _ if docbook && docbook_code(tag) => Inline::code(
+            }),
+            "monospace" | "code" | "literal" => {
+                if docbook && docbook_code(tag) {
+                    None
+                } else if tag == "code"
+                    && self.dialect == Dialect::Fb2
+                    && self.context.compat_mode().is_compat()
+                {
+                    Some(Inline::code(Attr::default(), el.text()))
+                } else {
+                    Some(Inline::code(Attr::default(), el.all_text()))
+                }
+            },
+            "style" => {
+                if self.dialect == Dialect::Fb2 {
+                    Some(Inline::span(
+                        class(attr(el, "name")),
+                        self.inline_content(&el.children, depth)?,
+                    ))
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        };
+        let item = if let Some(item) = item {
+            item
+        } else if docbook && docbook_code(tag) {
+            Inline::code(
                 Attr::default(),
                 weavon_core::shared::text_owned(docbook_literal(el)),
-            ),
-            "code" if self.dialect == Dialect::Fb2 && self.context.compat_mode().is_compat() => {
-                Inline::code(Attr::default(), el.text())
-            }
-            "monospace" | "code" | "literal" => Inline::code(Attr::default(), el.all_text()),
-            "style" if self.dialect == Dialect::Fb2 => Inline::span(
-                class(attr(el, "name")),
-                self.inline_content(&el.children, depth)?,
-            ),
-            _ => {
-                if let Some(wrap) = inline_wrapper(el) {
-                    wrap(self.inline_content(&el.children, depth)?)
-                } else {
-                    append(out, self.inline_content(&el.children, depth)?);
-                    return Ok(());
-                }
-            }
+            )
+        } else if let Some(wrap) = inline_wrapper(el) {
+            wrap_inline(wrap, self.inline_content(&el.children, depth)?)
+        } else {
+            extend_inlines(out, self.inline_content(&el.children, depth)?);
+            return Ok(());
         };
         self.mark(NodeKind::of_inline(&item), el);
-        append(out, [item]);
+        push_inline(out, item);
         Ok(())
     }
 
@@ -225,8 +266,6 @@ impl<'a> Read<'a, '_> {
         add_class(&mut result, "indexterm");
         if let Some(role) = el.attr_local("role") {
             add_class(&mut result, role);
-        }
-        if let Some(role) = el.attr_local("role") {
             set(&mut result, "role", role);
         }
         if self.context.compat_mode().is_native() {
@@ -234,14 +273,13 @@ impl<'a> Read<'a, '_> {
                 set(&mut result, name(child), &child.all_text());
             }
         } else {
-            // Pandoc finds the terms only in the DocBook 5 namespace.
-            for key in ["primary", "secondary", "tertiary", "see", "seealso"] {
+            for key in "primary secondary tertiary see seealso".split(' ') {
                 if let Some(term) = el.child("http://docbook.org/ns/docbook", key) {
                     set(&mut result, key, &term.all_text());
                 }
             }
         }
-        for key in ["significance", "startref", "scope", "class"] {
+        for key in "significance startref scope class".split(' ') {
             if let Some(value) = el.attr_local(key) {
                 set(&mut result, key, value);
             }
@@ -306,12 +344,14 @@ impl<'a> Read<'a, '_> {
         {
             let tex = tex.all_text();
             let tex = tex.trim();
-            [("$$", "$$"), ("$", "$"), ("\\(", "\\)"), ("\\[", "\\]")]
-                .iter()
-                .find_map(|(left, right)| tex.strip_prefix(left)?.strip_suffix(right))
-                .unwrap_or(tex)
-                .trim()
-                .into()
+            let inner = tex
+                .strip_prefix("$$")
+                .and_then(|s| s.strip_suffix("$$"))
+                .or_else(|| tex.strip_prefix('$').and_then(|s| s.strip_suffix('$')))
+                .or_else(|| tex.strip_prefix("\\(").and_then(|s| s.strip_suffix("\\)")))
+                .or_else(|| tex.strip_prefix("\\[").and_then(|s| s.strip_suffix("\\]")))
+                .unwrap_or(tex);
+            inner.trim().into()
         } else {
             self.mathml(math?)?
         };
@@ -334,7 +374,7 @@ impl<'a> Read<'a, '_> {
             _ => None,
         };
         if let Some((href, fragment, title)) = destination {
-            let target = href.map_or_else(|| weavon_data::concat2("#", &*fragment), str::to_owned);
+            let target = href.map_or_else(|| weavon_data::concat2("#", fragment), str::to_owned);
             if label.is_empty() {
                 label.push(Inline::Str(target.clone().into()));
             }
@@ -457,7 +497,7 @@ impl<'a> Read<'a, '_> {
         let cost = *(named.note_cost).get_or_insert_with(|| subtree_cost(&el.children));
         consume_expansion(&mut self.expansions_left, cost)?;
         let trace = self.trace.take();
-        let result = self.blocks_skipping(&el.children, 1, depth, &["label", "title"]);
+        let result = self.blocks_skipping(&el.children, 1, depth, super::blocks::Skip::LabelTitle);
         self.trace = trace;
         self.active.pop();
         Ok(Some(Inline::Note(result?)))
@@ -513,19 +553,34 @@ impl<'a> Read<'a, '_> {
     }
 }
 
-fn inline_wrapper(el: &Element) -> Option<fn(Vec<Inline>) -> Inline> {
-    match name(el) {
-        "emphasis" if matches!(attr(el, "role"), "strong" | "bold") => Some(Inline::Strong),
-        "emphasis" if attr(el, "role") == "underline" => Some(Inline::Underline),
-        "emphasis" if attr(el, "role") == "strikethrough" => Some(Inline::Strikeout),
-        "emphasis" | "italic" | "firstterm" => Some(Inline::Emph),
-        "bold" | "strong" => Some(Inline::Strong),
-        "underline" => Some(Inline::Underline),
-        "strike" | "strikethrough" => Some(Inline::Strikeout),
-        "sup" | "superscript" => Some(Inline::Superscript),
-        "sub" | "subscript" => Some(Inline::Subscript),
-        "sc" | "smallcaps" => Some(Inline::SmallCaps),
-        _ => None,
+fn inline_wrapper(el: &Element) -> Option<u8> {
+    Some(weavon_ast::match_name! { name(el),
+        "emphasis" => weavon_ast::match_name! { attr(el, "role"),
+            "strong" | "bold" => 1,
+            "underline" => 2,
+            "strikethrough" => 3,
+            _ => 0,
+        },
+        "italic" | "firstterm" => 0,
+        "bold" | "strong" => 1,
+        "underline" => 2,
+        "strike" | "strikethrough" => 3,
+        "sup" | "superscript" => 4,
+        "sub" | "subscript" => 5,
+        "sc" | "smallcaps" => 6,
+        _ => return None,
+    })
+}
+
+fn wrap_inline(kind: u8, inner: Vec<Inline>) -> Inline {
+    match kind {
+        0 => Inline::Emph(inner),
+        1 => Inline::Strong(inner),
+        2 => Inline::Underline(inner),
+        3 => Inline::Strikeout(inner),
+        4 => Inline::Superscript(inner),
+        5 => Inline::Subscript(inner),
+        _ => Inline::SmallCaps(inner),
     }
 }
 

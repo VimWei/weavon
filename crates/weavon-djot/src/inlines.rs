@@ -232,7 +232,10 @@ impl Scan<'_> {
             let node = match escaped {
                 ' ' => Some(Inline::Str(weavon_core::shared::text_from("\u{a0}"))),
                 c if c.is_ascii_punctuation() => {
-                    Some(Inline::Str(weavon_core::shared::text_owned(c.to_string())))
+                    let mut buf = [0u8; 4];
+                    Some(Inline::Str(weavon_core::shared::text_from(
+                        c.encode_utf8(&mut buf),
+                    )))
                 }
                 _ => None,
             };
@@ -579,7 +582,14 @@ impl Scan<'_> {
                 } else {
                     ((count - 4) / 3, 2)
                 };
-                self.literal(weavon_data::concat2(&"—".repeat(em), &"–".repeat(en)));
+                let mut dashes = String::with_capacity((em + en) * 3);
+                for _ in 0..em {
+                    dashes.push('—');
+                }
+                for _ in 0..en {
+                    dashes.push('–');
+                }
+                self.literal_str(&dashes);
                 pos + count
             }
             _ => {
@@ -711,7 +721,7 @@ fn delimited(marker: char, children: Vec<Inline>) -> Inline {
     }
 }
 
-fn bounded_suffix(text: &str, close: char, invalid: impl Fn(char) -> bool) -> Option<(&str, &str)> {
+fn bounded_suffix(text: &str, close: char, invalid: fn(char) -> bool) -> Option<(&str, &str)> {
     let end = text.find(|c| c == close || invalid(c))?;
     (weavon_core::shared::str_from(text, end).starts_with(close)).then(|| {
         (

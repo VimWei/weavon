@@ -216,11 +216,12 @@ impl State<'_> {
             *i += 1;
         }
         let mut text = parts.join("\n");
-        for &(task, mark) in &[("[x] ", "☒ "), ("[*] ", "☒ "), ("[ ] ", "☐ ")] {
-            if let Some(rest) = text.strip_prefix(task) {
-                text = weavon_data::concat2(mark, rest);
-                break;
-            }
+        if let Some(mark) = match text.get(..4) {
+            Some("[x] " | "[*] ") => Some("☒ "),
+            Some("[ ] ") => Some("☐ "),
+            _ => None,
+        } {
+            text = weavon_data::concat2(mark, &text[4..]);
         }
         // A task mark and its character have the same length in bytes.
         self.join(&text, &parts);

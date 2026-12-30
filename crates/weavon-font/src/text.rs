@@ -133,24 +133,32 @@ const NO_LINE_START_STRICT: &str = "‐–〜～゠";
 /// prefix currency/unit symbols per CLReq §3.1.4, JLReq §3.1.7, KLReq §2.3).
 const NO_LINE_END: &str = "（「『【〈《〔［｛〖〘〚｟｢〝“‘￥＄￡¥₩№〒";
 
+#[inline(never)]
+fn has_char(s: &str, c: char) -> bool {
+    !c.is_ascii() && s.chars().any(|x| x == c)
+}
+
 /// Returns `true` when `c` is prohibited at the start of a line under
 /// `strictness`.
 pub fn is_no_line_start(c: char, strictness: LineBreakStrictness) -> bool {
-    if NO_LINE_START_CORE.contains(c) {
+    if c.is_ascii() {
+        return false;
+    }
+    if has_char(NO_LINE_START_CORE, c) {
         return true;
     }
     if strictness == LineBreakStrictness::Loose {
         return false;
     }
-    if NO_LINE_START_NORMAL.contains(c) || ('\u{31F0}'..='\u{31FF}').contains(&c) {
+    if has_char(NO_LINE_START_NORMAL, c) || ('\u{31F0}'..='\u{31FF}').contains(&c) {
         return true;
     }
-    strictness == LineBreakStrictness::Strict && NO_LINE_START_STRICT.contains(c)
+    strictness == LineBreakStrictness::Strict && has_char(NO_LINE_START_STRICT, c)
 }
 
 /// Returns `true` when `c` is prohibited at the end of a line.
 pub fn is_no_line_end(c: char) -> bool {
-    NO_LINE_END.contains(c)
+    has_char(NO_LINE_END, c)
 }
 
 /// Returns `true` when `(prev, next)` forms an indivisible character sequence
@@ -266,8 +274,8 @@ pub fn line_break_opportunities_with(
                     && !is_no_line_end(prev)
                     && !is_indivisible_pair(prev, next)
                     && !is_no_line_start(next, LineBreakStrictness::Loose)
-                    && (NO_LINE_START_NORMAL.contains(next)
-                        || NO_LINE_START_STRICT.contains(next)
+                    && (has_char(NO_LINE_START_NORMAL, next)
+                        || has_char(NO_LINE_START_STRICT, next)
                         || ('\u{31F0}'..='\u{31FF}').contains(&next));
                 if cjk_quote_break || loose_cjk_break {
                     extras.push(offset);
@@ -303,14 +311,16 @@ pub fn needs_complex_shaper(c: char) -> Option<&'static str> {
     if (ScriptId::Devanagari..=ScriptId::Khmer).contains(&script) {
         return Some(script.name());
     }
-    match u32::from(c) {
-        0x0700..=0x074F | 0x0860..=0x086F => Some("Syriac"),
-        0x07C0..=0x07FF => Some("N'Ko"),
-        0x1800..=0x18AF | 0x11660..=0x1167F => Some("Mongolian"),
-        0x1B00..=0x1B7F => Some("Balinese"),
-        0xA980..=0xA9DF => Some("Javanese"),
-        0x11100..=0x1114F => Some("Chakma"),
-        0x1E900..=0x1E95F => Some("Adlam"),
-        _ => None,
-    }
+    const EXTRA: &str = "Syriac N'Ko Mongolian Balinese Javanese Chakma Adlam";
+    let idx = match u32::from(c) {
+        0x0700..=0x074F | 0x0860..=0x086F => 0,
+        0x07C0..=0x07FF => 1,
+        0x1800..=0x18AF | 0x11660..=0x1167F => 2,
+        0x1B00..=0x1B7F => 3,
+        0xA980..=0xA9DF => 4,
+        0x11100..=0x1114F => 5,
+        0x1E900..=0x1E95F => 6,
+        _ => return None,
+    };
+    EXTRA.split(' ').nth(idx)
 }

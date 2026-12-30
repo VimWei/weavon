@@ -6,10 +6,8 @@ use crate::flow::Draft;
 use crate::runs::{TextRun, union};
 use crate::segments::{TextLine, is_unspaced_script, needs_space};
 
-const MATH_FONT_PREFIXES: &[&str] = &[
-    "cmmi", "cmmib", "cmsy", "cmbsy", "cmex", "msam", "msbm", "eufm", "rsfs", "mtmi", "mtsy",
-    "mtex", "txmi", "txsy", "pxmi", "pxsy",
-];
+const MATH_FONT_PREFIXES: &str =
+    "cmmi cmmib cmsy cmbsy cmex msam msbm eufm rsfs mtmi mtsy mtex txmi txsy pxmi pxsy";
 const SYMBOL_FONTS: &str = "symbol symbolmt symbolps symbolpsmt symbolstd symbolneu";
 const MATH_WORDS: &str = "arccos arcsin arctan arg cos cosh cot coth csc deg det dim dt dx dy dz \
      exp gcd hom inf ker lg lim liminf limsup ln log max min mod sec sin sinh sup tan tanh";
@@ -21,25 +19,29 @@ const MIN_POWER_RISE_EM: f32 = 0.1;
 const MAX_PRODUCT_LETTERS: usize = 3;
 const PART_GAP_EM: f32 = 0.3;
 
-pub(crate) fn is_math_font(font: &str) -> bool {
-    let name = font.to_ascii_lowercase();
-    let family = name.split_once('+').map_or(name.as_str(), |(_, rest)| rest);
+pub(crate) fn is_math_font_lower(name: &str) -> bool {
+    let family = name.split_once('+').map_or(name, |(_, rest)| rest);
     let base = family.split([',', '-']).next().unwrap_or_default();
     family.contains("math")
         || has_word(SYMBOL_FONTS, base)
         || MATH_FONT_PREFIXES
-            .iter()
+            .split(' ')
             .any(|prefix| family.starts_with(prefix))
 }
 
 pub(crate) fn is_equation(lines: &[TextLine<'_>]) -> bool {
-    let any_run =
-        |test: &dyn Fn(&TextRun<'_>) -> bool| lines.iter().any(|line| line.runs.iter().any(test));
-    let has = |test: fn(char) -> bool| any_run(&|run| run.text.chars().any(test));
+    let has = |test: fn(char) -> bool| {
+        lines
+            .iter()
+            .any(|line| line.runs.iter().any(|run| run.text.chars().any(test)))
+    };
     let found: Vec<LineWords> = lines.iter().map(LineWords::of).collect();
     let symbols = found.iter().map(|line| line.most_clause_symbols).max();
     let equals = found.iter().any(|line| line.equals);
-    let typeset = any_run(&|run| run.math) || has(is_math_letter);
+    let typeset = lines
+        .iter()
+        .any(|line| line.runs.iter().any(|run| run.math))
+        || has(is_math_letter);
     let least_symbols = if typeset && (equals || has(is_operator)) {
         1
     } else {
@@ -235,7 +237,10 @@ impl Word {
         };
         let reads_as_word = count >= MAX_PRODUCT_LETTERS
             && letters.is_ascii()
-            && cased.chars().skip(1).any(|c| "aeiou".contains(c));
+            && cased
+                .bytes()
+                .skip(1)
+                .any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u'));
         if self.math {
             reads_as_word
         } else if self.italic {

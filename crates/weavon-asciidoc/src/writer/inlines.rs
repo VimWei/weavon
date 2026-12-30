@@ -479,17 +479,17 @@ impl Renderer<'_> {
         let autolink = body.len() == 1
             && matches!(&body[0], Inline::Str(label)
             if label == url.strip_prefix("mailto:").unwrap_or(url));
-        let explicit =
-            url.contains("--") || url.contains("__") || url.contains('[') || url.contains(']');
+        let explicit = is_explicit_url(url);
         if autolink && !explicit {
             out.text(url.strip_prefix("mailto:").unwrap_or(url));
             return;
         }
         if explicit {
             out.text_parts(&["link:++", url, "++["]);
-        } else if ["http://", "https://", "ftp://", "mailto:"]
-            .iter()
-            .any(|prefix| url.starts_with(prefix))
+        } else if url.starts_with("http://")
+            || url.starts_with("https://")
+            || url.starts_with("ftp://")
+            || url.starts_with("mailto:")
         {
             out.text_parts(&[url, "["]);
         } else {
@@ -557,6 +557,10 @@ fn url_alt(url: &str) -> Inline {
     Inline::Str(url.at(..end).into_text())
 }
 
+pub(super) fn is_explicit_url(url: &str) -> bool {
+    url.contains("--") || url.contains("__") || url.contains('[') || url.contains(']')
+}
+
 fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
     if !value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         return None;
@@ -567,7 +571,12 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
     let (number, unit) = value.split_at(boundary);
     let number = weavon_data::parse_f64(number).filter(|value| value.is_finite())?;
     let pixels = weavon_ast::match_name! { unit.trim_start_matches(' '),
-        "%" => return Some(format!("scaled{key}={number:.1}%")),
+        "%" => {
+            use std::fmt::Write as _;
+            let mut out = weavon_data::concat3("scaled", key, "=");
+            let _ = write!(out, "{number:.1}%");
+            return Some(out);
+        },
         "" | "px" => number,
         "in" | "inch" => number * dpi as f64,
         "cm" => number * 0.393_700_787 * dpi as f64,

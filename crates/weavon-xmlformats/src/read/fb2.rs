@@ -4,9 +4,10 @@ use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
+use super::blocks::Skip;
 use super::metadata::name_parts;
 use super::{
-    Dialect, Element, Node, Read, append, attr, class, id, limit_error, name, str, text, words,
+    Dialect, Element, Node, Read, attr, class, id, limit_error, name, push_inline, str, text, words,
 };
 
 impl<'a> Read<'a, '_> {
@@ -18,13 +19,13 @@ impl<'a> Read<'a, '_> {
         out: &mut Vec<Block>,
     ) -> Result<()> {
         let tag = name(el);
-        let block = match tag {
+        let block = weavon_ast::match_name! { tag,
             "FictionBook" | "body" | "poem" | "annotation" => {
                 if tag != "body" || attr(el, "name") != "notes" {
                     out.extend(self.blocks(&el.children, level, depth)?);
                 }
                 return Ok(());
-            }
+            },
             "description" => {
                 if let Some(info) = el.child_local("title-info") {
                     let trace = self.trace.take();
@@ -32,11 +33,11 @@ impl<'a> Read<'a, '_> {
                     self.trace = trace;
                 }
                 return Ok(());
-            }
+            },
             "title" => Block::header(
                 level,
                 id(el),
-                self.join_inlines(el.children_local("p"), depth)?,
+                self.join_inlines(&el.children, Some("p"), depth)?,
             ),
             "subtitle" => Block::header(
                 level,
@@ -45,38 +46,42 @@ impl<'a> Read<'a, '_> {
             ),
             "p" | "text-author" | "date" => Block::Para(self.inlines(&el.children, depth)?),
             "cite" => {
-                let skip: &[&str] = if self.context.compat_mode().is_compat() {
-                    &["cite", "image"]
+                let skip = if self.context.compat_mode().is_compat() {
+                    Skip::Fb2Cite
                 } else {
-                    &[]
+                    Skip::None
                 };
                 Block::BlockQuote(self.blocks_skipping(&el.children, level, depth, skip)?)
-            }
+            },
             "epigraph" => Block::div(class("epigraph"), self.blocks(&el.children, level, depth)?),
             "stanza" => {
-                out.extend(self.blocks_skipping(&el.children, level, depth, &["v"])?);
+                out.extend(self.blocks_skipping(&el.children, level, depth, Skip::Fb2Verse)?);
                 let mut lines = Vec::new();
                 for v in el.children_local("v") {
                     lines.push(self.inlines(&v.children, depth)?);
                 }
                 Block::LineBlock(lines)
-            }
+            },
             "empty-line" => Block::HorizontalRule,
             "image" => {
                 self.mark(NodeKind::Image, el);
                 Block::Para(vec![image(el, true)])
-            }
-            "table" if self.context.compat_mode().is_native() => {
-                crate::table::read_fb2(self, el, level, depth)?
-            }
-            "binary" | "table" => return Ok(()),
+            },
+            "table" => {
+                if self.context.compat_mode().is_native() {
+                    crate::table::read_fb2(self, el, level, depth)?
+                } else {
+                    return Ok(());
+                }
+            },
+            "binary" => return Ok(()),
             _ => {
                 self.context
                     .report(LogMessage::IgnoredElement(weavon_core::shared::text_from(
                         tag,
                     )));
                 return Ok(());
-            }
+            },
         };
         self.mark(NodeKind::of_block(&block), el);
         out.push(block);
@@ -113,18 +118,18 @@ impl<'a> Read<'a, '_> {
         let compat = self.context.compat_mode().is_compat();
         let mut authors = Vec::new();
         for child in info.elements() {
-            let (key, value) = match name(child) {
+            let (key, value) = weavon_ast::match_name! { name(child),
                 "author" => {
                     authors.push(MetaValue::MetaInlines(if compat {
                         author(child)
                     } else {
                         words(&name_parts(
                             child,
-                            &["first-name", "middle-name", "last-name", "nickname"],
+                            "first-name middle-name last-name nickname",
                         ))
                     }));
                     continue;
-                }
+                },
                 "book-title" => (
                     "title",
                     MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
@@ -159,7 +164,7 @@ impl<'a> Read<'a, '_> {
                             attr(image, "href").trim_start_matches('#'),
                         )),
                     )
-                }
+                },
                 _ => continue,
             };
             self.meta.insert(key, value);
@@ -216,7 +221,7 @@ fn author(el: &Element) -> Vec<Inline> {
         .enumerate()
     {
         if index > 0 {
-            append(&mut result, [Inline::Space]);
+            push_inline(&mut result, Inline::Space);
         }
         text(&mut result, &part.text());
     }

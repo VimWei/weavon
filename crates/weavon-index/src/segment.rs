@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
-use weavon_core::shared::{FastHashMap, sha256, sha256_parts};
+use weavon_core::shared::{sha256, sha256_parts};
 
 use crate::error::IndexError;
 use crate::fold::fold;
@@ -95,15 +96,11 @@ impl CjkSegmenter for BigramSegmenter {
 /// each word of three characters or more, so a query word matches only the
 /// documents that hold the whole word.
 pub struct DictCjkSegmenter {
-    entries: FastHashMap<Box<str>, Entry>,
+    index: HashMap<String, usize>,
+    entries: Vec<Option<u32>>,
     longest: usize,
     words: usize,
     id: SegmenterId,
-}
-
-#[derive(Clone, Copy)]
-struct Entry {
-    freq: Option<u32>,
 }
 
 impl DictCjkSegmenter {
@@ -125,7 +122,7 @@ impl DictCjkSegmenter {
                 .count(),
             reason: "the text is not UTF-8",
         })?;
-        let mut words: FastHashMap<Box<str>, u32> = FastHashMap::default();
+        let mut raw_words: Vec<(String, u32)> = Vec::new();
         for (number, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -134,12 +131,12 @@ impl DictCjkSegmenter {
             let mut fields = line.split_whitespace();
             let word = fold(fields.next().unwrap_or_default());
             let freq = match fields.next() {
-                Some(field) => field
-                    .parse::<u32>()
-                    .map_err(|_| IndexError::InvalidDictionary {
+                Some(field) => {
+                    weavon_data::parse_u32(field).ok_or(IndexError::InvalidDictionary {
                         line: number + 1,
                         reason: "the frequency is not a whole number",
-                    })?,
+                    })?
+                }
                 None => 1,
             };
             if word.chars().count() > MAX_WORD_CHARS {
@@ -151,44 +148,67 @@ impl DictCjkSegmenter {
             if word.is_empty() || !word.chars().all(is_cjk) {
                 continue;
             }
-            let kept = words.entry(word.into_boxed_str()).or_insert(0);
-            *kept = (*kept).max(freq);
+            raw_words.push((word, freq));
         }
-        Ok(Self::from_words(words))
+        raw_words.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        let mut sorted: Vec<(String, u32)> = Vec::with_capacity(raw_words.len());
+        for (word, freq) in raw_words {
+            match sorted.last_mut() {
+                Some((prev, kept)) if *prev == word => *kept = (*kept).max(freq),
+                _ => sorted.push((word, freq)),
+            }
+        }
+        Ok(Self::from_words(&sorted))
     }
 
-    fn from_words(words: FastHashMap<Box<str>, u32>) -> Self {
-        let mut sorted: Vec<(&str, u32)> = words.iter().map(|(w, &f)| (&**w, f)).collect();
-        sorted.sort_cold();
+    fn from_words(sorted: &[(String, u32)]) -> Self {
         let mut listing = Vec::new();
-        for (word, freq) in &sorted {
+        let mut freq_buf = String::new();
+        for (word, freq) in sorted {
             listing.extend_from_slice(word.as_bytes());
             listing.push(b'\t');
-            listing.extend_from_slice(freq.to_string().as_bytes());
+            freq_buf.clear();
+            weavon_data::push_u64(&mut freq_buf, u64::from(*freq));
+            listing.extend_from_slice(freq_buf.as_bytes());
             listing.push(b'\n');
         }
         let fingerprint = sha256_parts(&[b"weavon-index dictionary segmenter 1\n", &listing]);
-        let label = format!(
-            "dictionary of {} words ({:02x}{:02x}{:02x}{:02x})",
-            sorted.len(),
-            fingerprint[0],
-            fingerprint[1],
-            fingerprint[2],
-            fingerprint[3]
-        );
-        let mut entries: FastHashMap<Box<str>, Entry> = FastHashMap::default();
+        let mut label = String::from("dictionary of ");
+        weavon_data::push_usize(&mut label, sorted.len());
+        label.push_str(" words (");
+        for &b in &fingerprint[..4] {
+            weavon_data::push_hex(&mut label, u64::from(b), 2, false);
+        }
+        label.push(')');
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut entries: Vec<Option<u32>> = Vec::new();
         let mut longest = 1;
-        for (word, freq) in &sorted {
+        for (word, freq) in sorted {
             let bounds = char_bounds(word);
             longest = longest.max(bounds.len() - 1);
             for end in &bounds[1..bounds.len() - 1] {
-                entries
-                    .entry(word[..*end].into())
-                    .or_insert(Entry { freq: None });
+                let prefix = &word[..*end];
+                if !index.contains_key(prefix) {
+                    let slot = entries.len();
+                    index.insert(prefix.to_owned(), slot);
+                    entries.push(None);
+                }
             }
-            entries.insert((*word).into(), Entry { freq: Some(*freq) });
+            match index.get(word.as_str()).copied() {
+                Some(slot) => {
+                    if let Some(entry) = entries.get_mut(slot) {
+                        *entry = Some(*freq);
+                    }
+                }
+                None => {
+                    let slot = entries.len();
+                    index.insert(word.clone(), slot);
+                    entries.push(Some(*freq));
+                }
+            }
         }
         DictCjkSegmenter {
+            index,
             entries,
             longest,
             words: sorted.len(),
@@ -206,8 +226,14 @@ impl DictCjkSegmenter {
         self.words == 0
     }
 
+    fn lookup(&self, word: &str) -> Option<Option<u32>> {
+        self.index
+            .get(word)
+            .and_then(|&slot| self.entries.get(slot).copied())
+    }
+
     fn word_freq(&self, word: &str) -> Option<u32> {
-        self.entries.get(word).and_then(|entry| entry.freq)
+        self.lookup(word).flatten()
     }
 
     fn forward(&self, run: &str, bounds: &[usize]) -> Split {
@@ -218,9 +244,9 @@ impl DictCjkSegmenter {
             let mut end = start + 1;
             let mut next = start + 1;
             while next <= chars.min(start + self.longest) {
-                match self.entries.get(&run[bounds[start]..bounds[next]]) {
-                    Some(entry) if entry.freq.is_some() => end = next,
-                    Some(_) => {}
+                match self.lookup(&run[bounds[start]..bounds[next]]) {
+                    Some(Some(_)) => end = next,
+                    Some(None) => {}
                     None => break,
                 }
                 next += 1;
@@ -285,10 +311,10 @@ impl DictCjkSegmenter {
         let chars = bounds.len() - 1;
         for start in 0..chars {
             for end in start + 1..=chars.min(start + self.longest) {
-                let Some(entry) = self.entries.get(&run[bounds[start]..bounds[end]]) else {
+                let Some(freq) = self.lookup(&run[bounds[start]..bounds[end]]) else {
                     break;
                 };
-                if entry.freq.is_some() && end - start >= 3 {
+                if freq.is_some() && end - start >= 3 {
                     token(bounds[start]..bounds[end]);
                 }
             }

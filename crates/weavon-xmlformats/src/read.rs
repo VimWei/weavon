@@ -238,7 +238,11 @@ fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {
             if detail == "character data outside root element" =>
         {
             let prefix: String = input.chars().take(start.offset).collect();
-            if prefix.contains("</") || prefix.contains("/>") {
+            if prefix
+                .as_bytes()
+                .windows(2)
+                .any(|w| w == b"</" || w == b"/>")
+            {
                 Some("unexpected content after the root XML element")
             } else {
                 Some("XML document has no root element")
@@ -295,20 +299,24 @@ pub(crate) fn name(el: &Element) -> &str {
     &el.name.local
 }
 
+#[inline(never)]
 pub(crate) fn attr<'a>(el: &'a Element, name: &str) -> &'a str {
     el.attr_local(name).unwrap_or_default()
 }
 
+#[inline(never)]
 pub(crate) fn id(el: &Element) -> Attr {
     Attr::new(attr(el, "id"), Vec::new(), Vec::new())
 }
 
+#[inline(never)]
 pub(crate) fn class(name: &str) -> Attr {
     let mut attr = Attr::default();
     add_class(&mut attr, name);
     attr
 }
 
+#[inline(never)]
 fn add_class(attr: &mut Attr, name: &str) {
     attr.classes.push(weavon_core::shared::text_from(name));
 }
@@ -319,6 +327,7 @@ pub(crate) fn add_classes(attr: &mut Attr, names: &str) {
     }
 }
 
+#[inline(never)]
 pub(crate) fn set(attr: &mut Attr, key: &str, value: &str) {
     attr.attributes.push((
         weavon_core::shared::text_from(key),
@@ -326,6 +335,7 @@ pub(crate) fn set(attr: &mut Attr, key: &str, value: &str) {
     ));
 }
 
+#[inline(never)]
 fn str(value: &str) -> Inline {
     Inline::Str(weavon_core::shared::text_from(value))
 }
@@ -362,28 +372,28 @@ fn trim(items: &mut Vec<Inline>) {
     items.drain(..first);
 }
 
-fn append(items: &mut Vec<Inline>, part: impl IntoIterator<Item = Inline>) {
-    let mut iter = part.into_iter();
-    append_dyn(items, &mut iter);
+#[inline(never)]
+fn push_inline(items: &mut Vec<Inline>, item: Inline) {
+    use Inline::*;
+    match (items.last_mut(), item) {
+        (Some(Str(left)), Str(right)) => left.push_str_cold(&right),
+        (Some(previous @ Space), SoftBreak) => *previous = SoftBreak,
+        (Some(previous @ (Space | SoftBreak)), LineBreak) => *previous = LineBreak,
+        (Some(Space | SoftBreak | LineBreak), Space | SoftBreak) => {}
+        (Some(Emph(left)), Emph(right))
+        | (Some(Strong(left)), Strong(right))
+        | (Some(Underline(left)), Underline(right))
+        | (Some(Strikeout(left)), Strikeout(right))
+        | (Some(Superscript(left)), Superscript(right))
+        | (Some(Subscript(left)), Subscript(right)) => left.extend(right),
+        (_, item) => items.push(item),
+    }
 }
 
 #[inline(never)]
-fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
-    use Inline::*;
+fn extend_inlines(items: &mut Vec<Inline>, part: Vec<Inline>) {
     for item in part {
-        match (items.last_mut(), item) {
-            (Some(Str(left)), Str(right)) => left.push_str_cold(&right),
-            (Some(previous @ Space), SoftBreak) => *previous = SoftBreak,
-            (Some(previous @ (Space | SoftBreak)), LineBreak) => *previous = LineBreak,
-            (Some(Space | SoftBreak | LineBreak), Space | SoftBreak) => {}
-            (Some(Emph(left)), Emph(right))
-            | (Some(Strong(left)), Strong(right))
-            | (Some(Underline(left)), Underline(right))
-            | (Some(Strikeout(left)), Strikeout(right))
-            | (Some(Superscript(left)), Superscript(right))
-            | (Some(Subscript(left)), Subscript(right)) => left.extend(right),
-            (_, item) => items.push(item),
-        }
+        push_inline(items, item);
     }
 }
 
@@ -409,7 +419,7 @@ fn text(items: &mut Vec<Inline>, value: &str) {
         };
         // Words and spaces take turns, so only the first run can join the text before it.
         if start == 0 {
-            append(items, [item]);
+            push_inline(items, item);
         } else {
             items.push(item);
         }

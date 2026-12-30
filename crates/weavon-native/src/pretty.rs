@@ -9,7 +9,6 @@
 
 use weavon_ast::Pandoc;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::show_string;
 
 use crate::value::{Builder, TooDeep, Value};
 
@@ -23,17 +22,17 @@ fn measure(value: &Value, table: &mut Vec<usize>) -> usize {
             name.len() + 1 + widths + args.len() - 1
         }
         Value::Rec(name, fields) => {
-            let fields = fields
-                .iter()
-                .filter_map(Value::field)
-                .map(|(field, value)| field.len() + 3 + measure(value, table));
-            name.len() + 1 + block_width(fields)
+            let (mut count, mut sum) = (0, 0);
+            for (field, value) in fields.iter().filter_map(Value::field) {
+                count += 1;
+                sum += field.len() + 3 + measure(value, table);
+            }
+            name.len() + 1 + block_width(count, sum)
         }
         Value::List(items) | Value::Tuple(items) => {
-            block_width(items.iter().map(|item| measure(item, table)))
+            let sum = items.iter().map(|item| measure(item, table)).sum();
+            block_width(items.len(), sum)
         }
-        Value::Str(content) => show_string(content).len(),
-        Value::Char(c) => show_string(&c.to_string()).len(),
         Value::Num { negative, digits } => usize::from(*negative) + digits.len(),
     };
     *table.at_mut(slot) = width;
@@ -44,8 +43,7 @@ fn atom_width(value: &Value, table: &mut Vec<usize>) -> usize {
     measure(value, table) + if value.is_atom() { 0 } else { 2 }
 }
 
-fn block_width(items: impl Iterator<Item = usize>) -> usize {
-    let (count, sum) = items.fold((0, 0), |(count, sum), width| (count + 1, sum + width));
+fn block_width(count: usize, sum: usize) -> usize {
     if count == 0 { 2 } else { sum + 3 * count + 1 }
 }
 
@@ -120,7 +118,7 @@ impl Renderer {
             Value::Con(_, args) => !args.is_empty(),
             Value::Rec(..) => true,
             Value::List(items) | Value::Tuple(items) => !items.is_empty(),
-            Value::Str(_) | Value::Char(_) | Value::Num { .. } => false,
+            Value::Num { .. } => false,
         };
         if !group || self.fits(width + following_width) {
             self.flat(value);
@@ -171,7 +169,7 @@ impl Renderer {
             Value::Tuple(items) => {
                 self.block('(', ')', items, |renderer, item| renderer.emit(item, 0));
             }
-            Value::Str(_) | Value::Char(_) | Value::Num { .. } => {}
+            Value::Num { .. } => {}
         }
     }
 
@@ -235,8 +233,6 @@ impl Renderer {
             }
             Value::List(items) => self.flat_sequence('[', ']', items, Self::flat),
             Value::Tuple(items) => self.flat_sequence('(', ')', items, Self::flat),
-            Value::Str(content) => self.out.push_str(&show_string(content)),
-            Value::Char(c) => self.out.push_str(&show_string(&c.to_string())),
             Value::Num { negative, digits } => {
                 if *negative {
                     self.out.push('-');

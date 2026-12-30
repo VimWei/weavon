@@ -1,5 +1,40 @@
 use weavon_ast::slicing::{CellExt as _, SliceExt as _};
 
+macro_rules! line {
+    ($w:expr, $start:expr, $body:expr) => {{
+        let _cr = $w.begin_deferred_line($start);
+        let _res = $body;
+        $w.end_deferred_line(_cr);
+        _res
+    }};
+}
+
+macro_rules! container {
+    ($w:expr, $tag:expr, $attrs:expr, $body:expr) => {{
+        $w.open_container($tag, $attrs);
+        let _res = $body;
+        $w.close_container($tag);
+        _res
+    }};
+}
+
+macro_rules! compact {
+    ($w:expr, $tag:expr, $attrs:expr, $body:expr) => {{
+        $w.out.begin();
+        let _res = $body;
+        $w.finish_compact($tag, $attrs);
+        _res
+    }};
+}
+
+macro_rules! recorded {
+    ($w:expr, $body:expr) => {{
+        $w.out.begin();
+        let _res: Result<()> = $body;
+        $w.finish_recorded_result(_res)
+    }};
+}
+
 mod containers;
 mod fb2;
 mod inlines;
@@ -7,6 +42,7 @@ mod jats;
 mod languages;
 mod tables;
 
+use containers::{is_order_independent, may_have_hard_break, meta_items};
 use jats::{Fields, reference_index};
 
 use std::{cell::RefCell, slice::from_ref};
@@ -132,21 +168,40 @@ impl XmlWriter {
             crate::check_deadline(writer.context)?;
             return writer.finish(text.ok_or_else(|| limit_error("XML output size", limit))?);
         };
+        let mut unindented = without_body_indent(template, depth);
+        let direct_indent = unindented.is_some() && !writer.may_end_with_newline(&blocks);
+        let body_mark = if direct_indent {
+            writer.out.text(BODY_INDENT);
+            writer.out.open_nest(BODY_INDENT.len());
+            Some(writer.out.mark())
+        } else {
+            None
+        };
         writer.blocks(&blocks, 0)?;
-        let mut body = std::mem::replace(&mut writer.out, Sink::recorder()).into_tape();
+        let mut body = if let Some(mark) = body_mark {
+            if writer.out.wrote_since(mark) {
+                writer.out.close();
+                std::mem::replace(&mut writer.out, Sink::recorder()).into_tape()
+            } else {
+                writer.out = Sink::recorder();
+                unindented = None;
+                Tape::default()
+            }
+        } else {
+            std::mem::replace(&mut writer.out, Sink::recorder()).into_tape()
+        };
         let state = RefCell::new(&mut writer);
         let mut vars = meta_to_context(
             &doc.meta,
             &opts.variables,
             depth,
             &mut |blocks| {
-                Ok(state
-                    .write_ref()
-                    .recorded(&mut |writer| writer.blocks(blocks, 0))?)
+                let mut w = state.write_ref();
+                Ok(recorded!(w, w.blocks(blocks, 0))?)
             },
             &mut |inlines| {
-                let mut writer = state.write_ref();
-                Ok(writer.recorded(&mut |writer| writer.inlines_with_breaks(inlines, true))?)
+                let mut w = state.write_ref();
+                Ok(recorded!(w, w.inlines_with_breaks(inlines, true))?)
             },
         )?;
         if self.0.docbook() {
@@ -159,7 +214,7 @@ impl XmlWriter {
                 for value in meta_items(author_meta) {
                     let text = stringify_meta(value);
                     let (first, last) = text.rsplit_once(' ').unwrap_or(("", &text));
-                    let name = writer.recorded(&mut |writer| {
+                    let name = recorded!(writer, {
                         writer.open_container("personname", "");
                         writer.element("firstname", "", first);
                         writer.out.cr();
@@ -182,7 +237,7 @@ impl XmlWriter {
             {
                 let mut date = weavon_templates::Context::new();
                 date.insert("iso-8601", Val::text(&iso));
-                for (key, part) in ["year", "month", "day"].into_iter().zip(iso.split('-')) {
+                for (key, part) in "year month day".split(' ').zip(iso.split('-')) {
                     date.insert(key, Val::text(part.trim_start_matches('0')));
                 }
                 vars.insert("date", Val::Map(date));
@@ -191,13 +246,13 @@ impl XmlWriter {
                 ("fn-group", std::mem::take(&mut writer.notes)),
                 ("ref-list", std::mem::take(&mut writer.refs)),
             ];
-            let back = writer.recorded(&mut |writer| {
+            let back = recorded!(writer, {
                 let start = writer.out.mark();
                 for (tag, items) in &groups {
                     if !items.is_empty() {
-                        writer.line(start, &mut |writer| {
+                        line!(writer, start, {
                             writer.tapes(tag, items);
-                            Ok(())
+                            Ok::<(), crate::BoxError>(())
                         })?;
                     }
                 }
@@ -208,10 +263,10 @@ impl XmlWriter {
             }
         }
         vars.0.remove("body");
-        let unindented = (!body.is_empty())
-            .then(|| without_body_indent(template, depth))
-            .flatten();
-        if unindented.is_some() {
+        if body.is_empty() {
+            unindented = None;
+        }
+        if !direct_indent && unindented.is_some() {
             body.remove_final_newline();
             writer.out.text(BODY_INDENT);
             writer.out.open_nest(BODY_INDENT.len());
@@ -262,7 +317,12 @@ const BODY_INDENT: &str = "  ";
 /// it can lay out any other body directly.
 fn without_body_indent(template: &Template, depth: usize) -> Option<Template> {
     let (before, after) = template.source().split_once("\n  $body$\n")?;
-    let refers = |part: &str| part.contains("body") || part.contains("()") || part.contains('^');
+    let refers = |part: &str| {
+        let bytes = part.as_bytes();
+        bytes.contains(&b'^')
+            || bytes.windows(4).any(|w| w == b"body")
+            || bytes.windows(2).any(|w| w == b"()")
+    };
     if refers(before) || refers(after) {
         return None;
     }
@@ -291,15 +351,6 @@ fn outline_block((index, block): (usize, &Block)) -> Block {
         Format::new(SOURCE_MARK),
         weavon_data::usize_str(index).into(),
     )
-}
-
-fn is_tight<'a>(items: impl IntoIterator<Item = &'a Vec<Block>>) -> bool {
-    items.into_iter().all(|item| match item.as_slice() {
-        [] | [Block::Plain(_), ..] => true,
-        [Block::BulletList(items)] => is_tight(items),
-        [Block::OrderedList(b)] => is_tight(&b.1),
-        _ => false,
-    })
 }
 
 /// The `isLetter` function of GHC.
@@ -350,42 +401,75 @@ fn escape(value: &str, fb2: bool) -> String {
 }
 
 impl<'a> Write<'a> {
-    fn recorded(&mut self, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<Doc> {
-        self.out.begin();
-        write(self)?;
-        let tape = self.out.end();
-        let doc = tape_to_doc(&tape);
-        self.out.recycle(tape);
-        Ok(doc)
+    fn may_end_with_newline(&self, blocks: &[Block]) -> bool {
+        match blocks.last().map(|b| self.source_block(b)) {
+            None => false,
+            Some(
+                Block::Para(_)
+                | Block::CodeBlock(_)
+                | Block::BlockQuote(_)
+                | Block::BulletList(_)
+                | Block::OrderedList(_)
+                | Block::DefinitionList(_)
+                | Block::Table(_)
+                | Block::Figure(_),
+            ) => false,
+            Some(Block::Div(b)) if b.0.has_class("section") => false,
+            _ => true,
+        }
     }
 
-    fn line(&mut self, start: Mark, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<()> {
-        let cr = (!self.fb() && self.out.wrote_since(start)).then(|| self.out.defer_cr());
-        write(self)?;
+    #[inline(never)]
+    fn begin_deferred_line(&mut self, start: Mark) -> Option<weavon_layout::sink::DeferredCr> {
+        (!self.fb() && self.out.wrote_since(start)).then(|| self.out.defer_cr())
+    }
+
+    #[inline(never)]
+    fn end_deferred_line(&mut self, cr: Option<weavon_layout::sink::DeferredCr>) {
         if let Some(cr) = cr {
             self.out.end_deferred_cr(cr);
         }
-        Ok(())
     }
 
+    #[inline(never)]
+    fn finish_recorded_result(&mut self, res: Result<()>) -> Result<Doc> {
+        let tape = self.out.end();
+        match res {
+            Ok(()) => {
+                let doc = tape_to_doc(&tape);
+                self.out.recycle(tape);
+                Ok(doc)
+            }
+            Err(err) => {
+                self.out.recycle(tape);
+                Err(err)
+            }
+        }
+    }
+
+    #[inline(never)]
     fn open(&mut self, tag: &str, attrs: &str) {
         self.out.text_parts(&["<", tag, attrs, ">"]);
     }
 
+    #[inline(never)]
     fn close(&mut self, tag: &str) {
         self.out.text_parts(&["</", tag, ">"]);
     }
 
+    #[inline(never)]
     fn empty(&mut self, tag: &str, attrs: &str) {
         self.out.text_parts(&["<", tag, attrs, " />"]);
     }
 
+    #[inline(never)]
     fn element(&mut self, tag: &str, attrs: &str, text: &str) {
         self.open(tag, attrs);
         self.esc(text);
         self.close(tag);
     }
 
+    #[inline(never)]
     fn open_container(&mut self, tag: &str, attrs: &str) -> Mark {
         self.open(tag, attrs);
         self.out.cr();
@@ -393,22 +477,11 @@ impl<'a> Write<'a> {
         self.out.mark()
     }
 
+    #[inline(never)]
     fn close_container(&mut self, tag: &str) {
         self.out.close();
         self.out.cr();
         self.close(tag);
-    }
-
-    fn container(
-        &mut self,
-        tag: &str,
-        attrs: &str,
-        write: &mut dyn FnMut(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        self.open_container(tag, attrs);
-        write(self)?;
-        self.close_container(tag);
-        Ok(())
     }
 
     fn tapes(&mut self, tag: &str, items: &[Tape]) {
@@ -420,18 +493,11 @@ impl<'a> Write<'a> {
         self.close_container(tag);
     }
 
-    fn compact(
-        &mut self,
-        tag: &str,
-        attrs: &str,
-        write: &mut dyn FnMut(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        self.out.begin();
-        write(self)?;
+    #[inline(never)]
+    fn finish_compact(&mut self, tag: &str, attrs: &str) {
         let content = self.out.end();
         self.compact_tape(tag, attrs, &content);
         self.out.recycle(content);
-        Ok(())
     }
 
     fn compact_tape(&mut self, tag: &str, attrs: &str, content: &Tape) {
@@ -451,7 +517,7 @@ impl<'a> Write<'a> {
             self.close(tag);
             return Ok(());
         }
-        self.compact(tag, attrs, &mut |writer| writer.inlines(inlines))
+        compact!(self, tag, attrs, self.inlines(inlines))
     }
 
     fn finish(&self, mut text: String) -> Result<weavon_ast::Text> {
@@ -503,12 +569,14 @@ impl<'a> Write<'a> {
         self.escape_buffer = escaped;
     }
 
+    #[inline(never)]
     fn attr(&self, key: &str, value: &str) -> String {
         let mut attrs = String::new();
         self.push_attr(&mut attrs, key, value);
         attrs
     }
 
+    #[inline(never)]
     fn push_attr(&self, attrs: &mut String, key: &str, value: &str) {
         attrs.push(' ');
         attrs.push_str(key);
@@ -517,6 +585,7 @@ impl<'a> Write<'a> {
         attrs.push('"');
     }
 
+    #[inline(never)]
     fn id(&self, id: &str) -> String {
         if id.is_empty() {
             return String::new();
@@ -559,7 +628,7 @@ impl<'a> Write<'a> {
                     self.raw_table = false;
                 }
             }
-            self.line(start, &mut |writer| writer.block(block, level))?;
+            line!(self, start, self.block(block, level))?;
         }
         self.raw_table = previous;
         Ok(())
@@ -626,21 +695,24 @@ impl<'a> Write<'a> {
                 } else if jats {
                     "disp-quote"
                 } else if self.fb() {
-                    return self.compact("cite", "", &mut |writer| writer.blocks(blocks, level));
+                    return compact!(self, "cite", "", self.blocks(blocks, level));
                 } else {
                     "quote"
                 };
-                self.container(tag, "", &mut |writer| {
-                    if writer.dialect == Dialect::ArticleAuthoring {
-                        writer.jats_blocks(blocks, level, jats::is_paragraph)
+                container!(
+                    self,
+                    tag,
+                    "",
+                    if self.dialect == Dialect::ArticleAuthoring {
+                        self.jats_blocks(blocks, level, jats::is_paragraph)
                     } else if jats {
-                        writer.jats_blocks(blocks, level, |block| {
+                        self.jats_blocks(blocks, level, |block| {
                             !matches!(block, Block::Header(_) | Block::HorizontalRule)
                         })
                     } else {
-                        writer.blocks(blocks, level)
+                        self.blocks(blocks, level)
                     }
-                })
+                )
             }
             Block::CodeBlock(b) => {
                 let (a, code) = &**b;
@@ -668,7 +740,7 @@ impl<'a> Write<'a> {
                 self.open("literallayout", "");
                 let start = self.out.mark();
                 for line in lines {
-                    self.line(start, &mut |writer| writer.inlines(line))?;
+                    line!(self, start, self.inlines(line))?;
                 }
                 self.close("literallayout");
                 Ok(())
@@ -735,9 +807,7 @@ impl<'a> Write<'a> {
                 self.close("title");
                 rest = others;
             }
-            self.line(start, &mut |writer| {
-                writer.docbook_child_blocks(rest, level + 1)
-            })?;
+            line!(self, start, self.docbook_child_blocks(rest, level + 1))?;
             self.close_container(kind);
             return Ok(());
         }
@@ -752,9 +822,7 @@ impl<'a> Write<'a> {
             if !a.id.is_empty() {
                 self.empty("anchor", &self.id(&a.id));
             }
-            self.line(start, &mut |writer| {
-                writer.docbook_child_blocks(children, level)
-            })
+            line!(self, start, self.docbook_child_blocks(children, level))
         } else if jats && a.id == "refs" {
             self.jats_references(children, level)
         } else if jats && (!a.id.is_empty() || a.get("lang").is_some()) {
@@ -797,11 +865,11 @@ impl<'a> Write<'a> {
         }
         let tag = match self.dialect {
             Dialect::Fb2 => {
-                return self.compact("section", &attrs, &mut |writer| {
+                return compact!(self, "section", &attrs, {
                     if !title.is_empty() {
-                        writer.fb2_title(title)?;
+                        self.fb2_title(title)?;
                     }
-                    writer.blocks(children, nesting + 1)
+                    self.blocks(children, nesting + 1)
                 });
             }
             Dialect::Tei => {
@@ -824,21 +892,22 @@ impl<'a> Write<'a> {
         if self.dialect == Dialect::DocBook5 && self.opts.template.is_none() && level == 1 {
             attrs = " xmlns=\"http://docbook.org/ns/docbook\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"".to_owned() + &attrs;
         }
-        self.container(&tag, &attrs, &mut |writer| {
-            let tei = writer.dialect == Dialect::Tei;
-            writer.title(if tei { "head" } else { "title" }, title)?;
-            writer.out.cr();
+        container!(self, &tag, &attrs, {
+            let tei = self.dialect == Dialect::Tei;
+            self.title(if tei { "head" } else { "title" }, title)?;
+            self.out.cr();
             if !children.is_empty() {
-                return writer.blocks(children, nesting + 1);
+                self.blocks(children, nesting + 1)
+            } else {
+                if docbook {
+                    self.open("para", "");
+                    self.out.cr();
+                    self.close("para");
+                } else if tei {
+                    self.element("p", "", "");
+                }
+                Ok(())
             }
-            if docbook {
-                writer.open("para", "");
-                writer.out.cr();
-                writer.close("para");
-            } else if tei {
-                writer.element("p", "", "");
-            }
-            Ok(())
         })
     }
 
@@ -853,12 +922,12 @@ impl<'a> Write<'a> {
         let outer = a.attributes.iter();
         let outer = outer.filter(|pair| !heading.attributes.contains(pair));
         for (key, value) in heading.attributes.iter().chain(outer) {
-            let known = match key.as_str() {
+            let known = weavon_ast::match_name! { key.as_str(),
                 "label" | "remap" | "status" | "xreflabel" => true,
                 "dir" => version5 && matches!(value.as_str(), "ltr" | "rtl"),
                 "annotations" | "linkend" | "linkends" | "version" | "xml:base" | "xml:lang" => {
                     version5
-                }
+                },
                 "arch" | "condition" | "conformance" | "lang" | "os" | "revision" | "security"
                 | "vendor" => !version5,
                 key => version5 && key.starts_with("xlink:"),
@@ -898,7 +967,7 @@ impl<'a> Write<'a> {
             }
             self.out.recycle(contents);
         } else if self.dialect.docbook() {
-            self.container("para", &attrs, &mut |writer| writer.inlines(inlines))?;
+            container!(self, "para", &attrs, self.inlines(inlines))?;
         } else {
             self.open("p", &attrs);
             self.inlines(inlines)?;
@@ -906,66 +975,5 @@ impl<'a> Write<'a> {
         }
         self.hard_break = saved;
         Ok(())
-    }
-
-    fn caption(&mut self, blocks: &[Block]) -> Result<()> {
-        let start = self.out.mark();
-        for block in blocks {
-            let first = !self.out.wrote_since(start);
-            if !first {
-                self.out.begin();
-            }
-            match block {
-                Block::Plain(content) | Block::Para(content) => self.inlines(content)?,
-                other => self.block(other, 0)?,
-            }
-            if !first {
-                let part = self.out.end();
-                if !part.is_empty() {
-                    self.out.space();
-                }
-                self.out.append(&part);
-                self.out.recycle(part);
-            }
-        }
-        Ok(())
-    }
-}
-
-fn may_have_hard_break(inline: &Inline) -> bool {
-    match inline {
-        Inline::LineBreak | Inline::Math(..) | Inline::Image(_) => true,
-        Inline::Emph(items)
-        | Inline::Underline(items)
-        | Inline::Strong(items)
-        | Inline::Strikeout(items)
-        | Inline::Superscript(items)
-        | Inline::Subscript(items)
-        | Inline::SmallCaps(items)
-        | Inline::Quoted(_, items) => items.iter().any(may_have_hard_break),
-        Inline::Cite(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Link(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Span(b) => b.1.iter().any(may_have_hard_break),
-        _ => false,
-    }
-}
-
-fn is_order_independent(inlines: &[Inline]) -> bool {
-    let mut movable = true;
-    for inline in inlines {
-        weavon_ast::walk::query_inlines(inline, |inline| {
-            movable &= !matches!(
-                inline,
-                Inline::Note(_) | Inline::Image(_) | Inline::Math(..)
-            );
-        });
-    }
-    movable
-}
-
-fn meta_items(value: &MetaValue) -> std::slice::Iter<'_, MetaValue> {
-    match value {
-        MetaValue::MetaList(items) => items.iter(),
-        other => from_ref(other).iter(),
     }
 }

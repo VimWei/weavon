@@ -154,12 +154,15 @@ impl State<'_> {
         if !native && !literal && !after.iter().any(|line| line.trim_end() == text) {
             return None;
         }
-        Some(match attributes.style() {
-            "quote" | "verse" if fence == Fence::Open => Fence::Quote,
-            "source" | "listing" if fence == Fence::Open && native => Fence::Listing,
-            "source" | "listing" | "literal" if fence == Fence::Open => return None,
-            _ => fence,
-        })
+        if fence != Fence::Open {
+            return Some(fence);
+        }
+        weavon_ast::match_name! { attributes.style(),
+            "quote" | "verse" => Some(Fence::Quote),
+            "source" | "listing" => native.then_some(Fence::Listing),
+            "literal" => None,
+            _ => Some(fence),
+        }
     }
 
     fn fenced_block(
@@ -273,9 +276,9 @@ impl State<'_> {
             *i += 1;
             return Ok(());
         }
-        if let Some((kind, (target, value))) = ["image::", "video::", "audio::"]
-            .iter()
-            .find_map(|kind| Some((*kind, attrs::macro_args(text, kind)?)))
+        if let Some((kind, (target, value))) = "image:: video:: audio::"
+            .split(' ')
+            .find_map(|kind| Some((kind, attrs::macro_args(text, kind)?)))
         {
             let mode = self.context.compat_mode();
             let compat = mode.is_compat();
@@ -537,9 +540,9 @@ impl State<'_> {
         let line = lines[*i];
         let start = *i;
         *i += 1;
-        let conditional = ["ifdef::", "ifndef::", "ifeval::"]
-            .iter()
-            .any(|prefix| line.starts_with(prefix));
+        let conditional = line.starts_with("ifdef::")
+            || line.starts_with("ifndef::")
+            || line.starts_with("ifeval::");
         let mode = self.context.compat_mode();
         let headings = match sections {
             Sections::Item(_) => None,

@@ -180,7 +180,7 @@ impl<'a> Expander<'_, 'a> {
                 line.expand(text);
             }
             let (mac, rest) = line.request(true);
-            match mac {
+            weavon_ast::match_name! { mac,
                 "de" | "am" => {
                     let args = args(rest);
                     let Some(first) = args.first() else {
@@ -203,7 +203,7 @@ impl<'a> Expander<'_, 'a> {
                     } else {
                         self.macros.push((key.into(), body));
                     }
-                }
+                },
                 "ds" | "as" => {
                     let (key, value) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
                     if key.is_empty() {
@@ -223,7 +223,7 @@ impl<'a> Expander<'_, 'a> {
                     } else {
                         self.strings.push((key.into(), value.into()));
                     }
-                }
+                },
                 "if" | "ie" | "el" => {
                     let (accept, rest) = if mac == "el" {
                         (alternative, rest)
@@ -279,31 +279,32 @@ impl<'a> Expander<'_, 'a> {
                             true,
                         )?;
                     }
-                }
+                },
                 "so" => self.include(&line, rest, level)?,
-                _ if !mac.is_empty() && self.get_macro(mac).is_some() => {
-                    let bytes = self.get_macro(mac).map_or(0, |lines| {
-                        lines.iter().fold(0usize, |bytes, line| {
+                _ => {
+                    if let Some(body) = (!mac.is_empty())
+                        .then(|| self.get_macro(mac))
+                        .flatten()
+                        .cloned()
+                    {
+                        let bytes = body.iter().fold(0usize, |bytes, line| {
                             bytes.saturating_add(line.text.len() + 1)
-                        })
-                    });
-                    self.charge(bytes, &line, level + 1)?;
-                    if let Some(body) = self.get_macro(mac).cloned() {
+                        });
+                        self.charge(bytes, &line, level + 1)?;
                         let params = args(rest).iter().map(|arg| arg.text).collect::<Vec<_>>();
                         let call = CallArgs {
                             name: mac,
                             params: &params,
                         };
                         self.replay(body, Some(call), level + 1, true)?;
+                    } else {
+                        if interpolates(&line.text) {
+                            let text = self.interpolate(&line.text, &line, level)?;
+                            line.expand(text);
+                        }
+                        self.out.push(line);
                     }
-                }
-                _ => {
-                    if interpolates(&line.text) {
-                        let text = self.interpolate(&line.text, &line, level)?;
-                        line.expand(text);
-                    }
-                    self.out.push(line);
-                }
+                },
             }
         }
         Ok(())
@@ -323,7 +324,7 @@ impl<'a> Expander<'_, 'a> {
             return (false, "");
         }
         let (token, tail) = input.split_once([' ', '\t']).unwrap_or((input, ""));
-        let base = match token {
+        let base = weavon_ast::match_name! { token,
             "n" | "1" | "\\n(.g" | "\\n[.g]" => true,
             "t" | "0" => false,
             _ => return (false, tail),

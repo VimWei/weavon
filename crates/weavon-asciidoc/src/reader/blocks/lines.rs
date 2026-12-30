@@ -116,8 +116,8 @@ pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: Com
                 || sections == Some(true) && heading(text).is_some()
                 || text.starts_with("[[") && text.ends_with("]]")
                 || title_line(text).is_some()
-                || ["image::", "video::", "audio::", "toc::"]
-                    .into_iter()
+                || "image:: video:: audio:: toc::"
+                    .split(' ')
                     .any(|name| attrs::macro_args(text, name).is_some()))
 }
 

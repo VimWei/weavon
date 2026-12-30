@@ -9,15 +9,8 @@ const MAX_DOI_BYTES: usize = 256;
 const DOI_PREFIX_DIGITS: RangeInclusive<usize> = 4..=9;
 const MAX_MARKER_NUMBERS: u32 = 64;
 const MAX_ENTRY_NUMBER: u32 = 999;
-const REFERENCE_HEADINGS: [&str; 7] = [
-    "references",
-    "bibliography",
-    "workscited",
-    "literaturecited",
-    "referencelist",
-    "sources",
-    "citations",
-];
+const REFERENCE_HEADINGS: &str =
+    "references bibliography workscited literaturecited referencelist sources citations";
 
 pub(super) struct Word {
     pub(super) span: Range<usize>,
@@ -51,7 +44,7 @@ pub(super) fn is_reference_heading(text: &str) -> bool {
             key.push_str(&word.folded);
         }
     }
-    REFERENCE_HEADINGS.contains(&key.as_str())
+    REFERENCE_HEADINGS.split(' ').any(|h| h == key)
 }
 
 pub(super) fn dois(text: &str) -> Vec<(Range<usize>, String)> {
@@ -153,7 +146,7 @@ fn entry_number(line: &str) -> Option<u32> {
         (1, Some(']')) | (0, Some('.' | ')'))
     );
     closed.then_some(())?;
-    line.at(digits_at..digits_at + digits).parse().ok()
+    weavon_data::parse_u32(line.at(digits_at..digits_at + digits))
 }
 
 pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {
@@ -200,8 +193,11 @@ pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
         let mut numbers = Vec::new();
         for part in inside.split(',') {
             let (low, high) = part.split_once(['-', '\u{2013}']).unwrap_or((part, part));
-            match (low.trim().parse::<u32>(), high.trim().parse::<u32>()) {
-                (Ok(low), Ok(high)) if low <= high && high - low < MAX_MARKER_NUMBERS => {
+            match (
+                weavon_data::parse_u32(low.trim()),
+                weavon_data::parse_u32(high.trim()),
+            ) {
+                (Some(low), Some(high)) if low <= high && high - low < MAX_MARKER_NUMBERS => {
                     numbers.extend(low..=high)
                 }
                 _ => {

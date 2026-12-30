@@ -147,12 +147,16 @@ impl<W: Write> NdjsonWriter<W> {
             place.fields(w, "page", None, &page_locator);
             w.field_usize("blocks", page.blocks.len());
         });
-        self.emit(json)?;
+        self.write_line(json)?;
         let mut body =
             (0..page.blocks.len()).filter(|&index| !is_furniture(page.blocks[index].source.kind));
         let first = body.next();
         let last = body.next_back().or(first);
-        let continues = self.continued(page, first.map(|index| &page.blocks[index]));
+        let continues = continued(
+            self.open_table.as_ref(),
+            page,
+            first.map(|index| &page.blocks[index]),
+        );
         let mut open_table = None;
         let locators = block_locators(&self.source, page)?;
         for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
@@ -164,7 +168,7 @@ impl<W: Write> NdjsonWriter<W> {
                 place.fields(w, "block", Some(block.source.bbox), &block_locator);
                 block_fields(w, block, link);
             });
-            self.emit(json)?;
+            self.write_line(json)?;
             if last == Some(index) {
                 open_table = block
                     .table
@@ -182,29 +186,7 @@ impl<W: Write> NdjsonWriter<W> {
         Ok(())
     }
 
-    /// The number of pages written.
-    pub fn pages(&self) -> u32 {
-        self.pages
-    }
-
-    /// The output.
-    pub fn into_inner(self) -> W {
-        self.out
-    }
-
-    fn continued(
-        &self,
-        page: &PageUnderstanding,
-        first: Option<&PositionedBlock>,
-    ) -> Option<String> {
-        let open = self.open_table.as_ref()?;
-        let table = first?.table.as_ref()?;
-        let next_page = open.original_page.checked_add(1) == Some(page.page.get());
-        (next_page && table.columns_in_order && same_columns(&open.columns, &table.columns))
-            .then(|| open.locator.clone())
-    }
-
-    fn emit(&mut self, mut json: JsonWriter) -> Result<()> {
+    fn write_line(&mut self, mut json: JsonWriter) -> Result<()> {
         json.raw("\n");
         self.out
             .write_all(json.as_str().as_bytes())
@@ -214,6 +196,28 @@ impl<W: Write> NdjsonWriter<W> {
                 )
             })
     }
+
+    /// The number of pages written.
+    pub fn pages(&self) -> u32 {
+        self.pages
+    }
+
+    /// The output.
+    pub fn into_inner(self) -> W {
+        self.out
+    }
+}
+
+fn continued(
+    open_table: Option<&OpenTable>,
+    page: &PageUnderstanding,
+    first: Option<&PositionedBlock>,
+) -> Option<String> {
+    let open = open_table?;
+    let table = first?.table.as_ref()?;
+    let next_page = open.original_page.checked_add(1) == Some(page.page.get());
+    (next_page && table.columns_in_order && same_columns(&open.columns, &table.columns))
+        .then(|| open.locator.clone())
 }
 
 impl Place<'_> {
@@ -221,7 +225,9 @@ impl Place<'_> {
         let (width, height) = self.page.display_size;
         let analysis = &self.page.analysis;
         let analysis_id = match &analysis.fingerprint {
-            Some(fingerprint) => format!("{}:{fingerprint}", analysis.segmentation_version),
+            Some(fingerprint) => {
+                weavon_ast::join_text!(&analysis.segmentation_version, ":", fingerprint)
+            }
             None => analysis.segmentation_version.clone(),
         };
         w.field_u64("schema_version", SCHEMA_VERSION)
@@ -294,10 +300,10 @@ fn table_fields(w: &mut JsonWriter, table: &TableReport, continues: Option<&str>
 
 fn write_box(w: &mut JsonWriter, bbox: Rect) {
     w.object(|w| {
-        let sides = [bbox.x0(), bbox.y0(), bbox.x1(), bbox.y1()];
-        for (name, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
-            w.field_raw(name, &coordinate(side));
-        }
+        w.field_raw("l", &coordinate(bbox.x0()))
+            .field_raw("t", &coordinate(bbox.y0()))
+            .field_raw("r", &coordinate(bbox.x1()))
+            .field_raw("b", &coordinate(bbox.y1()));
     });
 }
 
@@ -322,8 +328,11 @@ pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<V
 }
 
 pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
-    let invalid =
-        || Error::Option(format!("no locator for page {} of {source}", page.get()).into());
+    let invalid = || {
+        Error::Option(
+            weavon_ast::join_text!("no locator for page ", page.get(), " of ", source).into(),
+        )
+    };
     let page = PageNo::new(page.get()).ok_or_else(invalid)?;
     let part = match block {
         None => Part::Page { page },
@@ -342,11 +351,17 @@ pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> R
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {
     before.len() == after.len()
-        && (same_order(before, after, |column| (column.x0(), column.x1()))
-            || same_order(before, after, |column| (column.y0(), column.y1())))
+        && (same_order(before, after, true) || same_order(before, after, false))
 }
 
-fn same_order(before: &[Rect], after: &[Rect], side: impl Fn(&Rect) -> (f32, f32)) -> bool {
+fn same_order(before: &[Rect], after: &[Rect], horizontal: bool) -> bool {
+    let side = |r: &Rect| {
+        if horizontal {
+            (r.x0(), r.x1())
+        } else {
+            (r.y0(), r.y1())
+        }
+    };
     let overlap = |a: &Rect, b: &Rect| side(a).1.min(side(b).1) - side(a).0.max(side(b).0);
     after.iter().enumerate().all(|(index, column)| {
         let own = overlap(column, &before[index]);

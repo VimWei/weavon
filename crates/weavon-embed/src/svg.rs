@@ -242,7 +242,8 @@ fn dimensions(attributes: &mut Attributes<'_>) {
     let view_box = attribute(attributes, "viewBox");
     match (width, height, view_box) {
         (Some(width), Some(height), None)
-            if width.parse::<u32>().is_ok() && height.parse::<u32>().is_ok() =>
+            if weavon_data::parse_u32(width).is_some()
+                && weavon_data::parse_u32(height).is_some() =>
         {
             attributes.push((
                 "viewBox".into(),
@@ -252,8 +253,8 @@ fn dimensions(attributes: &mut Attributes<'_>) {
         (None, None, Some(view_box)) => {
             let mut fields = view_box.split_whitespace().skip(2);
             if let (Some(width), Some(height), None) = (fields.next(), fields.next(), fields.next())
-                && width.parse::<u32>().is_ok()
-                && height.parse::<u32>().is_ok()
+                && weavon_data::parse_u32(width).is_some()
+                && weavon_data::parse_u32(height).is_some()
             {
                 let (width, height) = (width.to_owned(), height.to_owned());
                 attributes.push(("width".into(), width.into()));

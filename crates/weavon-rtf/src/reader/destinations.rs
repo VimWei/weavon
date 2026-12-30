@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
 use weavon_ast::slicing::SliceExt as _;
@@ -6,7 +8,7 @@ use weavon_core::MediaItem;
 use weavon_core::shared::IntoText as _;
 
 use super::{
-    Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
+    Level, Output, Paragraph, Parser, State, Style, destination, format_enabled, format_flag,
 };
 use crate::lexer::{CodePage, Token, Word};
 
@@ -55,7 +57,7 @@ impl Parser<'_> {
                             |(start, end)| number(tokens, start, end, Word::Levelstartat),
                         );
                         self.definitions.overrides.set(id, (list, start));
-                        self.definitions.legacy.remove(&id);
+                        self.definitions.legacy.remove(id);
                     }
                 }
             }
@@ -77,8 +79,13 @@ impl Parser<'_> {
                     let native = self.context.compat_mode().is_native();
                     let level = number(tokens, start, end, Word::Ilvl).filter(|_| !native);
                     let level = self.depth(level.unwrap_or_default())?;
-                    let levels = self.definitions.legacy.entry(id).or_default();
-                    levels.insert(level, Level { kind, start: first });
+                    let levels = self.definitions.legacy.entry_or_default(id);
+                    let props = Level { kind, start: first };
+                    if let Some((_, slot)) = levels.iter_mut().find(|(k, _)| *k == level) {
+                        *slot = props;
+                    } else {
+                        levels.push((level, props));
+                    }
                 }
             }
             Word::Listtext => {
@@ -580,4 +587,61 @@ fn number(tokens: &[Token<'_>], start: usize, end: usize, name: Word) -> Option<
         Token::Word(word, value) if word == name => value,
         _ => None,
     })
+}
+
+pub(super) struct Table<V> {
+    index: HashMap<u64, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+#[inline(never)]
+fn lookup_id(index: &HashMap<u64, usize>, id: i64) -> Option<usize> {
+    index.get(&id.cast_unsigned()).copied()
+}
+
+#[inline(never)]
+fn set_id(index: &mut HashMap<u64, usize>, id: i64, slot: usize) {
+    index.insert(id.cast_unsigned(), slot);
+}
+
+#[inline(never)]
+fn remove_id(index: &mut HashMap<u64, usize>, id: i64) {
+    index.remove(&id.cast_unsigned());
+}
+
+impl<V> Table<V> {
+    pub(super) fn set(&mut self, id: i64, value: V) {
+        set_id(&mut self.index, id, self.values.len());
+        self.values.push(value);
+    }
+
+    pub(super) fn get(&self, id: i64) -> Option<&V> {
+        self.values.get(lookup_id(&self.index, id)?)
+    }
+
+    pub(super) fn remove(&mut self, id: i64) {
+        remove_id(&mut self.index, id);
+    }
+
+    pub(super) fn entry_or_default(&mut self, id: i64) -> &mut V
+    where
+        V: Default,
+    {
+        if let Some(slot) = lookup_id(&self.index, id) {
+            return &mut self.values[slot];
+        }
+        let slot = self.values.len();
+        set_id(&mut self.index, id, slot);
+        self.values.push(V::default());
+        &mut self.values[slot]
+    }
 }

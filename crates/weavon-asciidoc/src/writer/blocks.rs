@@ -107,9 +107,9 @@ fn opens_section(attr: &Attr, level: i64, rest: &[Block], top: bool) -> bool {
     }
     starts_with_class(attr, "section")
         || top
-            && !["column", "columns", "cell"]
-                .iter()
-                .any(|class| attr.has_class(class))
+            && !attr.has_class("column")
+            && !attr.has_class("columns")
+            && !attr.has_class("cell")
             && is_below(level, rest)
 }
 
@@ -686,29 +686,28 @@ impl Renderer<'_> {
                     Place::Inline
                 };
                 let mark = out.mark();
-                let checkbox = index == 0
-                    && self.dialect != Dialect::Legacy
-                    && matches!(inlines.first(), Some(Inline::Str(m)) if matches!(m.as_str(), "☒" | "☐"));
-                if self.needs_guard_check(place, inlines) {
-                    out.begin();
-                    if checkbox && let Some(Inline::Str(m)) = inlines.first() {
-                        out.text(if m == "☒" { "[x]" } else { "[ ]" });
-                        self.inlines_into(
-                            inlines.get(1..).unwrap_or_default(),
-                            false,
-                            table > 0,
-                            out,
-                        );
-                    } else {
-                        self.inlines_into(inlines, false, table > 0, out);
+                let checkbox = if index == 0 && self.dialect != Dialect::Legacy {
+                    match inlines.first() {
+                        Some(Inline::Str(m)) if m == "☒" => Some("[x]"),
+                        Some(Inline::Str(m)) if m == "☐" => Some("[ ]"),
+                        _ => None,
                     }
-                    let tape = out.end();
-                    self.emit_guarded(place, inlines, tape, out);
-                } else if checkbox && let Some(Inline::Str(m)) = inlines.first() {
-                    out.text(if m == "☒" { "[x]" } else { "[ ]" });
+                } else {
+                    None
+                };
+                let guarded = self.needs_guard_check(place, inlines);
+                if guarded {
+                    out.begin();
+                }
+                if let Some(box_mark) = checkbox {
+                    out.text(box_mark);
                     self.inlines_into(inlines.get(1..).unwrap_or_default(), false, table > 0, out);
                 } else {
                     self.inlines_into(inlines, false, table > 0, out);
+                }
+                if guarded {
+                    let tape = out.end();
+                    self.emit_guarded(place, inlines, tape, out);
                 }
                 written += usize::from(out.wrote_since(mark));
                 continue;

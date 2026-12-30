@@ -76,6 +76,16 @@ struct Definitions<T> {
     items: Vec<T>,
 }
 
+#[inline(never)]
+fn index_insert(index: &mut HashMap<String, usize>, key: &str, slot: usize) {
+    index.insert(key.into(), slot);
+}
+
+#[inline(never)]
+fn index_get(index: &HashMap<String, usize>, key: &str) -> Option<usize> {
+    index.get(key).copied()
+}
+
 impl<T> Definitions<T> {
     fn new() -> Self {
         Self {
@@ -85,12 +95,12 @@ impl<T> Definitions<T> {
     }
 
     fn insert(&mut self, key: &str, item: T) {
-        self.index.insert(key.into(), self.items.len());
+        index_insert(&mut self.index, key, self.items.len());
         self.items.push(item);
     }
 
     fn get(&self, key: &str) -> Option<&T> {
-        self.items.get(*self.index.get(key)?)
+        self.items.get(index_get(&self.index, key)?)
     }
 }
 
@@ -107,7 +117,7 @@ pub(crate) fn read(
     }
     let source = sources.as_cow();
     let mut expanded = Cow::Borrowed(&*source);
-    if source.contains('\t') {
+    if source.as_bytes().contains(&b'\t') {
         let mut text = String::with_capacity(source.len());
         expand_tabs(&source, options.tab_stop, &mut |_, _, c| text.push(c));
         expanded = Cow::Owned(text);
@@ -818,7 +828,7 @@ fn quote(text: &str) -> Option<usize> {
 
 fn definition(text: &str) -> Option<(&str, &str, usize)> {
     let (key, body) = text.strip_prefix('[')?.split_once("]:")?;
-    if key.is_empty() || key.contains('[') {
+    if key.is_empty() || key.as_bytes().contains(&b'[') {
         return None;
     }
     let body = body.trim_start();

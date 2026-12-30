@@ -133,11 +133,9 @@ pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
     let JsonKind::Number(source) = value.kind() else {
         return None;
     };
-    source.parse().ok().or_else(|| {
-        number(source, NumberFormat::Meta, &mut 64)
-            .ok()?
-            .parse()
-            .ok()
+    weavon_data::parse_i64(source).or_else(|| {
+        let normalized = number(source, NumberFormat::Meta, &mut 64).ok()?;
+        weavon_data::parse_i64(&normalized)
     })
 }
 
@@ -312,9 +310,7 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     let (sign, unsigned) = source.strip_prefix('-').map_or(("", source), |s| ("-", s));
     let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let exponent = exponent
-        .parse::<i64>()
-        .ok()
+    let exponent = weavon_data::parse_i64(exponent)
         .and_then(|n| n.checked_sub(fraction.len() as i64))
         .ok_or_else(budget_error)?;
     let digits = weavon_ast::join_text!(whole, fraction);
@@ -370,7 +366,8 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
         let (first, rest) = significant.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
         let exponent = point.checked_sub(1).ok_or_else(budget_error)?;
-        let result = format!("{sign}{first}.{rest}e{exponent}");
+        let mut result = weavon_data::concat5(sign, first, ".", rest, "e");
+        weavon_data::push_i64(&mut result, exponent);
         charge(budget, result.len())?;
         Ok(result)
     }

@@ -77,12 +77,14 @@ impl<'a> Fetcher<'a> {
             return Ok(Fetched::Unchanged);
         }
         let hint = hint.unwrap_or_default();
-        let mut key = Text::from(":");
+        let mut key = String::with_capacity(hint.len() + url.len() + 6);
         if !hint.is_empty() {
-            key = format!("{}:{hint}", hint.len()).into_text();
+            weavon_data::push_usize(&mut key, hint.len());
         }
+        key.push(':');
+        key.push_str(hint);
         key.push_str(url);
-        if let Some(found) = self.index.position_or_insert(key) {
+        if let Some(found) = self.index.position_or_insert(key.into_text()) {
             return Ok(self.fetched.at(found).clone());
         }
         let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
@@ -254,7 +256,10 @@ impl<'a> Fetcher<'a> {
     }
 
     fn http(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
-        let escaped = url.contains(' ').then(|| url.replace(' ', "%20"));
+        let escaped = url
+            .as_bytes()
+            .contains(&b' ')
+            .then(|| url.replace(' ', "%20"));
         let url = escaped.as_deref().unwrap_or(url);
         if self.host().is_sandboxed() {
             return self.failed(url, "");
@@ -289,7 +294,11 @@ impl<'a> Fetcher<'a> {
     }
 
     fn invalid_url(&mut self, url: &str, reason: &str) -> Result<Fetched> {
-        self.failed(url, &format!("InvalidUrlException {url:?} {reason:?}"))
+        let mut msg = String::from("InvalidUrlException ");
+        weavon_data::push_debug_str(&mut msg, url);
+        msg.push(' ');
+        weavon_data::push_debug_str(&mut msg, reason);
+        self.failed(url, &msg)
     }
 
     fn file_url(&mut self, path: &str, hint: Option<&str>) -> Result<Fetched> {

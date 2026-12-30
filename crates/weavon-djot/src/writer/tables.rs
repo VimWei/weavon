@@ -170,19 +170,19 @@ impl<'a> Render<'a> {
         // of cells, so the markers follow the same alternation as nested
         // bullet lists. Without a header row the first item holds an empty
         // list of cells, which still switches the marker.
-        let outer = weavon_data::concat2(&self.bullet.to_string(), " ");
+        let outer = if self.bullet == '-' { "- " } else { "+ " };
         let saved = self.enter();
         self.out.text("{.table}");
         self.out.put(Held::Cr);
         if head == 0 {
-            self.out.text(&outer);
+            self.out.text(outer);
             self.bullet = other_bullet(self.bullet);
         }
         for (index, row) in rows.iter().enumerate() {
             if head == 0 || index > 0 {
                 self.out.put(Held::Blank);
             }
-            self.out.text(&outer);
+            self.out.text(outer);
             self.out.put(Held::Nest(2));
             let bullet = self.bullet;
             for (index, cell) in row.iter().enumerate() {
@@ -190,9 +190,13 @@ impl<'a> Render<'a> {
                     self.out.put(Held::Blank);
                 }
                 let blocks = cell.map_or(&[][..], |cell| cell.content.as_slice());
-                let gap = if blocks.is_empty() { "" } else { " " };
-                self.out
-                    .text(&weavon_data::concat2(&bullet.to_string(), gap));
+                let marker = match (bullet == '-', blocks.is_empty()) {
+                    (true, true) => "-",
+                    (true, false) => "- ",
+                    (false, true) => "+",
+                    (false, false) => "+ ",
+                };
+                self.out.text(marker);
                 self.out.put(Held::Nest(2));
                 self.blocks(blocks, depth)?;
                 self.out.put(Held::Close);

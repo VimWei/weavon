@@ -17,7 +17,8 @@ fn encode_image_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
         if matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}') {
-            out.push_str(&format!("%{:02X}", u32::from(c)));
+            out.push('%');
+            weavon_data::push_hex(&mut out, u64::from(c as u32), 2, true);
         } else {
             out.push(c);
         }
@@ -132,7 +133,7 @@ impl LatexWriter<'_> {
             let prefix = &item.contents[..item.contents.len().min(1024)];
             std::str::from_utf8(prefix).is_ok_and(|head| head.contains("<svg"))
         };
-        if !is_svg_mime && !(is_svg_ext && is_svg_bytes) {
+        if !(is_svg_mime || is_svg_ext && is_svg_bytes) {
             return None;
         }
         let png_path = companion_png_path(lookup_key);
@@ -151,9 +152,11 @@ impl LatexWriter<'_> {
             }
             self.diagnostics.push(Diagnostic::warning(
                 "W_SVG_FEATURE_UNSUPPORTED",
-                format!(
-                    "SVG '{lookup_key}' uses unsupported feature(s) skipped during rasterization: {}",
-                    features.join(", ")
+                weavon_data::concat4(
+                    "SVG '",
+                    lookup_key,
+                    "' uses unsupported feature(s) skipped during rasterization: ",
+                    &features.join(", "),
                 ),
             ));
         }
@@ -182,9 +185,9 @@ impl LatexWriter<'_> {
                     Direction::Width => "\\linewidth",
                     Direction::Height => "\\textheight",
                 };
-                format!("{}{base}", show_fl(percent / 100.0))
+                weavon_data::concat2(&show_fl(percent / 100.0), base)
             }
-            Dimension::Unit(value, unit) => format!("{}{unit}", show_fl(*value)),
+            Dimension::Unit(value, unit) => weavon_data::concat2(&show_fl(*value), unit),
         }
     }
 }
