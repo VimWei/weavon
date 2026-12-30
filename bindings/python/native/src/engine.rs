@@ -129,6 +129,7 @@ pub fn parse_document(
     check_input_size("input", input)?;
     let mode = opts.compat;
     context.set_compat_mode(mode);
+    weavon_core::set_language(context, None);
     context.report_progress(&ProgressEvent::new(Stage::Read));
     context.check_deadline()?;
 
@@ -218,6 +219,7 @@ pub fn render_document(
     context: &mut Context,
 ) -> Result<Output, EngineError> {
     context.set_compat_mode(compat);
+    weavon_core::set_language_from_meta(context, &doc.meta);
     context.report_progress(&ProgressEvent::new(Stage::Write));
     context.check_deadline()?;
 
@@ -264,6 +266,7 @@ pub fn render_pdf(
     context: &mut Context,
 ) -> Result<Vec<u8>, EngineError> {
     context.set_compat_mode(CompatMode::Native);
+    weavon_core::set_language_from_meta(context, &doc.meta);
     context.report_progress(&ProgressEvent::new(Stage::Layout));
     context.check_deadline()?;
 

@@ -178,6 +178,7 @@ fn convert_with_formats(
 ) -> Result<PipelineResult> {
     let mode = options.compat;
     let from = from_spec.name.to_string();
+    weavon_core::set_language(context, None);
     context.report_progress(&ProgressEvent::new(Stage::Read));
     context.check_deadline()?;
     // The error names the format without extensions and in lowercase, as
@@ -274,6 +275,7 @@ fn convert_with_formats(
         }
         context.report_progress(&ProgressEvent::new(Stage::Write));
         context.check_deadline()?;
+        weavon_core::set_language_from_meta(context, &doc.meta);
         let writer = formats::writer_with_mode(&to_spec.name, mode)
             .ok_or_else(|| Error::UnknownWriter(weavon_core::shared::text_from(&options.to)))?;
         let mut writer_options = options.writer_options.clone();
@@ -335,6 +337,7 @@ pub fn read_bytes(
     context: &mut Context,
 ) -> Result<ReadDocument> {
     let mode = CompatMode::Native;
+    weavon_core::set_language(context, None);
     let spec = match from {
         Some(from) => from,
         None => formats::native_input_format(source_name, bytes)?,
@@ -581,6 +584,98 @@ mod crlf_tests {
             read.document.blocks.as_slice(),
             [Block::Header(h1), Block::Header(h2)] if h1.0 == 1 && h2.0 == 3
         ));
+    }
+
+    #[test]
+    fn convert_bytes_localizes_abstract_heading_from_lang_and_resets_between_runs() {
+        let mut context = Context::pure();
+        let mut options = PipelineOptions::new(CompatMode::Pandoc, "html");
+        options.from = Some("markdown".into());
+        options.reader_options.standalone = true;
+        options.writer_options.template =
+            weavon_core::compile_default_template("html5", 128).unwrap();
+
+        let fr = b"---\ntitle: Titre\nlang: fr-CA\nabstract: Un texte.\n---\n\nBonjour.\n";
+        let html = String::from_utf8(
+            convert_bytes(fr, None, &options, &mut context)
+                .unwrap()
+                .output
+                .into_bytes(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("<div class=\"abstract-title\">Résumé</div>"),
+            "{html}"
+        );
+
+        let en = b"---\ntitle: Title\nabstract: Body.\n---\n\nHello.\n";
+        let html = String::from_utf8(
+            convert_bytes(en, None, &options, &mut context)
+                .unwrap()
+                .output
+                .into_bytes(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("<div class=\"abstract-title\">Abstract</div>"),
+            "{html}"
+        );
+    }
+
+    #[cfg(feature = "format-latex")]
+    #[test]
+    fn convert_bytes_preserves_latex_reader_language_and_resets_for_next_doc() {
+        let mut context = Context::pure();
+        let template =
+            weavon_templates::Template::compile("", "$abstract-title$ $body$", 64, &mut |_| {
+                Err::<String, &str>("")
+            })
+            .unwrap();
+        for mode in [CompatMode::Pandoc, CompatMode::Native] {
+            let mut latex_opts = PipelineOptions::new(mode, "html");
+            latex_opts.from = Some("latex".into());
+            latex_opts.writer_options.template = Some(template.clone());
+            let out = String::from_utf8(
+                convert_bytes(
+                    br"\setdefaultlanguage{german}\figurename.",
+                    None,
+                    &latex_opts,
+                    &mut context,
+                )
+                .unwrap()
+                .output
+                .into_bytes(),
+            )
+            .unwrap();
+            assert_eq!(out, "Zusammenfassung <p>Abbildung.</p>", "{mode:?}");
+
+            let mut md_opts = PipelineOptions::new(mode, "html");
+            md_opts.from = Some("markdown".into());
+            md_opts.writer_options.template = Some(template.clone());
+            let next = String::from_utf8(
+                convert_bytes(b"Body.\n", None, &md_opts, &mut context)
+                    .unwrap()
+                    .output
+                    .into_bytes(),
+            )
+            .unwrap();
+            assert_eq!(next, "Abstract <p>Body.</p>", "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn write_native_resets_metadata_language_between_reused_context_calls() {
+        let mut context = Context::pure();
+        let mut doc_fr = Pandoc::default();
+        doc_fr
+            .meta
+            .insert("lang", weavon_ast::MetaValue::MetaString("fr-CA".into()));
+        formats::write_native(&doc_fr, "html", None, &mut context).unwrap();
+        assert_eq!(context.term(weavon_core::Term::Abstract), "Résumé");
+
+        let doc_plain = Pandoc::default();
+        formats::write_native(&doc_plain, "html", None, &mut context).unwrap();
+        assert_eq!(context.term(weavon_core::Term::Abstract), "Abstract");
     }
 }
 
