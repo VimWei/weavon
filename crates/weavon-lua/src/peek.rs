@@ -14,13 +14,9 @@ pub use budget::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 use mlua::{Lua, Table, Value};
 use weavon_ast::{Block, Inline, OrderedMap, SortCold as _, Text};
 
-use crate::object::Node;
 use crate::push;
 use crate::runtime;
-use crate::tree::{SBlock, SBlockKind, SInline, SInlineKind, blocks_to_ast, inlines_to_ast};
-
-/// One item of a definition list: the term and its definitions (shared CoW form).
-pub(crate) type SDefinitionItem = (Vec<SInline>, Vec<Vec<SBlock>>);
+use crate::tree::{Definition, Field, Kind, Node, check_materialize_ast, list_stats, to_ast};
 
 #[derive(Debug, Clone, PartialEq)]
 enum PeekErrorKind {
@@ -257,15 +253,6 @@ impl From<PeekError> for mlua::Error {
     }
 }
 
-/// Adds a context to a failure.
-pub(crate) fn within<T>(context: impl FnOnce() -> String, result: Peek<T>) -> Peek<T> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(error) if error.is_failure() => Err(error.with_context(context())),
-        Err(thrown) => Err(thrown),
-    }
-}
-
 /// Adds the context `retrieving WHAT` to a failure.
 pub(crate) fn retrieving<T>(what: &str, result: Peek<T>) -> Peek<T> {
     match result {
@@ -311,14 +298,18 @@ fn optional<T>(result: Peek<T>) -> Peek<Option<T>> {
     }
 }
 
-/// Returns the value that stands for a function argument that the caller
-/// did not give. Lua has no value of this kind; a light userdata value with
-/// a null pointer never comes from a script.
-pub(crate) fn none() -> Value {
-    Value::LightUserData(mlua::LightUserData(std::ptr::null_mut()))
+/// The value that stands for a function argument that the caller did not
+/// give. Lua has no value of this kind; a light userdata value with a null
+/// pointer never comes from a script.
+pub(crate) const NONE: &Value = &Value::LightUserData(mlua::LightUserData(std::ptr::null_mut()));
+
+/// Returns argument `index` (from 0), or [`NONE`].
+#[inline(never)]
+pub(crate) fn argument(arguments: &[Value], index: usize) -> &Value {
+    arguments.get(index).unwrap_or(NONE)
 }
 
-/// Returns `true` for the value of [`none`].
+/// Returns `true` for [`NONE`].
 pub(crate) fn is_none(value: &Value) -> bool {
     matches!(value, Value::LightUserData(data) if data.0.is_null())
 }
@@ -444,7 +435,20 @@ impl LuaText for mlua::LuaString {
     }
 }
 
-impl Cx<'_> {
+/// Returns the position of a key from [`push::set_ordered`].
+#[inline(never)]
+fn key_position(positions: &Value, key: &Value) -> Peek<usize> {
+    let position = match positions {
+        Value::Table(positions) => push::raw_get_value_key(positions, key)?,
+        _ => Value::Nil,
+    };
+    Ok(match position {
+        Value::Integer(position) => usize::try_from(position).unwrap_or(usize::MAX),
+        _ => usize::MAX,
+    })
+}
+
+impl<'a> Cx<'a> {
     /// Reads a string. Lua converts a number to a string, as `lua_tolstring`
     /// does.
     pub(crate) fn text(&self, value: &Value) -> Peek<Text> {
@@ -493,12 +497,6 @@ impl Cx<'_> {
         found.ok_or_else(|| mismatch(self.lua, "RealFloat", value))
     }
 
-    /// Reads a constructor name of a type with no fields.
-    fn read<T>(&self, value: &Value, parse: fn(&str) -> Option<T>) -> Peek<T> {
-        let text = self.text(value)?;
-        parse(text.trim()).ok_or_else(|| could_not_read(&text))
-    }
-
     #[inline(never)]
     fn for_each_list_item(
         &self,
@@ -525,7 +523,17 @@ impl Cx<'_> {
     pub(crate) fn list<T>(
         &self,
         value: &Value,
-        mut item: impl FnMut(&Value) -> Peek<T>,
+        item: fn(&Cx<'a>, &Value) -> Peek<T>,
+    ) -> Peek<Vec<T>> {
+        self.list_with(value, &mut |element| item(self, element))
+    }
+
+    /// Reads a list with a function that keeps a state.
+    #[inline(never)]
+    pub(crate) fn list_with<T>(
+        &self,
+        value: &Value,
+        item: &mut dyn FnMut(&Value) -> Peek<T>,
     ) -> Peek<Vec<T>> {
         let mut items = Vec::new();
         self.for_each_list_item(value, &mut |element| {
@@ -570,7 +578,12 @@ impl Cx<'_> {
         push::raw_get_value(table, name)
     }
 
-    fn field<T>(&self, value: &Value, name: &str, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {
+    fn table_field<T>(
+        &self,
+        value: &Value,
+        name: &str,
+        read: impl Fn(&Value) -> Peek<T>,
+    ) -> Peek<T> {
         let item = self.raw_field(value, name)?;
         read(&item).map_err(|error| error.with_raw_field(name))
     }
@@ -597,16 +610,12 @@ impl Cx<'_> {
         Ok(())
     }
 
-    pub(crate) fn key_value_pairs<K, V>(
-        &self,
-        value: &Value,
-        mut key: impl FnMut(&Value) -> Peek<K>,
-        mut item: impl FnMut(&Value) -> Peek<V>,
-    ) -> Peek<Vec<(K, V)>> {
+    #[inline(never)]
+    pub(crate) fn text_pairs(&self, value: &Value) -> Peek<Vec<(Text, Text)>> {
         let mut pairs = Vec::new();
         self.for_each_pair(value, &mut |k, v| {
-            let k = retrieving("key", key(k))?;
-            let v = retrieving("value", item(v))?;
+            let k = retrieving("key", self.text(k))?;
+            let v = retrieving("value", self.text(v))?;
             pairs.push((k, v));
             Ok(())
         })?;
@@ -622,19 +631,14 @@ impl Cx<'_> {
         mut key: impl FnMut(&Value) -> Peek<K>,
         mut item: impl FnMut(&Value) -> Peek<V>,
     ) -> Peek<impl Iterator<Item = (K, V)>> {
-        let positions = match push::registry_table(self.lua, push::KEY_POSITIONS)?.raw_get(value)? {
-            Value::Table(positions) => Some(positions),
-            _ => None,
-        };
+        let all_positions = push::registry_table(self.lua, push::KEY_POSITIONS)?;
+        let positions = push::raw_get_value_key(&all_positions, value)?;
         let mut entries = Vec::new();
         self.for_each_pair(value, &mut |k, v| {
-            let position = match &positions {
-                Some(positions) => positions.raw_get::<Option<usize>>(k)?,
-                None => None,
-            };
+            let position = key_position(&positions, k)?;
             let k = retrieving("key", key(k))?;
             let v = retrieving("value", item(v))?;
-            entries.push(((position.unwrap_or(usize::MAX), k), v));
+            entries.push(((position, k), v));
             Ok(())
         })?;
         entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
@@ -647,96 +651,74 @@ impl Cx<'_> {
     }
 
     /// Reads a shared `Inline` object (`O(1)` when unmodified).
-    pub(crate) fn sinline(&self, value: &Value) -> Peek<SInline> {
+    pub(crate) fn sinline(&self, value: &Value) -> Peek<Node> {
         let _scope = self.begin_conversion();
-        match self.object("Inline", value)? {
-            Node::Inline(inline) => Ok(inline),
-            _ => Err(mismatch(self.lua, "Inline", value)),
-        }
+        self.object("Inline", value)
     }
 
     /// Reads a shared `Block` object (`O(1)` when unmodified).
-    pub(crate) fn sblock(&self, value: &Value) -> Peek<SBlock> {
+    pub(crate) fn sblock(&self, value: &Value) -> Peek<Node> {
         let _scope = self.begin_conversion();
-        match self.object("Block", value)? {
-            Node::Block(block) => Ok(block),
-            _ => Err(mismatch(self.lua, "Block", value)),
-        }
+        self.object("Block", value)
     }
 
-    /// Reads a `Block` object as `weavon_ast::Block`.
-    pub(crate) fn block(&self, value: &Value) -> Peek<Block> {
-        self.sblock(value).map(|block| block.to_ast())
-    }
-
-    /// Calls the metamethod `name` of a value, which converts the value to
-    /// an object.
-    fn metamethod(&self, name: &str, value: &Value) -> Peek<Value> {
-        let field = match value {
-            Value::Table(table) => match table.metatable() {
-                Some(metatable) => push::raw_get_value(&metatable, name)?,
-                None => Value::Nil,
-            },
-            _ => Value::Nil,
+    /// Converts a table with its metamethod `name`. The result is `None` when
+    /// the table has no such function, or when the function fails.
+    fn metamethod(&self, name: &str, value: &Value) -> Peek<Option<Value>> {
+        let Value::Table(table) = value else {
+            return Ok(None);
         };
-        match field {
-            Value::Nil => Err(PeekError::failure(weavon_ast::join_text!(
-                "object has no ",
-                name,
-                " metamethod"
-            ))),
-            Value::Function(function) => {
-                let result = push::call(&function, vec![value.clone()]);
-                crate::runtime::check_stopped(self.lua)?;
-                self.check_budget()?;
-                result.map_err(|error| {
-                    PeekError::failure(weavon_ast::join_text!(
-                        "failure in ",
-                        name,
-                        ": ",
-                        error.text()
-                    ))
-                })
-            }
-            _ => Err(PeekError::failure(weavon_ast::join_text!(
-                name,
-                " metafield does not contain a function"
-            ))),
-        }
+        let Some(metatable) = table.metatable() else {
+            return Ok(None);
+        };
+        let Value::Function(function) = push::raw_get_value(&metatable, name)? else {
+            return Ok(None);
+        };
+        let result = push::call(&function, vec![value.clone()]);
+        runtime::check_stopped(self.lua)?;
+        self.check_budget()?;
+        Ok(result.ok())
     }
 
-    fn sinline_metamethod(&self, value: &Value) -> Peek<SInline> {
-        let result = self.metamethod("__toinline", value)?;
-        self.sinline(&result)
+    fn sinline_metamethod(&self, value: &Value) -> Option<Peek<Node>> {
+        let result = self.metamethod("__toinline", value).transpose()?;
+        Some(result.and_then(|result| self.sinline(&result)))
     }
 
-    fn sblock_metamethod(&self, value: &Value) -> Peek<SBlock> {
-        let result = self.metamethod("__toblock", value)?;
-        self.sblock(&result)
+    fn sblock_metamethod(&self, value: &Value) -> Option<Peek<Node>> {
+        let result = self.metamethod("__toblock", value).transpose()?;
+        Some(result.and_then(|result| self.sblock(&result)))
     }
 
     /// Reads a value that can stand for one shared inline.
-    pub(crate) fn sinline_fuzzy(&self, value: &Value) -> Peek<SInline> {
+    pub(crate) fn sinline_fuzzy(&self, value: &Value) -> Peek<Node> {
         let read = || match value {
             Value::String(text) => {
                 self.charge(1, 0)?;
-                SInline::new(self, SInlineKind::Str(self.lua_text(text)?))
+                self.str(self.lua_text(text)?)
             }
-            Value::Table(_) => or_else(self.sinline_metamethod(value), || self.sinline(value)),
-            Value::UserData(_) => or_else(self.sinline(value), || self.sinline_metamethod(value)),
+            Value::Table(_) => match self.sinline_metamethod(value) {
+                Some(inline) => or_else(inline, || self.sinline(value)),
+                None => self.sinline(value),
+            },
+            Value::UserData(_) => or_else(self.sinline(value), || {
+                Err(PeekError::failure("object has no __toinline metamethod"))
+            }),
             _ => Err(mismatch(self.lua, "Inline-ish", value)),
         };
         retrieving("Inline", read())
     }
 
     /// Reads a value that can stand for a list of shared inlines.
-    pub(crate) fn sinlines_fuzzy(&self, value: &Value) -> Peek<Vec<SInline>> {
+    pub(crate) fn sinlines_fuzzy(&self, value: &Value) -> Peek<Vec<Node>> {
         let _scope = self.begin_conversion();
         let items = match value {
             Value::String(text) => self.text_to_sinlines(&self.lua_text(text)?)?,
-            Value::Table(_) => or_else(self.sinline_metamethod(value).map(|x| vec![x]), || {
-                self.list(value, |item| self.sinline_fuzzy(item))
-            })?,
+            Value::Table(_) => match self.sinline_metamethod(value) {
+                Some(Ok(inline)) => vec![inline],
+                Some(Err(error)) if !error.is_failure() => return Err(error),
+                _ => self.list(value, Cx::sinline_fuzzy)?,
+            },
             Value::UserData(_) => self.sinline_fuzzy(value).map(|x| vec![x])?,
             _ => {
                 return Err(mismatch(
@@ -746,29 +728,31 @@ impl Cx<'_> {
                 ));
             }
         };
-        self.check_list_stats(crate::tree::inlines_stats(&items))?;
+        self.check_stats(list_stats(&items))?;
         Ok(items)
     }
 
     /// Reads a value that can stand for a list of `weavon_ast::Inline`.
     pub(crate) fn inlines_fuzzy(&self, value: &Value) -> Peek<Vec<Inline>> {
         let items = self.sinlines_fuzzy(value)?;
-        let stats = crate::tree::inlines_stats(&items);
-        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
-        Ok(inlines_to_ast(&items))
+        check_materialize_ast(self.lua, list_stats(&items))?;
+        Ok(to_ast(&items))
     }
 
     /// Reads a value that can stand for one shared block.
-    pub(crate) fn sblock_fuzzy(&self, value: &Value) -> Peek<SBlock> {
+    pub(crate) fn sblock_fuzzy(&self, value: &Value) -> Peek<Node> {
         let _scope = self.begin_conversion();
         let plain = || {
             self.charge(1, 0)?;
             let inlines = self.sinlines_fuzzy(value)?;
-            SBlock::new(self, SBlockKind::Plain(inlines))
+            Node::new(self, Kind::Plain, [Field::Inlines(inlines)])
         };
         let result = match value {
             Value::UserData(_) => or_else(self.sblock(value), plain),
-            Value::Table(_) => or_else(self.sblock_metamethod(value), plain),
+            Value::Table(_) => match self.sblock_metamethod(value) {
+                Some(block) => or_else(block, plain),
+                None => plain(),
+            },
             _ => plain(),
         };
         or_else(result, || {
@@ -777,15 +761,14 @@ impl Cx<'_> {
     }
 
     /// Reads a value that can stand for a list of shared blocks.
-    pub(crate) fn sblocks_fuzzy(&self, value: &Value) -> Peek<Vec<SBlock>> {
+    pub(crate) fn sblocks_fuzzy(&self, value: &Value) -> Peek<Vec<Node>> {
         let _scope = self.begin_conversion();
         let one = || self.sblock_fuzzy(value).map(|x| vec![x]);
-        let result = if value.is_table() {
-            let result = self.sblock_metamethod(value).map(|x| vec![x]);
-            let result = or_else(result, || self.list(value, |item| self.sblock_fuzzy(item)));
-            or_else(result, one)
-        } else {
-            one()
+        let result = match self.sblock_metamethod(value) {
+            Some(Ok(block)) => Ok(vec![block]),
+            Some(Err(error)) if !error.is_failure() => Err(error),
+            _ if value.is_table() => or_else(self.list(value, Cx::sblock_fuzzy), one),
+            _ => one(),
         };
         let items = or_else(result, || {
             Err(mismatch(
@@ -794,28 +777,27 @@ impl Cx<'_> {
                 value,
             ))
         })?;
-        self.check_list_stats(crate::tree::blocks_stats(&items))?;
+        self.check_stats(list_stats(&items))?;
         Ok(items)
     }
 
     /// Reads a value that can stand for a list of `weavon_ast::Block`.
     pub(crate) fn blocks_fuzzy(&self, value: &Value) -> Peek<Vec<Block>> {
         let items = self.sblocks_fuzzy(value)?;
-        let stats = crate::tree::blocks_stats(&items);
-        crate::tree::check_materialize_ast(self.lua, stats.expanded_nodes, stats.expanded_bytes)?;
-        Ok(blocks_to_ast(&items))
+        check_materialize_ast(self.lua, list_stats(&items))?;
+        Ok(to_ast(&items))
     }
 
     /// Reads the list items of a bullet list or an ordered list (shared form).
-    pub(crate) fn sitems_fuzzy(&self, value: &Value) -> Peek<Vec<Vec<SBlock>>> {
+    pub(crate) fn sitems_fuzzy(&self, value: &Value) -> Peek<Vec<Vec<Node>>> {
         let _scope = self.begin_conversion();
-        or_else(self.list(value, |item| self.sblocks_fuzzy(item)), || {
+        or_else(self.list(value, Cx::sblocks_fuzzy), || {
             self.sblocks_fuzzy(value).map(|x| vec![x])
         })
     }
 
     /// Reads one item of a definition list (shared form).
-    pub(crate) fn sdefinition_item(&self, value: &Value) -> Peek<SDefinitionItem> {
+    pub(crate) fn sdefinition_item(&self, value: &Value) -> Peek<Definition> {
         self.pair(
             value,
             |term| self.sinlines_fuzzy(term),
@@ -930,9 +912,13 @@ fn read_double(text: &str) -> Option<f64> {
 }
 
 impl Cx<'_> {
+    fn str(&self, text: Text) -> Peek<Node> {
+        Node::new(self, Kind::Str, [Field::Text(text)])
+    }
+
     /// Splits text into words. A run of spaces, tabs, carriage returns, and
     /// newlines becomes a `SoftBreak` if it contains a line end, or a `Space`.
-    fn text_to_sinlines(&self, text: &str) -> Peek<Vec<SInline>> {
+    fn text_to_sinlines(&self, text: &str) -> Peek<Vec<Node>> {
         let is_space = |c: char| matches!(c, ' ' | '\r' | '\n' | '\t');
         let mut inlines = Vec::new();
         let mut rest = text;
@@ -943,15 +929,14 @@ impl Cx<'_> {
                 .unwrap_or(rest.len());
             let (run, tail) = rest.split_at(end);
             self.charge(1, 0)?;
-            let kind = if !in_space {
+            inlines.push(if !in_space {
                 self.charge(1, run.len())?;
-                SInlineKind::Str(weavon_core::shared::text_from(run))
+                self.str(weavon_core::shared::text_from(run))?
             } else if run.contains(['\r', '\n']) {
-                SInlineKind::SoftBreak
+                Node::new(self, Kind::SoftBreak, [])?
             } else {
-                SInlineKind::Space
-            };
-            inlines.push(SInline::new(self, kind)?);
+                Node::new(self, Kind::Space, [])?
+            });
             rest = tail;
         }
         Ok(inlines)

@@ -35,7 +35,7 @@ fn ensure_media_allocs(lua: &Lua) {
     }
 }
 
-fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<AstAlloc>> {
+fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<AstAlloc> {
     ensure_media_allocs(cx.lua);
     let old_bytes = cx
         .lua
@@ -51,12 +51,10 @@ fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<A
     alloc_lua(cx.lua, new_bytes)
 }
 
-fn record_media_alloc(lua: &Lua, path: Text, alloc: Option<AstAlloc>) {
-    if let Some(alloc) = alloc {
-        ensure_media_allocs(lua);
-        if let Some(mut allocs) = lua.app_data_mut::<MediaAllocs>() {
-            allocs.0.insert(path, alloc);
-        }
+fn record_media_alloc(lua: &Lua, path: Text, alloc: AstAlloc) {
+    ensure_media_allocs(lua);
+    if let Some(mut allocs) = lua.app_data_mut::<MediaAllocs>() {
+        allocs.0.insert(path, alloc);
     }
 }
 
@@ -89,7 +87,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
                     .unwrap_or("application/octet-stream")
                     .into_text()
             });
-            let raw = call.required(2, "contents", |v| cx.bytes(v))?;
+            let raw = call.bytes(2, "contents")?;
             let byte_len = raw.as_bytes().len();
             let new_bytes = media_item_bytes(&path, &mime_type, byte_len);
             crate::runtime::charge_host_work(lua, (byte_len as u64).min(100_000_000))?;
@@ -177,7 +175,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         },
         "make_data_uri" => {
             let mime = text(0, "mime_type")?;
-            let data = call.required(1, "raw_data", |v| cx.bytes(v))?;
+            let data = call.bytes(1, "raw_data")?;
             let raw = data.as_bytes();
             let est = if mime.starts_with("text/") {
                 raw.len().saturating_mul(3)
@@ -293,15 +291,16 @@ fn fill_image(cx: &Cx, host: &Host, context: &mut Context, inline: &mut Inline) 
                 source.clone(),
                 tf("replacing image with description"),
             ));
-            attr.classes.splice(..0, [tf("image"), tf("placeholder")]);
-            attr.attributes.splice(
-                ..0,
-                [
-                    (tf("original-image-src"), source.clone()),
-                    (tf("original-image-title"), title.clone()),
-                ],
-            );
-            let attr = std::mem::take(attr);
+            let mut attr = std::mem::take(attr);
+            let mut classes = vec![tf("image"), tf("placeholder")];
+            classes.append(&mut attr.classes);
+            attr.classes = classes;
+            let mut attributes = vec![
+                (tf("original-image-src"), source.clone()),
+                (tf("original-image-title"), title.clone()),
+            ];
+            attributes.append(&mut attr.attributes);
+            attr.attributes = attributes;
             *inline = Inline::span(attr, std::mem::take(alt));
             Ok(())
         }

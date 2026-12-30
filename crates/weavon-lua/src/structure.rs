@@ -10,7 +10,7 @@ use weavon_core::shared::toc::{TocEntry, TocOptions, toc_entries, toc_list};
 use weavon_core::{Extensions, WriterOptions};
 
 use crate::construct::Call;
-use crate::peek::{Peek, PeekError, is_none, mismatch, retrieving, within};
+use crate::peek::{Peek, PeekError, is_none, mismatch, retrieving};
 use crate::push;
 use crate::show::{show_blocks, show_inlines, show_text};
 use crate::typed::{HostType, cache_of, ensure_cache, host, new_host};
@@ -20,7 +20,7 @@ use crate::walk::{check_blocks, check_document};
 struct LuaChunkedDoc {
     doc: Rc<ChunkedDoc>,
     meta: Meta,
-    _alloc: Option<crate::tree::AstAlloc>,
+    _alloc: crate::tree::AstAlloc,
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +61,7 @@ fn core_error(error: weavon_core::Error) -> PeekError {
 
 fn sections(call: &Call) -> Peek<Value> {
     let cx = call.cx;
-    let mut blocks = call.required(0, "blocks", |v| document_blocks(cx, v))?;
+    let mut blocks = call.required(0, "blocks", document_blocks)?;
     let options = call.argument(1);
     let field = |name: &str| -> Peek<Value> {
         match &options {
@@ -93,21 +93,15 @@ fn split(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let sdoc = call.spandoc(0, "doc")?;
     let stats = sdoc.stats();
-    let est_bytes = stats
-        .expanded_nodes
-        .saturating_mul(64)
-        .saturating_add(stats.expanded_bytes.saturating_mul(2));
-    crate::runtime::charge_host_work(
-        cx.lua,
-        1_000u64.saturating_add((stats.expanded_nodes as u64).saturating_mul(64)),
-    )?;
+    let est_bytes = stats.weigh(64, 2);
+    crate::runtime::charge_host_work(cx.lua, 1_000u64.saturating_add(stats.weigh(64, 0) as u64))?;
     crate::tree::check_can_alloc_lua(cx.lua, est_bytes)?;
-    let doc = sdoc.to_ast();
+    let doc = weavon_ast::Pandoc::from(&sdoc);
     check_document(cx, &doc)?;
     let defaults = ChunkOptions::default();
     let mut path = defaults.path_template.to_owned();
     let mut options = defaults;
-    if let Some((level, template, number, base)) = call.optional(1, "opts", |v| {
+    if let Some((level, template, number, base)) = call.optional(1, "opts", |cx, v| {
         let Value::Table(table) = v else {
             return Err(mismatch(cx.lua, "table", v).thrown());
         };
@@ -116,20 +110,13 @@ fn split(call: &Call) -> Peek<Value> {
         let template = if matches!(template, Value::Nil) {
             None
         } else {
-            within(
-                || "retrieving raw field 'path_template'".into(),
-                cx.text(&template),
-            )
-            .map(Some)?
+            retrieving("raw field 'path_template'", cx.text(&template)).map(Some)?
         };
         let level = field("chunk_level")?;
         let level = if matches!(level, Value::Nil) {
-            defaults.level
+            ChunkOptions::default().level
         } else {
-            within(
-                || "retrieving raw field 'chunk_level'".into(),
-                cx.integral(&level),
-            )?
+            retrieving("raw field 'chunk_level'", cx.integral(&level))?
         };
         Ok((
             level,
@@ -200,7 +187,7 @@ fn table_of_contents(call: &Call) -> Peek<Value> {
     let source = call.argument(0);
     let chunked = host::<LuaChunkedDoc>(cx.lua, &source);
     let blocks = if chunked.is_none() {
-        call.required(0, "toc_source", |value| {
+        call.required(0, "toc_source", |cx, value| {
             document_blocks(cx, value).map_err(|error| {
                 if error.is_failure() {
                     mismatch(cx.lua, "ChunkedDoc", value)
@@ -214,7 +201,7 @@ fn table_of_contents(call: &Call) -> Peek<Value> {
     };
     let defaults = WriterOptions::default();
     let options = call
-        .optional(1, "opts", |v| {
+        .optional(1, "opts", |cx, v| {
             let result = crate::options::writer_options(cx, v);
             if matches!(v, Value::Table(_)) {
                 result.map_err(PeekError::thrown)
@@ -339,7 +326,7 @@ fn property(call: &Call) -> Peek<Value> {
         return Ok(Value::Nil);
     }
     if let Some(cache) = cache_of(lua, &value) {
-        let cached = push::raw_get_value_key(&cache, key.clone())?;
+        let cached = push::raw_get_value_key(&cache, &key)?;
         if !matches!(cached, Value::Nil) {
             return Ok(cached);
         }

@@ -88,7 +88,7 @@ impl CustomScript {
             .map_err(|error| Error::Lua(weavon_core::shared::text_owned(error.text())))?;
         let extensions = in_scope(&runtime, &environment, context, |cx| {
             crate::filter::run_init(cx, &environment)?;
-            let chunk = load_chunk(cx, script.path, script.source, environment.mode)?;
+            let chunk = load_chunk(cx, script.path, script.source, environment.mode, None)?;
             traced(cx, &chunk, MultiValue::new())?;
             Ok(
                 match push::raw_get_value(&cx.lua.globals(), "Extensions")? {
@@ -279,10 +279,12 @@ impl CustomScript {
             Value::Nil => Ok(None),
             value => self.run(context, |cx| {
                 let text = match &value {
-                    Value::Function(function) => first(traced(cx, function, MultiValue::new())?),
-                    _ => value,
+                    Value::Function(function) => {
+                        cx.text(&first(traced(cx, function, MultiValue::new())?))
+                    }
+                    _ => cx.text(&value),
                 };
-                Ok(Some(cx.text(&text)?))
+                Ok(Some(text?))
             }),
         }
     }
@@ -375,7 +377,7 @@ impl CustomScript {
         extensions: &[Text],
         context: &mut Context,
         name: &str,
-        input: impl FnOnce(&Cx) -> Peek<Value>,
+        input: impl Fn(&Cx) -> Peek<Value>,
     ) -> Result<Pandoc, Error> {
         self.environment.reader_options = options.clone();
         self.run(context, |cx| {
@@ -386,7 +388,7 @@ impl CustomScript {
         })
     }
 
-    fn run<T>(&self, context: &mut Context, body: impl FnOnce(&Cx) -> Peek<T>) -> Result<T, Error> {
+    fn run<T>(&self, context: &mut Context, body: impl FnMut(&Cx) -> Peek<T>) -> Result<T, Error> {
         in_scope(&self.runtime, &self.environment, context, body).map_err(|error| {
             let failure = script_error(&self.runtime, &self.path, &error);
             fatal_or(&error, context, failure)
@@ -708,12 +710,12 @@ pub fn run_interpreter(
                 if let Some(path) = init.strip_prefix('@') {
                     let bytes = read_script(path, usize::MAX)
                         .map_err(|e| PeekError::throw(e.to_string()))?;
-                    let chunk = load_chunk(cx, path, &bytes, environment.mode)?;
+                    let chunk = load_chunk(cx, path, &bytes, environment.mode, None)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 } else {
                     let source = init.as_bytes();
                     let chunk =
-                        crate::runtime::load_code(lua, environment.mode, source, chunk_name)?;
+                        crate::runtime::load_code(lua, environment.mode, source, chunk_name, None)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
             }
@@ -722,7 +724,8 @@ pub fn run_interpreter(
             match action {
                 InterpreterAction::Exec(stat) => {
                     let source = stat.as_bytes();
-                    let chunk = crate::runtime::load_code(lua, environment.mode, source, stat)?;
+                    let chunk =
+                        crate::runtime::load_code(lua, environment.mode, source, stat, None)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
                 InterpreterAction::Load { global, module } => {
@@ -740,7 +743,7 @@ pub fn run_interpreter(
             }
         }
         if let Some(script) = script {
-            let chunk = load_chunk(cx, script.path, script.source, environment.mode)?;
+            let chunk = load_chunk(cx, script.path, script.source, environment.mode, None)?;
             let mut values = Vec::with_capacity(request.arguments.len());
             for argument in &request.arguments {
                 values.push(push::text(lua, argument)?);

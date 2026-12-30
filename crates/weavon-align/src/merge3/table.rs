@@ -30,12 +30,10 @@ impl<'t> Grid<'t> {
             sections.extend([body.head.as_slice(), body.body.as_slice()]);
         }
         sections.push(&table.foot.rows);
-        let cells = sections
-            .iter()
-            .copied()
-            .flatten()
-            .map(|row| row.cells.len());
-        let columns = cells.max().unwrap_or(0).max(table.col_specs.len());
+        let mut columns = table.col_specs.len();
+        for row in sections.iter().copied().flatten() {
+            columns = columns.max(row.cells.len());
+        }
         Self {
             table,
             sections,
@@ -226,7 +224,7 @@ impl Merger<'_, '_> {
             return None;
         }
         let plain = grids.base.is_plain() && grids.ours.is_plain() && grids.theirs.is_plain();
-        if !plain && !(grids.base.same_shape(&grids.ours) && grids.base.same_shape(&grids.theirs)) {
+        if !(plain || grids.base.same_shape(&grids.ours) && grids.base.same_shape(&grids.theirs)) {
             return None;
         }
         let our_links = SideLinks::new(&grids.base, &grids.ours, plain, self.budget);

@@ -9,10 +9,10 @@ use weavon_ast::Pandoc;
 use crate::construct::Call;
 use crate::filter::{load_chunk, open_error, run_chunk};
 use crate::host::Host;
-use crate::peek::{Peek, PeekError, mismatch};
+use crate::peek::{Cx, Peek, PeekError, mismatch};
 use crate::push;
-use crate::tree::SPandoc;
-use crate::walk::{apply_fully, check_document, check_spandoc};
+use crate::tree::Node;
+use crate::walk::{apply_fully, check_document, check_node};
 
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     host.require_full(if call.name == "run_lua_filter" {
@@ -24,10 +24,10 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
     if call.name == "run_lua_filter" {
         let mut doc = call.spandoc(0, "doc")?;
         let path = call.text(1, "filter")?;
-        check_spandoc(cx, &doc)?;
+        check_node(cx, &doc)?;
         run_lua(host, call, &mut doc, &path)?;
-        check_spandoc(cx, &doc)?;
-        push::one(push::spandoc(cx.lua, &doc)?)
+        check_node(cx, &doc)?;
+        push::one(push::node(cx.lua, &doc)?)
     } else {
         let doc = call.pandoc(0, "doc")?;
         let path = call.text(1, "filter")?;
@@ -74,11 +74,11 @@ impl Drop for FilterGuard {
     }
 }
 
-fn run_lua(host: &Host, call: &Call, doc: &mut SPandoc, path: &str) -> Peek<()> {
+fn run_lua(host: &Host, call: &Call, doc: &mut Node, path: &str) -> Peek<()> {
     let cx = call.cx;
     let lua = cx.lua;
     let _guard = FilterGuard::enter(lua)?;
-    let env = call.optional(2, "env", |v| match v {
+    let env = call.optional(2, "env", |cx, v| match v {
         Value::Table(table) => Ok(table.clone()),
         _ => Err(mismatch(cx.lua, "table", v)),
     })?;
@@ -99,8 +99,8 @@ fn run_lua(host: &Host, call: &Call, doc: &mut SPandoc, path: &str) -> Peek<()> 
             .read_file_limited(path, limit)
             .map_err(|error| PeekError::throw(open_error(path, &error)))
     })?;
-    let chunk = load_chunk(cx, path, &source, host.environment.mode)?;
-    chunk.set_environment(env.clone())?;
+    let mode = host.environment.mode;
+    let chunk = load_chunk(cx, path, &source, mode, Some(env.clone()))?;
     for filter in run_chunk(cx, chunk, env)? {
         apply_fully(cx, &filter, doc)?;
     }
@@ -109,7 +109,7 @@ fn run_lua(host: &Host, call: &Call, doc: &mut SPandoc, path: &str) -> Peek<()> 
 
 fn run_json(host: &Host, call: &Call, doc: &Pandoc, path: &str) -> Peek<Pandoc> {
     let cx = call.cx;
-    let args = call.optional(2, "args", |v| cx.list(v, |arg| cx.text(arg)))?;
+    let args = call.optional(2, "args", |cx, v| cx.list(v, Cx::text))?;
     let args = match args {
         Some(args) => args,
         None => vec![cx.text(&crate::push::raw_get_value(&cx.lua.globals(), "FORMAT")?)?],
